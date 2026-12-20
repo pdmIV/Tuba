@@ -25,10 +25,14 @@ struct MediaSource: Sendable {
         }
     }
     private static func primary(_ clip: Clip, audio: Bool, alternate: Bool) async throws -> Self {
+        #if DEBUG && targetEnvironment(simulator)
+        if clip.id == "fixture" { return try await PlaybackFixture.makeMovie() }
+        #endif
         if clip.id == Clip.sample.id {
             return Self(url: URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8")!,
                         title: nil, label: "Apple HLS", adaptive: true)
         }
+        guard Clip.valid(clip.id) else { throw PlaybackError.unsupported }
         let video = YouTube(videoID: clip.id, methods: [.local])
         try await video.checkAvailability()
         let hls = try? await video.livestreams.first(where: { $0.streamType == .hls })
@@ -100,6 +104,7 @@ final class Playback {
     @ObservationIgnored private var request: Task<Void,Never>?
     @ObservationIgnored private var watchPage: Task<Page?,Never>?
     @ObservationIgnored private var details: Task<Void,Never>?
+    @ObservationIgnored private var itemStatus: NSKeyValueObservation?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var clock: Any?
@@ -125,6 +130,8 @@ final class Playback {
         retried = retry
         wantsResume = false
         player.pause()
+        itemStatus?.invalidate()
+        itemStatus = nil
         player.replaceCurrentItem(with: nil)
         if current?.id != clip.id || retry || error != nil {
             watchPage?.cancel()
@@ -133,7 +140,7 @@ final class Playback {
             loadSegments(clip.id)
             related = Page()
             artwork = nil
-            if clip.id != Clip.sample.id { loadDetails(clip) }
+            if Clip.valid(clip.id) { loadDetails(clip) }
         }
         current = clip
         error = nil
@@ -155,6 +162,7 @@ final class Playback {
                 format = media.label
                 adaptive = media.adaptive
                 let item = AVPlayerItem(url: media.url)
+                observeItem(item, token: token)
                 player.replaceCurrentItem(with: item)
                 applyQuality()
                 if start > 0 { item.seek(to: CMTime(seconds: start, preferredTimescale: 600), completionHandler: nil) }
@@ -175,7 +183,7 @@ final class Playback {
         details = Task { [weak self] in
             if let url = clip.thumbnail, let (data, _) = try? await URLSession.shared.data(from: url),
                let image = UIImage(data: data), !Task.isCancelled, self?.current?.id == clip.id {
-                self?.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                self?.artwork = Self.makeArtwork(image)
                 self?.nowPlaying()
             }
             if var result = await page.value, !Task.isCancelled, self?.current?.id == clip.id {
@@ -200,7 +208,6 @@ final class Playback {
             if duration > 0 && elapsed >= duration - 0.25 { seek(0) }
             player.defaultRate = speed
             player.play()
-
         } catch { loading = false; self.error = "Couldn’t activate audio output." }
     }
     func pause() { wantsResume = false; player.pause(); savePosition(); nowPlaying() }
@@ -230,6 +237,8 @@ final class Playback {
         generation = UUID()
         request?.cancel(); details?.cancel(); watchPage?.cancel(); watchPage = nil
         loadSegments(nil)
+        itemStatus?.invalidate()
+        itemStatus = nil
         player.replaceCurrentItem(with: nil)
         current = nil; expanded = false; loading = false; playing = false
         setSleep(0)
@@ -284,8 +293,32 @@ final class Playback {
         if !retried { play(current, at: elapsed, show: false, retry: true) }
         else { loading = false; error = "This stream stopped responding. Retry or open it in YouTube." }
     }
+    // MediaPlayer can request this image on a private queue. Capturing a
+    // main-actor-isolated closure there can trap under Swift 6.
+    nonisolated static func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+    }
+
+    private func observeItem(_ item: AVPlayerItem, token: UUID) {
+        itemStatus = item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] item, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == token, item === self.player.currentItem else { return }
+                switch item.status {
+                case .failed:
+                    self.failed()
+                case .readyToPlay:
+                    self.loading = false
+                    let seconds = item.duration.seconds
+                    self.duration = seconds.isFinite && seconds > 0 ? seconds : 0
+                    self.nowPlaying()
+                default: break
+                }
+            }
+        }
+    }
+
     private func observe() {
-        observations.append(player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+        observations.append(player.observe(\.timeControlStatus, options: [.new]) { @Sendable [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.playing = self.player.timeControlStatus == .playing
@@ -294,18 +327,7 @@ final class Playback {
                 self.nowPlaying()
             }
         })
-        observations.append(player.observe(\.currentItem?.status, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in
-                guard let self, let item = self.player.currentItem else { return }
-                if item.status == .failed { self.failed() }
-                else if item.status == .readyToPlay {
-                    self.loading = false
-                    self.duration = item.duration.seconds.isFinite ? item.duration.seconds : 0
-                    self.nowPlaying()
-                }
-            }
-        })
-        clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { [weak self] _ in
+        clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { @Sendable [weak self] _ in
             Task { @MainActor in
                 guard let self, let item = self.player.currentItem, item.status == .readyToPlay else { return }
                 let t = item.currentTime().seconds
@@ -317,7 +339,7 @@ final class Playback {
         }
         let center = NotificationCenter.default
         for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
-            notifications.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] event in
+            notifications.append(center.addObserver(forName: name, object: nil, queue: .main) { @Sendable [weak self] event in
                 guard let item = event.object as? AVPlayerItem else { return }
                 Task { @MainActor in
                     guard let self, item === self.player.currentItem else { return }
@@ -330,7 +352,7 @@ final class Playback {
                 }
             })
         }
-        notifications.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+        notifications.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { @Sendable [weak self] n in
             let type = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             let flags = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             Task { @MainActor in
@@ -344,7 +366,7 @@ final class Playback {
                 }
             }
         })
-        notifications.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
+        notifications.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { @Sendable [weak self] n in
             if n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
                 Task { @MainActor in self?.pause() }
             }
@@ -353,7 +375,7 @@ final class Playback {
     private func commands() {
         let rc = MPRemoteCommandCenter.shared()
         func bind(_ command: MPRemoteCommand, _ action: @escaping @MainActor @Sendable (Playback) -> Void) {
-            command.addTarget { [weak self] _ in
+            command.addTarget { @Sendable [weak self] _ in
                 Task { @MainActor in if let self { action(self) } }
                 return .success
             }
@@ -366,7 +388,7 @@ final class Playback {
         rc.skipForwardCommand.preferredIntervals = [10]
         bind(rc.skipBackwardCommand) { $0.seek($0.elapsed - 10) }
         bind(rc.skipForwardCommand) { $0.seek($0.elapsed + 10) }
-        rc.changePlaybackPositionCommand.addTarget { [weak self] event in
+        rc.changePlaybackPositionCommand.addTarget { @Sendable [weak self] event in
             guard let value = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
             Task { @MainActor in self?.seek(value) }
             return .success

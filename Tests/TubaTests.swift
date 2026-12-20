@@ -1,7 +1,18 @@
 import XCTest
+import MediaPlayer
+import UIKit
 @testable import Tuba
 
 final class TubaTests: XCTestCase {
+    @MainActor func testBackgroundArtworkRequest() async throws {
+        let image = try XCTUnwrap(UIImage(systemName:"play.fill"))
+        let delivered = await Task.detached {
+            let artwork = Playback.makeArtwork(image)
+            return artwork.image(at:image.size) != nil
+        }.value
+        XCTAssertTrue(delivered)
+    }
+
     func testURLs() {
         XCTAssertEqual(VideoLink("https://youtu.be/abcDEF-123_?t=1h3m4s")?.time, 3784)
         XCTAssertEqual(VideoLink("m.youtube.com/watch?v=abcDEF-123_&start=38")?.time, 38)

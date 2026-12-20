@@ -14,6 +14,35 @@ final class TubaUITests: XCTestCase {
         add(shot)
     }
 
+    @MainActor func testNativeMovie() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture"]
+        app.launch()
+        let video = app.buttons["Play The art of sound"].firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout:15))
+        video.tap()
+        let minimize = app.buttons["Minimize"].firstMatch
+        XCTAssertTrue(minimize.waitForExistence(timeout:10))
+        XCTAssertTrue(app.navigationBars["Local movie"].waitForExistence(timeout:15))
+        minimize.tap()
+        let pause = app.buttons["Pause"].firstMatch
+        XCTAssertTrue(pause.waitForExistence(timeout:10))
+        pause.tap()
+        let resume = app.buttons["Play"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout:5))
+        resume.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout:5))
+        app.buttons["Close player"].firstMatch.tap()
+        XCTAssertTrue(pause.waitForNonExistence(timeout:5))
+        // Replacing a playing item must not reuse its old status observation.
+        XCTAssertTrue(video.waitForExistence(timeout:5))
+        video.tap()
+        XCTAssertTrue(app.navigationBars["Local movie"].waitForExistence(timeout:15))
+        minimize.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout:10))
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     @MainActor func testOpeningPublicVideo() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture", "-public-video"]
