@@ -97,6 +97,28 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout:6))
     }
 
+    @MainActor func testSettings() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture", "-showContinue", "YES"]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout:15))
+        settings.tap()
+        let toggle = app.switches["Show Continue Watching"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout:8))
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String,"0")
+        app.buttons["Colors"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Playback progress"].firstMatch.waitForExistence(timeout:5) ||
+                      app.buttons["Playback progress"].firstMatch.exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        let account = app.buttons["youtube-account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout:6))
+        account.tap()
+        XCTAssertTrue(app.textFields["oauth-client"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["Sign in with Google"].firstMatch.isEnabled)
+    }
+
     @MainActor func testOpeningPublicVideo() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture", "-public-video"]

@@ -1,6 +1,6 @@
 # Tuba
 
-A SwiftUI video client for iOS 26 and later. The app runs signed out, keeps its library on the device and uses one native player across the watch screen and mini-player.
+A SwiftUI video client for iOS 26 and later. The player runs signed out. Tuba keeps its library on the device and uses one native player across the watch screen and mini-player.
 
 ## Install from Windows
 
@@ -25,7 +25,25 @@ The player menu includes speed, audio-only playback, repeat, autoplay, sleep tim
 | Ads | Excludes labeled promotions from native feeds and plays selected program media without scheduling separate ad entries. Ads embedded in a stream may still play. |
 | Creator sponsorships | Optional SponsorBlock integration in Settings. Only sponsor ranges are skipped. Use Undo to replay the last skipped range. |
 | Shorts, chapters and comments | Vertical paging and read-only metadata where the public service returns supported formats. |
-| Account and creator tools | No Google sign-in, cross-device sync, posting, purchases, downloads, Cast or uploader. Use Open in YouTube for unsupported flows. |
+| YouTube account | Optional, read-only Google sign-in shows your channel, playlists and subscriptions. Links open in YouTube. The local library and player remain separate. |
+| Other tools | Cross-device sync, posting, purchases, downloads, Google Cast and uploading are unavailable. |
+
+## Controls and appearance
+
+In Settings, open Colors for separate accent and progress colors. Turning off Show Continue Watching hides the shelf without clearing watch history or saved positions.
+
+On regular videos, double-tap the center or right for ten seconds forward and the left third to go back. Hold the right half while playing to temporarily play at 2×. Lift your finger to restore the prior speed. Shorts fill the screen and loop. Swipe up or down to switch, tap to pause, and use the framing button to see the uncropped picture.
+
+## Connect a YouTube account
+
+1. Install the IPA, open **Settings → YouTube account** and copy the installed bundle ID. A signing tool may change it.
+2. In your Google Cloud project, enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com). Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview), add the read-only YouTube scope and include yourself as a test user if in testing.
+3. Create an **iOS** OAuth client in [Clients](https://console.cloud.google.com/auth/clients). Use the bundle ID that Tuba displayed. Paste only the public client ID ending in `.apps.googleusercontent.com` into Settings. There is no client secret to enter or rebuild required.
+4. Tap **Sign in with Google**. Confirm the account in Apple's authentication session. Open the account view from Settings or Library. Disconnect removes the local token and requests Google revocation. You can also manage [your Google permissions](https://myaccount.google.com/connections).
+
+The account view requests `youtube.readonly` via authorization code with PKCE. The client ID is a local preference. Refresh tokens live in the device Keychain and are used only for Google authorization. Access tokens stay in memory for calls to the YouTube Data API. Account data does not enter the native playback resolver, the web fallback, exports or SponsorBlock. The client does not sync likes, viewing history or queues to Google. Google's test mode can require renewed sign-in.
+
+The official [YouTube API policies](https://developers.google.com/youtube/terms/developer-policies) restrict ad blocking and background playback in API clients. Separating account data from playback does not grant a policy exception or guarantee that Google will approve the app.
 
 ## Privacy and service limits
 

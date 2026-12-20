@@ -4,6 +4,7 @@ import AVKit
 @main
 struct TubaApp: App {
     @AppStorage("accentRGB") private var accent = Palette.red
+    @State private var account = YouTubeAccount()
     @State private var player: Playback
     @Environment(\.scenePhase) private var scene
     static let testing = ProcessInfo.processInfo.arguments.contains("-fixture") || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -16,6 +17,7 @@ struct TubaApp: App {
             RootView()
                 .environment(player)
                 .environment(player.library)
+                .environment(account)
                 .tint(Palette.color(accent))
                 .onChange(of: player.library.privateMode) { _, _ in player.historyModeChanged() }
                 .onChange(of: scene) { _, phase in if phase != .active { player.endBoost(); player.savePosition() } }

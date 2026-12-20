@@ -126,6 +126,7 @@ struct LibraryView: View {
                     }))
                 } label: { Label("History",systemImage:"clock.arrow.circlepath") }
             } header: { Text("On this device") }
+            Section { AccountLink() }
             Section("Playlists") {
                 Button("New playlist",systemImage:"plus") { name = ""; newList = true }
                 ForEach(store.data.lists.keys.sorted(),id:\.self) { key in
@@ -163,6 +164,7 @@ struct Preferences: View {
         @Bindable var store = store
         NavigationStack {
             Form {
+                Section { AccountLink() }
                 Section("Appearance") {
                     Picker("Theme",selection:$theme) { ForEach(["System","Dark","Light"],id:\.self) { Text($0) } }
                     NavigationLink("Colors") { ColorSettings() }
@@ -193,7 +195,7 @@ struct Preferences: View {
                     if exportError { Text("Couldn’t prepare export. Check available storage.").foregroundStyle(.orange) }
                     Button("Restore hidden videos") { store.data.hidden.removeAll() }.disabled(store.data.hidden.isEmpty)
                     Button("Clear watch and search history",role:.destructive) { confirm = true }
-                } footer: { Text("Follows, likes and playlists live on this device. Tuba sends video requests to YouTube without signing in.") }
+                } footer: { Text("Follows, likes and playlists live on this device. Google sign-in applies only to the YouTube account view.") }
                 Section("Diagnostics") {
                     Button("Play Apple test stream",systemImage:"waveform") {
                         dismiss()
