@@ -6,10 +6,16 @@ devices=json.load(sys.stdin)["devices"]
 print(next(d["udid"] for k,v in devices.items() if "iOS-26-" in k for d in v if d["name"].startswith("iPhone")))
 ')
 if [[ "${1:-}" == service ]]; then
+  set +e
   xcodebuild test-without-building -project Tuba.xcodeproj -scheme Tuba -derivedDataPath build \
     -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO \
     -only-testing:TubaTests/ServiceTests 2>&1 | grep -E 'Test Case|TEST |Executed|error:' | sed -E 's|https?://[^ ]+|[URL]|g'
-  exit 0
+  result=${PIPESTATUS[0]}
+  if [[ "$result" != 0 ]]; then
+    echo "::warning::A public service check failed. See the service test results above."
+    echo 'Public service tests failed. Check the service test log before relying on native playback.' >> "$GITHUB_STEP_SUMMARY"
+  fi
+  exit "$result"
 fi
 xcodebuild test -skip-testing:TubaTests/ServiceTests -project Tuba.xcodeproj -scheme Tuba -derivedDataPath build \
   -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO \

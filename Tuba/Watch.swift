@@ -7,6 +7,7 @@ struct WatchView: View {
     @Environment(\.dismiss) var dismiss
     @State private var comments = false
     @State private var queue = false
+    @State private var web = false
     var body: some View {
         @Bindable var library = library
         NavigationStack {
@@ -23,7 +24,12 @@ struct WatchView: View {
                         } else {
                             VStack(spacing:14) {
                                 Text(p.error ?? "").font(.callout).foregroundStyle(.white).multilineTextAlignment(.center)
-                                Button("Retry",systemImage:"arrow.clockwise") { p.play(clip, at:p.elapsed) }.buttonStyle(.glass)
+                                HStack {
+                                    Button("Retry",systemImage:"arrow.clockwise") { p.play(clip, at:p.elapsed) }
+                                    if clip != .sample {
+                                        Button("Web player",systemImage:"globe") { p.pause(); web = true }
+                                    }
+                                }.buttonStyle(.glass)
                             }.padding()
                         }
                     }.aspectRatio(16/9, contentMode:.fit).frame(maxWidth:.infinity)
@@ -89,6 +95,7 @@ struct WatchView: View {
                     ToolbarItem(placement:.topBarTrailing) { PlaybackMenu() }
                     ToolbarItem(placement:.topBarTrailing) { Button("Close",systemImage:"xmark") { p.close() } }
                 }
+                .sheet(isPresented:$web) { WebSheet(clip:clip,seconds:Int(p.elapsed)) }
                 .sheet(isPresented:$comments) { CommentsView(clip:clip, source:p.related) }
                 .sheet(isPresented:$queue) {
                     NavigationStack {
@@ -109,6 +116,7 @@ struct WatchView: View {
                 SaveButton(clip:clip)
                 Button("Comments",systemImage:"bubble.left") { comments = true }
                 ShareLink(item:clip.link)
+                Button("Web player",systemImage:"globe") { p.pause(); web = true }
                 Link(destination:clip.link.appending(queryItems:[.init(name:"t",value:String(Int(p.elapsed)))])) {
                     Label("Open in YouTube",systemImage:"arrow.up.right")
                 }
@@ -198,6 +206,7 @@ struct ShortsPlayer: View {
     let clips: [Clip]
     let initial: String
     @State private var id: String?
+    @State private var webClip: Clip?
     @Environment(Playback.self) var p
     @Environment(\.dismiss) var dismiss
     var body: some View {
@@ -213,6 +222,7 @@ struct ShortsPlayer: View {
                                 VStack {
                                     Text(error).foregroundStyle(.white).multilineTextAlignment(.center)
                                     Button("Retry") { p.play(clip,at:0,show:false) }.buttonStyle(.glass)
+                                    Button("Web player") { p.pause(); webClip = clip }.buttonStyle(.glass)
                                 }.padding()
                             }
                         } else { Poster(clip:clip) }
@@ -228,6 +238,7 @@ struct ShortsPlayer: View {
             }.onAppear { id = initial }
             .onChange(of:id) { _, new in
                 if let clip = clips.first(where:{ $0.id == new }) { p.play(clip,at:0,show:false) }
-            }.onDisappear { p.close() }
+            }.sheet(item:$webClip) { clip in WebSheet(clip:clip,seconds:0) }
+            .onDisappear { if webClip == nil { p.close() } }
     }
 }

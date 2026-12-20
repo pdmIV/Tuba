@@ -9,7 +9,22 @@ struct MediaSource: Sendable {
     let title: String?
     let label: String
     let adaptive: Bool
-    static func resolve(_ clip: Clip, audio: Bool, alternate: Bool) async throws -> Self {
+    static func resolve(_ clip: Clip, audio: Bool, alternate: Bool, page: Task<Page?, Never>? = nil) async throws -> Self {
+        do { return try await primary(clip, audio:audio, alternate:alternate) }
+        catch {
+            try Task.checkCancellation()
+            if let kit = error as? YouTubeKitError {
+                switch kit {
+                case .videoPrivate, .membersOnly, .videoAgeRestricted, .videoRegionBlocked, .videoUnavailable:
+                    throw kit
+                default: break
+                }
+            }
+            guard let media = await page?.value?.media, media.id == clip.id else { throw error }
+            return try media.source(audioOnly:audio)
+        }
+    }
+    private static func primary(_ clip: Clip, audio: Bool, alternate: Bool) async throws -> Self {
         if clip.id == Clip.sample.id {
             return Self(url: URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8")!,
                         title: nil, label: "Apple HLS", adaptive: true)
@@ -37,7 +52,14 @@ struct MediaSource: Sendable {
 
 enum PlaybackError: LocalizedError {
     case unsupported
-    var errorDescription: String? { "No compatible stream is available for this video." }
+    case unavailable(String)
+    var errorDescription: String? {
+        switch self {
+        case .unsupported: "No compatible stream is available for this video."
+        case .unavailable("LOGIN_REQUIRED"): "YouTube requires sign-in for this request."
+        case .unavailable: "YouTube marked this video unavailable."
+        }
+    }
 }
 
 @MainActor @Observable
@@ -76,6 +98,7 @@ final class Playback {
     var sleepUntil: Date?
     @ObservationIgnored private var timerTask: Task<Void,Never>?
     @ObservationIgnored private var request: Task<Void,Never>?
+    @ObservationIgnored private var watchPage: Task<Page?,Never>?
     @ObservationIgnored private var details: Task<Void,Never>?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
@@ -103,7 +126,9 @@ final class Playback {
         wantsResume = false
         player.pause()
         player.replaceCurrentItem(with: nil)
-        if current?.id != clip.id {
+        if current?.id != clip.id || retry || error != nil {
+            watchPage?.cancel()
+            watchPage = nil
             details?.cancel()
             loadSegments(clip.id)
             related = Page()
@@ -124,7 +149,7 @@ final class Playback {
         request = Task { [weak self] in
             guard let self else { return }
             do {
-                let media = try await MediaSource.resolve(clip, audio: audioOnly, alternate: retry)
+                let media = try await MediaSource.resolve(clip, audio: audioOnly, alternate: retry, page:watchPage)
                 guard token == generation, !Task.isCancelled else { return }
                 if let title = media.title { current?.title = title }
                 format = media.label
@@ -136,26 +161,26 @@ final class Playback {
                 resume()
             } catch {
                 guard token == generation, !Task.isCancelled else { return }
-                if !retry && !audioOnly && !(error is PlaybackError) {
-                    play(clip, at: start, show: false, retry: true)
-                    return
-                }
                 loading = false
                 if let e = error as? URLError, e.code == .timedOut { self.error = "YouTube timed out. Try again." }
+                else if let kit = error as? YouTubeKitError, let message = kit.errorDescription { self.error = message }
                 else if error is PlaybackError { self.error = error.localizedDescription }
                 else { self.error = "Couldn’t open this stream. It may require sign-in or be unavailable." }
             }
         }
     }
     private func loadDetails(_ clip: Clip) {
+        let page = Task { try? await Catalog.shared.page(.related(clip.id)) }
+        watchPage = page
         details = Task { [weak self] in
-            async let page = try? Catalog.shared.page(.related(clip.id))
             if let url = clip.thumbnail, let (data, _) = try? await URLSession.shared.data(from: url),
                let image = UIImage(data: data), !Task.isCancelled, self?.current?.id == clip.id {
                 self?.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self?.nowPlaying()
             }
-            if var result = await page, !Task.isCancelled, self?.current?.id == clip.id {
+            if var result = await page.value, !Task.isCancelled, self?.current?.id == clip.id {
+                if let title = result.media?.title { self?.current?.title = title }
+                result.media = nil
                 result.clips.removeAll { $0.id == clip.id }
                 if !result.owner.isEmpty && result.ownerID.hasPrefix("UC") {
                     self?.current?.channel = result.owner
@@ -203,7 +228,7 @@ final class Playback {
     func close() {
         pause()
         generation = UUID()
-        request?.cancel(); details?.cancel()
+        request?.cancel(); details?.cancel(); watchPage?.cancel(); watchPage = nil
         loadSegments(nil)
         player.replaceCurrentItem(with: nil)
         current = nil; expanded = false; loading = false; playing = false

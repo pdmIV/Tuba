@@ -11,10 +11,24 @@ final class ServiceTests: XCTestCase {
     }
     func testPublicVideo() async throws {
         let clip = Clip(id:"jNQXAC9IVRw",title:"Me at the zoo",channel:"jawed")
-        let media = try await MediaSource.resolve(clip,audio:false,alternate:false)
+        let page = Task { try? await Catalog.shared.page(.related(clip.id)) }
+        let media = try await MediaSource.resolve(clip,audio:false,alternate:false,page:page)
         let asset = AVURLAsset(url:media.url)
         let playable = try await asset.load(.isPlayable)
         XCTAssertTrue(playable)
+        if media.adaptive {
+            let item = AVPlayerItem(asset:asset)
+            let player = AVPlayer(playerItem:item)
+            defer { player.pause() }
+            player.isMuted = true
+            player.play()
+            for _ in 0..<60 where item.status != .failed {
+                if item.currentTime().seconds > 0.25 { return }
+                try await Task.sleep(for:.milliseconds(250))
+            }
+            XCTFail("HLS playback did not advance")
+            return
+        }
         let video = try await asset.loadTracks(withMediaType:.video)
         let audio = try await asset.loadTracks(withMediaType:.audio)
         XCTAssertFalse(video.isEmpty)

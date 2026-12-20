@@ -36,6 +36,21 @@ final class TubaTests: XCTestCase {
         XCTAssertFalse(range.contains(5,duration:9))
         XCTAssertFalse(SponsorRange(segment:[],category:"sponsor",actionType:"skip").contains(4,duration:50))
     }
+    func testPublicFormats() throws {
+        let id = "abcdefghijk"
+        let html = #"""
+        <script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","title":"Public video"},"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[{"url":"https://cdn.googlevideo.com/video","audioChannels":2,"mimeType":"video/mp4"}],"adaptiveFormats":[{"url":"https://cdn.googlevideo.com/audio","mimeType":"audio/mp4"}]}};</script>
+        """#
+        let media = try XCTUnwrap(PublicMedia.parse(html,id:id))
+        XCTAssertEqual(try media.source(audioOnly:false).url.lastPathComponent,"video")
+        XCTAssertEqual(try media.source(audioOnly:true).url.lastPathComponent,"audio")
+        XCTAssertNil(PublicMedia.parse(html,id:"zzzzzzzzzzz"))
+        let invalid = html.replacingOccurrences(of:"cdn.googlevideo.com",with:"cdn.googlevideo.com.example.org")
+        XCTAssertThrowsError(try PublicMedia.parse(invalid,id:id)?.source(audioOnly:false))
+        let restricted = html.replacingOccurrences(of:"OK",with:"LOGIN_REQUIRED")
+        XCTAssertThrowsError(try PublicMedia.parse(restricted,id:id)?.source(audioOnly:false))
+    }
+
     func testProgress() throws {
         let clip = Clip(id: "abcDEF-123_", title: "First")
         var data = LibraryData()

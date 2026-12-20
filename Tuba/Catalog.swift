@@ -70,6 +70,7 @@ struct Chapter: Identifiable, Sendable {
 }
 
 struct Page: Sendable {
+    var media: PublicMedia?
     var chapters: [Chapter] = []
     var owner = ""
     var ownerID = ""
@@ -255,7 +256,12 @@ actor Catalog {
             page.visitor = last.visitor
             if comments && page.commentsToken == nil { page.commentsToken = page.token }
         } else {
-            page = try FeedParser.initial(String(decoding: data, as: UTF8.self))
+            let html = String(decoding:data, as:UTF8.self)
+            if case .related(let id) = feed {
+                let media = PublicMedia.parse(html, id:id)
+                page = (try? FeedParser.initial(html)) ?? Page()
+                page.media = media
+            } else { page = try FeedParser.initial(html) }
         }
         if feed == .home && page.clips.isEmpty { return try await self.page(.search("popular videos this week")) }
         if feed == .shorts { page.clips = page.clips.filter(\.short) }
