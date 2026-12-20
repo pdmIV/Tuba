@@ -26,7 +26,7 @@ struct MediaSource: Sendable {
     }
     private static func primary(_ clip: Clip, audio: Bool, alternate: Bool) async throws -> Self {
         #if DEBUG && targetEnvironment(simulator)
-        if clip.id == "fixture" { return try await PlaybackFixture.makeMovie() }
+        if clip.id == "fixture" || clip.id == "shortA" || clip.id == "shortB" { return try await PlaybackFixture.makeMovie() }
         #endif
         if clip.id == Clip.sample.id {
             return Self(url: URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8")!,
@@ -81,6 +81,9 @@ final class Playback {
     var adaptive = false
     var audioOnly = false
     var repeatOne = false
+    var inShorts = false
+    var shortSession: ShortSession?
+    private(set) var boostRestoreRate: Float?
     var autoplay = UserDefaults.standard.bool(forKey: "autoplay") {
         didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") }
     }
@@ -123,6 +126,11 @@ final class Playback {
         commands()
     }
     func play(_ clip: Clip, at offset: Double? = nil, show: Bool = true, retry: Bool = false) {
+        if show && clip.short && !expanded && !inShorts {
+            shortSession = ShortSession(clips:[clip],initial:clip.id,start:offset ?? 0)
+            return
+        }
+        endBoost()
         if !retry { savePosition() }
         request?.cancel()
         let token = UUID()
@@ -156,7 +164,7 @@ final class Playback {
         request = Task { [weak self] in
             guard let self else { return }
             do {
-                let media = try await MediaSource.resolve(clip, audio: audioOnly, alternate: retry, page:watchPage)
+                let media = try await MediaSource.resolve(clip, audio: audioOnly && !inShorts, alternate: retry, page:watchPage)
                 guard token == generation, !Task.isCancelled else { return }
                 if let title = media.title { current?.title = title }
                 format = media.label
@@ -210,7 +218,26 @@ final class Playback {
             player.play()
         } catch { loading = false; self.error = "Couldn’t activate audio output." }
     }
-    func pause() { wantsResume = false; player.pause(); savePosition(); nowPlaying() }
+    func beginBoost() -> Bool {
+        guard boostRestoreRate == nil, player.currentItem?.status == .readyToPlay,
+              player.rate > 0, !inShorts else { return false }
+        boostRestoreRate = player.rate
+        player.rate = 2
+        nowPlaying()
+        return true
+    }
+    func endBoost() {
+        guard let previous = boostRestoreRate else { return }
+        boostRestoreRate = nil
+        if player.rate > 0 { player.rate = previous }
+        nowPlaying()
+    }
+    func skip(_ amount: Double) {
+        guard player.currentItem?.status == .readyToPlay, duration > 0 else { return }
+        let now = player.currentTime().seconds
+        seek((now.isFinite ? now : elapsed) + amount)
+    }
+    func pause() { endBoost(); wantsResume = false; player.pause(); savePosition(); nowPlaying() }
     func toggle() {
         if player.timeControlStatus == .paused { resume() } else { pause() }
     }
@@ -226,7 +253,7 @@ final class Playback {
         library.data.queue = list
         nowPlaying()
     }
-    var nextClip: Clip? { library.data.queue.first ?? (autoplay ? related.clips.first : nil) }
+    var nextClip: Clip? { inShorts ? nil : (library.data.queue.first ?? (autoplay ? related.clips.first : nil)) }
     func next() {
         guard let clip = nextClip else { return }
         library.data.queue.removeAll { $0.id == clip.id }
@@ -322,6 +349,7 @@ final class Playback {
             Task { @MainActor in
                 guard let self else { return }
                 self.playing = self.player.timeControlStatus == .playing
+                if self.player.timeControlStatus == .paused { self.endBoost() }
                 if self.playing { self.loading = false }
                 if !self.playing { self.savePosition() }
                 self.nowPlaying()
@@ -346,7 +374,8 @@ final class Playback {
                     if name == AVPlayerItem.failedToPlayToEndTimeNotification { self.failed(); return }
                     if self.duration > 0 { self.elapsed = self.duration }
                     self.savePosition()
-                    if self.repeatOne { self.seek(0); self.resume() }
+                    self.endBoost()
+                    if self.inShorts || self.repeatOne { self.seek(0); self.resume() }
                     else if self.nextClip != nil { self.next() }
                     else { self.pause() }
                 }
@@ -358,6 +387,7 @@ final class Playback {
             Task { @MainActor in
                 guard let self else { return }
                 if type == AVAudioSession.InterruptionType.began.rawValue {
+                    self.endBoost()
                     self.wantsResume = self.playing
                     self.player.pause()
                 } else if self.wantsResume && AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume) {

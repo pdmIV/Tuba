@@ -75,6 +75,28 @@ final class TubaUITests: XCTestCase {
         XCTAssertLessThan(gray.map(Int.init).reduce(0,+) / gray.count, 12, "Unexpected glass above the tab bar")
     }
 
+    @MainActor func testSingleFullScreenShort() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture", "-hideShorts", "NO"]
+        app.launch()
+        let tab = app.buttons["Shorts"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout:15))
+        tab.tap()
+        let first = app.buttons["Play Short First Short"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout:10))
+        first.tap()
+        let title = app.staticTexts["short-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout:10))
+        XCTAssertEqual(title.label,"First Short")
+        XCTAssertEqual(app.staticTexts.matching(identifier:"short-title").count,1)
+        app.swipeUp()
+        let changed = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == 'Second Short'"),object:title)
+        XCTAssertEqual(XCTWaiter.wait(for:[changed],timeout:8),.completed)
+        XCTAssertEqual(app.staticTexts.matching(identifier:"short-title").count,1)
+        app.buttons["Close Shorts"].firstMatch.tap()
+        XCTAssertTrue(first.waitForExistence(timeout:6))
+    }
+
     @MainActor func testOpeningPublicVideo() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture", "-public-video"]

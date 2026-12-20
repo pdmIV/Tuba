@@ -152,6 +152,7 @@ struct Preferences: View {
     @Environment(Playback.self) var player
     @Environment(Library.self) var store
     @Environment(\.dismiss) var dismiss
+    @AppStorage("showContinue") private var showContinue = true
     @AppStorage("hideShorts") var hideShorts = false
     @AppStorage("theme") var theme = "Dark"
     @State private var confirm = false
@@ -164,6 +165,8 @@ struct Preferences: View {
             Form {
                 Section("Appearance") {
                     Picker("Theme",selection:$theme) { ForEach(["System","Dark","Light"],id:\.self) { Text($0) } }
+                    NavigationLink("Colors") { ColorSettings() }
+                    Toggle("Show Continue Watching",isOn:$showContinue)
                     Toggle("Hide Shorts tab",isOn:$hideShorts)
                 }
                 Section {

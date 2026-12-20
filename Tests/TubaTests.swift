@@ -13,6 +13,34 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(delivered)
     }
 
+    @MainActor func testTapAndHoldPlayback() async throws {
+        let p = Playback(library:Library(ephemeral:true))
+        defer { p.close() }
+        p.speed = 1.25
+        p.play(Clip(id:"fixture",title:"Gesture test"))
+        for _ in 0..<150 {
+            if p.playing && p.duration > 0 { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        XCTAssertTrue(p.playing)
+        let before = p.elapsed
+        p.skip(10)
+        XCTAssertEqual(p.elapsed - before,10,accuracy:1.5)
+        XCTAssertTrue(p.beginBoost())
+        XCTAssertEqual(p.player.rate,2)
+        p.endBoost()
+        XCTAssertEqual(p.player.rate,1.25)
+        p.pause()
+        XCTAssertFalse(p.beginBoost())
+        XCTAssertEqual(p.player.rate,0)
+    }
+
+    @MainActor func testAccentRoundTrip() {
+        for value in [0,Palette.red,0x13DA84,0xFFFFFF] {
+            XCTAssertEqual(Palette.encode(Palette.color(value)),value)
+        }
+    }
+
     func testURLs() {
         XCTAssertEqual(VideoLink("https://youtu.be/abcDEF-123_?t=1h3m4s")?.time, 3784)
         XCTAssertEqual(VideoLink("m.youtube.com/watch?v=abcDEF-123_&start=38")?.time, 38)

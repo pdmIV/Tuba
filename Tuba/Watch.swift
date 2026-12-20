@@ -16,7 +16,7 @@ struct WatchView: View {
                     ZStack {
                         Color.black
                         if p.error == nil {
-                            Cinema(player:p.player)
+                            Cinema(playback:p)
                             if p.loading {
                                 Poster(clip:clip).opacity(0.6)
                                 ProgressView().tint(.white)
@@ -199,46 +199,5 @@ struct CommentsView: View {
             page = next
             unavailable = next.comments.isEmpty
         } catch { unavailable = true }
-    }
-}
-
-struct ShortsPlayer: View {
-    let clips: [Clip]
-    let initial: String
-    @State private var id: String?
-    @State private var webClip: Clip?
-    @Environment(Playback.self) var p
-    @Environment(\.dismiss) var dismiss
-    var body: some View {
-        ScrollView(.vertical) {
-            LazyVStack(spacing:0) {
-                ForEach(clips) { clip in
-                    ZStack {
-                        Color.black
-                        if id == clip.id && p.current?.id == id {
-                            Cinema(player:p.player)
-                            if p.loading { ProgressView().tint(.white) }
-                            if let error = p.error {
-                                VStack {
-                                    Text(error).foregroundStyle(.white).multilineTextAlignment(.center)
-                                    Button("Retry") { p.play(clip,at:0,show:false) }.buttonStyle(.glass)
-                                    Button("Web player") { p.pause(); webClip = clip }.buttonStyle(.glass)
-                                }.padding()
-                            }
-                        } else { Poster(clip:clip) }
-                    }.overlay(alignment:.bottomLeading) {
-                        Text(clip.title).font(.headline).lineLimit(2).foregroundStyle(.white).shadow(radius:4)
-                            .padding().padding(.bottom,80).allowsHitTesting(false)
-                    }.containerRelativeFrame([.horizontal,.vertical]).id(clip.id)
-                }
-            }.scrollTargetLayout()
-        }.scrollPosition(id:$id).scrollTargetBehavior(.paging).scrollIndicators(.hidden)
-            .background(.black).overlay(alignment:.topTrailing) {
-                Button("Close",systemImage:"xmark") { dismiss() }.labelStyle(.iconOnly).buttonStyle(.glass).padding()
-            }.onAppear { id = initial }
-            .onChange(of:id) { _, new in
-                if let clip = clips.first(where:{ $0.id == new }) { p.play(clip,at:0,show:false) }
-            }.sheet(item:$webClip) { clip in WebSheet(clip:clip,seconds:0) }
-            .onDisappear { if webClip == nil { p.close() } }
     }
 }

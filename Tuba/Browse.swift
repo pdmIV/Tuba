@@ -5,8 +5,8 @@ struct Poster: View {
     var body: some View {
         Rectangle().fill(.quaternary)
             .overlay {
-                if clip.id == "fixture" || clip == .sample {
-                    Image(systemName: "play.fill").foregroundStyle(.red).font(.largeTitle)
+                if !Clip.valid(clip.id) {
+                    Image(systemName: "play.fill").foregroundStyle(.tint).font(.largeTitle)
                 } else {
                     AsyncImage(url: clip.thumbnail) { image in
                         image.resizable().scaledToFill()
@@ -49,6 +49,7 @@ struct ClipActions: View {
 }
 
 struct VideoCard: View {
+    @AppStorage("progressRGB") private var progressRGB = Palette.red
     let clip: Clip
     var compact = false
     @Environment(Playback.self) var p
@@ -68,7 +69,7 @@ struct VideoCard: View {
                     }
                     .overlay(alignment: .bottom) {
                         if let progress = store.data.progress[clip.id], !store.privateMode {
-                            ProgressView(value: progress).tint(.red)
+                            ProgressView(value: progress).tint(Palette.color(progressRGB))
                         }
                     }.clipShape(.rect(cornerRadius: compact ? 10 : 16))
             }.accessibilityLabel("Play " + clip.title).frame(width: compact ? 132 : nil)
@@ -99,6 +100,7 @@ struct VideoCard: View {
 }
 
 struct Browsing: View {
+    @AppStorage("showContinue") private var showContinue = true
     let feed: Feed
     var owner: Clip?
     @Environment(Library.self) var library
@@ -107,7 +109,6 @@ struct Browsing: View {
     @State private var busy = false
     @State private var message: String?
     @State private var category = "Explore"
-    @State private var selected: Clip?
     @State private var requestID = UUID()
     private let categories = ["Explore","Music","Gaming","Technology","News","Podcasts","Sports","Live"]
     var source: Feed { feed == .home && category != "Explore" ? .search(category) : feed }
@@ -127,7 +128,7 @@ struct Browsing: View {
                         }
                     }.scrollIndicators(.hidden)
                     let ongoing = library.data.history.filter { (library.data.position[$0.id] ?? 0) > 0 }
-                    if category == "Explore" && !ongoing.isEmpty && !library.privateMode {
+                    if showContinue && category == "Explore" && !ongoing.isEmpty && !library.privateMode {
                         Text("Continue watching").font(.title3.bold())
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 12) {
@@ -145,13 +146,13 @@ struct Browsing: View {
                 if feed == .shorts {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 16) {
                         ForEach(visible) { clip in
-                            Button { selected = clip } label: {
+                            Button { p.shortSession = ShortSession(clips:visible,initial:clip.id) } label: {
                                 Poster(clip: clip).aspectRatio(9/16, contentMode: .fit)
                                     .overlay { LinearGradient(colors:[.clear,.black.opacity(0.86)], startPoint:.center, endPoint:.bottom) }
                                     .overlay(alignment:.bottomLeading) {
                                         Text(clip.title).font(.subheadline.bold()).foregroundStyle(.white).multilineTextAlignment(.leading).lineLimit(3).padding(12)
                                     }.clipShape(.rect(cornerRadius: 16))
-                            }
+                            }.accessibilityLabel("Play Short " + clip.title)
                         }
                     }
                 } else {
@@ -174,7 +175,6 @@ struct Browsing: View {
         }
         .task(id: source) { await load() }
         .refreshable { await load() }
-        .fullScreenCover(item: $selected) { item in ShortsPlayer(clips: visible, initial: item.id) }
     }
 
     func load(more: Bool = false) async {
@@ -184,6 +184,10 @@ struct Browsing: View {
         busy = true
         defer { if id == requestID { busy = false } }
         if TubaApp.testing {
+            if feed == .shorts {
+                page = Page(clips:[Clip(id:"shortA",title:"First Short",short:true),Clip(id:"shortB",title:"Second Short",short:true)])
+                return
+            }
             let publicVideo = ProcessInfo.processInfo.arguments.contains("-public-video")
             page = Page(clips: [publicVideo ? Clip(id:"jNQXAC9IVRw",title:"Me at the zoo",channel:"jawed") :
                 Clip(id:"fixture",title:"The art of sound",channel:"Tuba", length:"3:12")])

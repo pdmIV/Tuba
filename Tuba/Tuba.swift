@@ -3,6 +3,7 @@ import AVKit
 
 @main
 struct TubaApp: App {
+    @AppStorage("accentRGB") private var accent = Palette.red
     @State private var player: Playback
     @Environment(\.scenePhase) private var scene
     static let testing = ProcessInfo.processInfo.arguments.contains("-fixture") || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -15,26 +16,10 @@ struct TubaApp: App {
             RootView()
                 .environment(player)
                 .environment(player.library)
-                .tint(.red)
+                .tint(Palette.color(accent))
                 .onChange(of: player.library.privateMode) { _, _ in player.historyModeChanged() }
-                .onChange(of: scene) { _, phase in if phase != .active { player.savePosition() } }
+                .onChange(of: scene) { _, phase in if phase != .active { player.endBoost(); player.savePosition() } }
         }
-    }
-}
-
-struct Cinema: UIViewControllerRepresentable {
-    let player: AVPlayer
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let vc = AVPlayerViewController()
-        vc.updatesNowPlayingInfoCenter = false
-        vc.allowsPictureInPicturePlayback = true
-        vc.canStartPictureInPictureAutomaticallyFromInline = false
-        vc.allowsVideoFrameAnalysis = false
-        vc.player = player
-        return vc
-    }
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
-        if vc.player !== player { vc.player = player }
     }
 }
 
@@ -88,6 +73,9 @@ struct RootView: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .modifier(PlayerAccessory())
+        .fullScreenCover(item:$p.shortSession,onDismiss:{
+            if p.inShorts { p.close(); p.inShorts = false }
+        }) { session in ShortsPlayer(session:session) }
         .sheet(isPresented: $settings) { Preferences() }
         .sheet(isPresented: $p.expanded) {
             WatchView().presentationDragIndicator(.visible).presentationSizing(.page)
