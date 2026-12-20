@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class TubaUITests: XCTestCase {
     @MainActor func testLaunchAndSave() throws {
@@ -41,6 +42,37 @@ final class TubaUITests: XCTestCase {
         minimize.tap()
         XCTAssertTrue(pause.waitForExistence(timeout:10))
         XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    @MainActor func testNoEmptyGlassBarInLibrary() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture", "-theme", "Dark"]
+        app.launch()
+        let library = app.buttons["Library"].firstMatch
+        XCTAssertTrue(library.waitForExistence(timeout:15))
+        library.tap()
+        XCTAssertTrue(app.buttons["New playlist"].firstMatch.waitForExistence(timeout:8))
+        XCTAssertFalse(app.buttons["Close player"].firstMatch.exists)
+        // The empty accessory has no accessibility elements. Sample the blank
+        // Library background one tab-height above the buttons, as well.
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot:shot)
+        attachment.name = "Library without playback"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        let area = CGRect(x: app.frame.midX - 8, y: library.frame.midY - 72, width:16,height:10)
+            .applying(CGAffineTransform(scaleX:scale,y:scale))
+        let sample = try XCTUnwrap(image.cropping(to:area))
+        var gray = [UInt8](repeating:0,count:16)
+        try gray.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data:bytes.baseAddress,width:4,height:4,
+                bitsPerComponent:8,bytesPerRow:4,space:CGColorSpaceCreateDeviceGray(),
+                bitmapInfo:CGImageAlphaInfo.none.rawValue))
+            context.draw(sample,in:CGRect(x:0,y:0,width:4,height:4))
+        }
+        XCTAssertLessThan(gray.map(Int.init).reduce(0,+) / gray.count, 12, "Unexpected glass above the tab bar")
     }
 
     @MainActor func testOpeningPublicVideo() throws {

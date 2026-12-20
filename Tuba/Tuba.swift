@@ -69,33 +69,68 @@ struct RootView: View {
                                 Button("Settings", systemImage: "gearshape") { settings = true }
                             }
                         }
-                }
+                }.modifier(LegacyMiniPlayerInset())
             }
             if !hideShorts {
                 Tab("Shorts", systemImage: "rectangle.portrait.on.rectangle.portrait.fill", value: 1) {
-                    NavigationStack { Browsing(feed: .shorts).navigationTitle("Shorts") }
+                    NavigationStack { Browsing(feed: .shorts).navigationTitle("Shorts") }.modifier(LegacyMiniPlayerInset())
                 }
             }
             Tab("Following", systemImage: "play.rectangle.on.rectangle.fill", value: 2) {
-                NavigationStack { Following() }
+                NavigationStack { Following() }.modifier(LegacyMiniPlayerInset())
             }
             Tab("Library", systemImage: "square.stack.fill", value: 3) {
-                NavigationStack { LibraryView(settings: $settings) }
+                NavigationStack { LibraryView(settings: $settings) }.modifier(LegacyMiniPlayerInset())
             }
             Tab(value: 4, role: .search) {
-                NavigationStack { SearchView() }
+                NavigationStack { SearchView() }.modifier(LegacyMiniPlayerInset())
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory {
-            if let clip = p.current { MiniPlayer(clip: clip) }
-        }
+        .modifier(PlayerAccessory())
         .sheet(isPresented: $settings) { Preferences() }
         .sheet(isPresented: $p.expanded) {
             WatchView().presentationDragIndicator(.visible).presentationSizing(.page)
         }
         .preferredColorScheme(theme == "Dark" ? .dark : theme == "Light" ? .light : nil)
         .onChange(of: hideShorts) { _, hidden in if hidden && tab == 1 { tab = 0 } }
+    }
+}
+
+private struct PlayerAccessory: ViewModifier {
+    @Environment(Playback.self) private var player
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.2, *) {
+            // Returning EmptyView alone still leaves a glass capsule on iOS.
+            content.tabViewBottomAccessory(isEnabled: player.current != nil) {
+                if let clip = player.current { MiniPlayer(clip: clip).environment(player) }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+// Earlier versions lack the explicit visibility switch. Reserve space inside
+// the active tab only while a player exists, keeping navigation state intact.
+private struct LegacyMiniPlayerInset: ViewModifier {
+    @Environment(Playback.self) private var player
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.2, *) {
+            content
+        } else {
+            content.safeAreaInset(edge: .bottom, spacing: 0) {
+                if let clip = player.current {
+                    MiniPlayer(clip: clip)
+                        .frame(minHeight: 52)
+                        .glassEffect(.regular, in: Capsule())
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 6)
+                }
+            }
+        }
     }
 }
 
