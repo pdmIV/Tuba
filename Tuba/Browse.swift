@@ -184,7 +184,9 @@ struct Browsing: View {
         busy = true
         defer { if id == requestID { busy = false } }
         if TubaApp.testing {
-            page = Page(clips:[Clip(id:"fixture",title:"The art of sound",channel:"Tuba", length:"3:12")])
+            let publicVideo = ProcessInfo.processInfo.arguments.contains("-public-video")
+            page = Page(clips: [publicVideo ? Clip(id:"jNQXAC9IVRw",title:"Me at the zoo",channel:"jawed") :
+                Clip(id:"fixture",title:"The art of sound",channel:"Tuba", length:"3:12")])
             return
         }
         let request = source

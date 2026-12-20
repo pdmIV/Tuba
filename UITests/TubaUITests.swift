@@ -13,4 +13,21 @@ final class TubaUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+
+    @MainActor func testOpeningPublicVideo() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture", "-public-video"]
+        app.launch()
+        let video = app.buttons["Play Me at the zoo"].firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout: 15))
+        video.tap()
+        let minimize = app.buttons["Minimize"].firstMatch
+        XCTAssertTrue(minimize.waitForExistence(timeout: 10))
+        // Exercise artwork delivery, late metadata and any unavailable-stream UI.
+        let exited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "state == %d", XCUIApplication.State.notRunning.rawValue), object: app)
+        XCTAssertEqual(XCTWaiter.wait(for:[exited],timeout:7), .timedOut)
+        XCTAssertEqual(app.state, .runningForeground)
+        minimize.tap()
+        XCTAssertTrue(app.buttons["Close player"].firstMatch.waitForExistence(timeout:5))
+    }
 }
