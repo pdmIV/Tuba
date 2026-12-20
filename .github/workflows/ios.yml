@@ -1,0 +1,56 @@
+name: Tuba iOS
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check toolchain
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun simctl list devices available
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" version
+      - name: Generate, build and validate device app
+        if: hashFiles('project.yml') != ''
+        run: bash scripts/build.sh
+      - name: Run simulator tests
+        if: hashFiles('project.yml') != ''
+        run: bash scripts/test.sh
+      - name: Upload unsigned IPA
+        if: github.event_name != 'pull_request' && hashFiles('project.yml') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Tuba-iOS-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+      - name: Retain build diagnostics
+        if: always() && hashFiles('project.yml') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Diagnostics-${{ github.run_number }}
+          path: |
+            build/*.log
+            build/*.xcresult
+            build/Build/Products/Release-iphoneos/*.dSYM
+          retention-days: 7
