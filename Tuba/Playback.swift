@@ -1,0 +1,317 @@
+import AVFoundation
+import MediaPlayer
+import Observation
+import YouTubeKit
+import UIKit
+
+struct MediaSource: Sendable {
+    let url: URL
+    let title: String?
+    let label: String
+    let adaptive: Bool
+    static func resolve(_ clip: Clip, audio: Bool, alternate: Bool) async throws -> Self {
+        if clip.id == Clip.sample.id {
+            return Self(url: URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8")!,
+                        title: nil, label: "Apple HLS", adaptive: true)
+        }
+        let video = YouTube(videoID: clip.id, methods: [.local])
+        try await video.checkAvailability()
+        let hls = try? await video.livestreams.first(where: { $0.streamType == .hls })
+        try Task.checkCancellation()
+        let title = clip.channel.isEmpty ? (try? await video.metadata)?.title : nil
+        if !audio && !alternate, let hls {
+            return Self(url: hls.url, title: title, label: "Adaptive HLS", adaptive: true)
+        }
+        let streams = try await video.streams.filter { $0.isNativelyPlayable }
+        let chosen = audio ? streams.filterAudioOnly().highestAudioBitrateStream() :
+            streams.filterVideoAndAudio().highestResolutionStream()
+        guard let chosen else {
+            if let hls { return Self(url: hls.url, title: title, label: "Adaptive HLS", adaptive: true) }
+            throw PlaybackError.unsupported
+        }
+        try await chosen.waitUntilAvailable()
+        let format = chosen.videoResolution.map { "\($0)p" } ?? (audio ? "Audio" : "Video")
+        return Self(url: chosen.url, title: title, label: format, adaptive: false)
+    }
+}
+
+enum PlaybackError: LocalizedError {
+    case unsupported
+    var errorDescription: String? { "No compatible stream is available for this video." }
+}
+
+@MainActor @Observable
+final class Playback {
+    let player = AVPlayer()
+    let library: Library
+    var current: Clip?
+    var expanded = false
+    var playing = false
+    var loading = false
+    var error: String?
+    var elapsed = 0.0
+    var duration = 0.0
+    var format = ""
+    var adaptive = false
+    var audioOnly = false
+    var repeatOne = false
+    var autoplay = UserDefaults.standard.bool(forKey: "autoplay") {
+        didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") }
+    }
+    var related = Page()
+    var speed: Float = 1 {
+        didSet { player.defaultRate = speed; if playing { player.rate = speed } }
+    }
+    var height = 0 { didSet { applyQuality() } }
+    var sleepUntil: Date?
+    @ObservationIgnored private var timerTask: Task<Void,Never>?
+    @ObservationIgnored private var request: Task<Void,Never>?
+    @ObservationIgnored private var details: Task<Void,Never>?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var notifications: [NSObjectProtocol] = []
+    @ObservationIgnored private var clock: Any?
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var retried = false
+    @ObservationIgnored private var wantsResume = false
+    @ObservationIgnored private var artwork: MPMediaItemArtwork?
+    @ObservationIgnored private var lastSave = 0.0
+    @ObservationIgnored private var pendingStart = 0.0
+
+    init(library: Library) {
+        self.library = library
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        player.allowsExternalPlayback = true
+        player.actionAtItemEnd = .pause
+        observe()
+        commands()
+    }
+    func play(_ clip: Clip, at offset: Double? = nil, show: Bool = true, retry: Bool = false) {
+        if !retry { savePosition() }
+        request?.cancel()
+        let token = UUID()
+        generation = token
+        retried = retry
+        wantsResume = false
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        if current?.id != clip.id {
+            details?.cancel()
+            related = Page()
+            artwork = nil
+            if clip.id != Clip.sample.id { loadDetails(clip) }
+        }
+        current = clip
+        error = nil
+        format = ""
+        adaptive = false
+        loading = true
+        duration = 0
+        let start = offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0
+        pendingStart = start
+        elapsed = start
+        lastSave = start
+        if show { expanded = true }
+        nowPlaying()
+        request = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let media = try await MediaSource.resolve(clip, audio: audioOnly, alternate: retry)
+                guard token == generation, !Task.isCancelled else { return }
+                if let title = media.title { current?.title = title }
+                format = media.label
+                adaptive = media.adaptive
+                let item = AVPlayerItem(url: media.url)
+                player.replaceCurrentItem(with: item)
+                applyQuality()
+                if start > 0 { item.seek(to: CMTime(seconds: start, preferredTimescale: 600), completionHandler: nil) }
+                resume()
+            } catch {
+                guard token == generation, !Task.isCancelled else { return }
+                if !retry && !audioOnly && !(error is PlaybackError) {
+                    play(clip, at: start, show: false, retry: true)
+                    return
+                }
+                loading = false
+                if let e = error as? URLError, e.code == .timedOut { self.error = "YouTube timed out. Try again." }
+                else if error is PlaybackError { self.error = error.localizedDescription }
+                else { self.error = "Couldn’t open this stream. It may require sign-in or be unavailable." }
+            }
+        }
+    }
+    private func loadDetails(_ clip: Clip) {
+        details = Task { [weak self] in
+            async let page = try? Catalog.shared.page(.related(clip.id))
+            if let url = clip.thumbnail, let (data, _) = try? await URLSession.shared.data(from: url),
+               let image = UIImage(data: data), !Task.isCancelled, self?.current?.id == clip.id {
+                self?.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                self?.nowPlaying()
+            }
+            if var result = await page, !Task.isCancelled, self?.current?.id == clip.id {
+                result.clips.removeAll { $0.id == clip.id }
+                self?.related = result
+            }
+        }
+    }
+    func resume() {
+        guard let item = player.currentItem else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .moviePlayback)
+            try session.setActive(true)
+            if duration > 0 && elapsed >= duration - 0.25 { seek(0) }
+            player.playImmediately(atRate: speed)
+            if item.status == .failed { failed() }
+        } catch { loading = false; self.error = "Couldn’t activate audio output." }
+    }
+    func pause() { wantsResume = false; player.pause(); savePosition(); nowPlaying() }
+    func toggle() {
+        if player.timeControlStatus == .paused { resume() } else { pause() }
+    }
+    func seek(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        elapsed = max(0, duration > 0 ? min(seconds, duration) : seconds)
+        player.seek(to: CMTime(seconds: elapsed, preferredTimescale: 600))
+        nowPlaying()
+    }
+    func enqueue(_ clip: Clip, first: Bool = false) {
+        var list = library.data.queue.filter { $0.id != clip.id }
+        list.insert(clip, at: first ? 0 : list.count)
+        library.data.queue = list
+        nowPlaying()
+    }
+    var nextClip: Clip? { library.data.queue.first ?? (autoplay ? related.clips.first : nil) }
+    func next() {
+        guard let clip = nextClip else { return }
+        library.data.queue.removeAll { $0.id == clip.id }
+        play(clip, at: 0, show: false)
+    }
+    func close() {
+        pause()
+        generation = UUID()
+        request?.cancel(); details?.cancel()
+        player.replaceCurrentItem(with: nil)
+        current = nil; expanded = false; loading = false; playing = false
+        setSleep(0)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    func setSleep(_ minutes: Int) {
+        timerTask?.cancel()
+        sleepUntil = minutes > 0 ? Date().addingTimeInterval(Double(minutes * 60)) : nil
+        guard minutes > 0 else { return }
+        timerTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(minutes * 60))
+            if !Task.isCancelled { self?.pause(); self?.sleepUntil = nil }
+        }
+    }
+    private func applyQuality() {
+        player.currentItem?.preferredMaximumResolution = height > 0 ?
+            CGSize(width: CGFloat(height) * 16 / 9, height: CGFloat(height)) : .zero
+    }
+    func savePosition() {
+        guard let current, !library.privateMode, player.currentItem?.status == .readyToPlay, elapsed > 0 else { return }
+        lastSave = elapsed
+        library.data.remember(current, at: elapsed, duration: duration)
+    }
+    private func failed() {
+        guard let current else { return }
+        if !retried { play(current, at: elapsed, show: false, retry: true) }
+        else { loading = false; error = "This stream stopped responding. Retry or open it in YouTube." }
+    }
+    private func observe() {
+        observations.append(player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.playing = self.player.timeControlStatus == .playing
+                if self.playing { self.loading = false }
+                if !self.playing { self.savePosition() }
+                self.nowPlaying()
+            }
+        })
+        observations.append(player.observe(\.currentItem?.status, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, let item = self.player.currentItem else { return }
+                if item.status == .failed { self.failed() }
+                else if item.status == .readyToPlay {
+                    self.loading = false
+                    self.duration = item.duration.seconds.isFinite ? item.duration.seconds : 0
+                    self.nowPlaying()
+                }
+            }
+        })
+        clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let item = self.player.currentItem, item.status == .readyToPlay else { return }
+                let t = item.currentTime().seconds
+                if t.isFinite { self.elapsed = max(0, t) }
+                if item.duration.seconds.isFinite { self.duration = item.duration.seconds }
+                if abs(self.elapsed - self.lastSave) >= 10 { self.savePosition(); self.nowPlaying() }
+            }
+        }
+        let center = NotificationCenter.default
+        for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
+            notifications.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] event in
+                guard let item = event.object as? AVPlayerItem else { return }
+                Task { @MainActor in
+                    guard let self, item === self.player.currentItem else { return }
+                    if name == AVPlayerItem.failedToPlayToEndTimeNotification { self.failed(); return }
+                    if self.duration > 0 { self.elapsed = self.duration }
+                    self.savePosition()
+                    if self.repeatOne { self.seek(0); self.resume() }
+                    else if self.nextClip != nil { self.next() }
+                    else { self.pause() }
+                }
+            })
+        }
+        notifications.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+            let type = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let flags = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            Task { @MainActor in
+                guard let self else { return }
+                if type == AVAudioSession.InterruptionType.began.rawValue {
+                    self.wantsResume = self.playing
+                    self.player.pause()
+                } else if self.wantsResume && AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume) {
+                    self.wantsResume = false
+                    self.resume()
+                }
+            }
+        })
+        notifications.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
+            if n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                Task { @MainActor in self?.pause() }
+            }
+        })
+    }
+    private func commands() {
+        let rc = MPRemoteCommandCenter.shared()
+        func bind(_ command: MPRemoteCommand, _ action: @escaping @MainActor @Sendable (Playback) -> Void) {
+            command.addTarget { [weak self] _ in
+                Task { @MainActor in if let self { action(self) } }
+                return .success
+            }
+        }
+        bind(rc.playCommand) { $0.resume() }
+        bind(rc.pauseCommand) { $0.pause() }
+        bind(rc.togglePlayPauseCommand) { $0.toggle() }
+        bind(rc.nextTrackCommand) { $0.next() }
+        rc.skipBackwardCommand.preferredIntervals = [10]
+        rc.skipForwardCommand.preferredIntervals = [10]
+        bind(rc.skipBackwardCommand) { $0.seek($0.elapsed - 10) }
+        bind(rc.skipForwardCommand) { $0.seek($0.elapsed + 10) }
+        rc.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let value = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
+            Task { @MainActor in self?.seek(value) }
+            return .success
+        }
+    }
+    private func nowPlaying() {
+        guard let current else { return }
+        var info: [String:Any] = [MPMediaItemPropertyTitle:current.title, MPMediaItemPropertyArtist:current.channel,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime:elapsed, MPNowPlayingInfoPropertyPlaybackRate:player.rate]
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        info[MPMediaItemPropertyArtwork] = artwork
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = nextClip != nil
+    }
+}

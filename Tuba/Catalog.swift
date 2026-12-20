@@ -1,0 +1,245 @@
+import Foundation
+
+struct Clip: Identifiable, Hashable, Codable, Sendable {
+    let id: String
+    var title: String
+    var channel = ""
+    var channelID = ""
+    var length = ""
+    var detail = ""
+    var short = false
+    var thumbnail: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg") }
+    var link: URL { URL(string: "https://youtu.be/\(id)")! }
+    static let sample = Clip(id: "sample", title: "Bip Bop", channel: "Apple HLS test stream")
+    static func valid(_ id: String) -> Bool {
+        id.utf8.count == 11 && id.range(of: "^[a-zA-Z0-9_-]{11}$", options: .regularExpression) != nil
+    }
+}
+
+struct VideoLink {
+    let clip: Clip
+    let time: Double?
+
+    init?(_ input: String) {
+        var raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !raw.contains("://") { raw = "https://" + raw }
+        guard let url = URLComponents(string: raw), let host = url.host?.lowercased(),
+              ["https","http"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        let parts = url.path.split(separator: "/").map(String.init)
+        func query(_ name: String) -> String? { url.queryItems?.first { $0.name == name }?.value }
+        let id: String
+        if host == "youtu.be", parts.count == 1 { id = parts[0] }
+        else if ["www.youtube.com","youtube.com","m.youtube.com","music.youtube.com"].contains(host) {
+            if parts == ["watch"] { id = query("v") ?? "" }
+            else if parts.count == 2 && ["shorts","embed","live"].contains(parts[0]) { id = parts[1] }
+            else { return nil }
+        } else { return nil }
+        guard Clip.valid(id) else { return nil }
+        clip = Clip(id: id, title: "YouTube video", short: parts.first == "shorts")
+        let fragment = url.fragment.flatMap { $0.hasPrefix("t=") ? String($0.dropFirst(2)) : nil }
+        let stamp = query("t") ?? query("start") ?? fragment
+        time = stamp.flatMap(Self.seconds)
+    }
+
+    static func seconds(_ raw: String) -> Double? {
+        var total = 0.0, digits = ""
+        var previous = 86400.0
+        guard !raw.isEmpty, raw.count <= 16 else { return nil }
+        for char in raw.lowercased() {
+            if char.isASCII && char.isNumber { digits.append(char); continue }
+            guard let n = Double(digits), let mult = ["h":3600.0, "m":60.0, "s":1.0][String(char)],
+                  mult < previous else { return nil }
+            total += n * mult
+            digits = ""
+            previous = mult
+        }
+        guard digits.isEmpty || previous > 1 else { return nil }
+        total += Double(digits) ?? 0
+        return total <= 604800 ? total : nil
+    }
+}
+
+enum Feed: Hashable, Sendable {
+    case home, search(String), channel(String), related(String), shorts
+}
+
+struct Page: Sendable {
+    var clips: [Clip] = []
+    var token: String?
+    var version = ""
+    var visitor = ""
+    var commentsToken: String?
+    var comments: [String] = []
+}
+
+enum CatalogError: LocalizedError {
+    case noResults, incompatible, restricted
+    var errorDescription: String? {
+        switch self {
+        case .noResults: "No matching videos found."
+        case .incompatible: "YouTube didn’t return a readable feed. Try another search or paste a link."
+        case .restricted: "This request is unavailable while signed out or temporarily limited."
+        }
+    }
+}
+
+typealias ObjectMap = [String: Any]
+
+enum FeedParser {
+    static func text(_ value: Any?) -> String {
+        if let s = value as? String { return s }
+        guard let d = value as? ObjectMap else { return "" }
+        if let s = (d["simpleText"] ?? d["content"]) as? String { return s }
+        return (d["runs"] as? [ObjectMap])?.compactMap { $0["text"] as? String }.joined() ?? ""
+    }
+
+    static func first(_ key: String, in value: Any?) -> Any? {
+        if let d = value as? ObjectMap {
+            if let v = d[key] { return v }
+            for k in d.keys.sorted() {
+                if let v = first(key, in: d[k]) { return v }
+            }
+        } else if let a = value as? [Any] {
+            for x in a { if let v = first(key, in: x) { return v } }
+        }
+        return nil
+    }
+
+    static func parse(_ data: Data) throws -> Page {
+        let root = try JSONSerialization.jsonObject(with: data)
+        var result = Page()
+        var seen = Set<String>()
+        let types = ["videoRenderer","compactVideoRenderer","gridVideoRenderer","videoWithContextRenderer",
+                     "reelItemRenderer","shortsLockupViewModel","lockupViewModel","playlistVideoRenderer"]
+        func walk(_ item: Any, comments: Bool = false) {
+            if let array = item as? [Any] {
+                for child in array { walk(child, comments: comments) }
+                return
+            }
+            guard let d = item as? ObjectMap else { return }
+            if d.keys.contains(where: { key in
+                let k = key.lowercased()
+                return k.contains("promoted") || k.contains("advertis") || k.contains("sponsored")
+                    || k.hasPrefix("adslot") || k == "addisplayrenderer" || k == "adplacements"
+                    || k == "infeedadlayoutRenderer".lowercased()
+            }) { return }
+            if let comment = d["commentEntityPayload"] as? ObjectMap,
+               let p = comment["properties"] as? ObjectMap {
+                let body = text(p["content"])
+                let name = text((comment["author"] as? ObjectMap)?["displayName"])
+                if !body.isEmpty { result.comments.append(name + "\n" + body) }
+                return
+            }
+            if let c = d["continuationItemRenderer"], let cmd = first("continuationCommand", in: c) as? ObjectMap,
+               let token = cmd["token"] as? String {
+                if comments { result.commentsToken = result.commentsToken ?? token }
+                else { result.token = token }
+                return
+            }
+            for key in types {
+                guard let v = d[key] as? ObjectMap else { continue }
+                let short = key.contains("shorts") || key.hasPrefix("reel") || first("reelWatchEndpoint", in: v) != nil
+                let id = (v["videoId"] ?? v["contentId"] ?? first("videoId", in: v)) as? String ?? ""
+                guard Clip.valid(id), !seen.contains(id) else { return }
+                let meta = first("lockupMetadataViewModel", in: v) as? ObjectMap
+                let rows = first("metadataRows", in: meta) as? [ObjectMap] ?? []
+                let lines = rows.map { row in
+                    (row["metadataParts"] as? [ObjectMap] ?? []).map { text($0["text"]) }.joined(separator: " · ")
+                }
+                let by = v["ownerText"] ?? v["shortBylineText"] ?? v["longBylineText"]
+                let owner = text(by)
+                let channel = owner.isEmpty ? (lines.first ?? "") : owner
+                let browse = first("browseId", in: by ?? meta) as? String ?? ""
+                let title = text(v["title"] ?? v["headline"] ?? meta?["title"] ?? first("primaryText", in: v))
+                guard !title.isEmpty else { return }
+                let badge = first("thumbnailBadgeViewModel", in: v) as? ObjectMap
+                let length = text(v["lengthText"] ?? badge?["text"])
+                let views = [text(v["viewCountText"]), text(v["publishedTimeText"])].filter { !$0.isEmpty }
+                let detail = lines.count > 1 ? lines[1] : views.joined(separator: " · ")
+                seen.insert(id)
+                result.clips.append(Clip(id: id, title: title, channel: channel,
+                    channelID: browse.hasPrefix("UC") ? browse : "", length: length, detail: detail, short: short))
+                return
+            }
+            let isComments = comments || (d["targetId"] as? String)?.contains("comment") == true
+                || (d["sectionIdentifier"] as? String)?.contains("comment") == true
+            for k in d.keys.sorted() where !["playerOverlays","trackingParams","header","topbar","sidebar"].contains(k) {
+                if let value = d[k] { walk(value, comments: isComments || k.lowercased().contains("comment")) }
+            }
+        }
+        walk(root)
+        return result
+    }
+
+    static func initial(_ html: String) throws -> Page {
+        for marker in ["var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = "] {
+            guard let start = html.range(of: marker)?.upperBound,
+                  let end = html.range(of: "</script>", range: start..<html.endIndex)?.lowerBound,
+                  let close = html[start..<end].lastIndex(of: "}") else { continue }
+            if var page = try? parse(Data(html[start...close].utf8)) {
+                func field(_ key: String) -> String {
+                    guard let r = html.range(of: "\"\(key)\":\"") else { return "" }
+                    return String(html[r.upperBound...].prefix(while: { $0 != "\"" }).prefix(2048))
+                }
+                page.version = field("INNERTUBE_CLIENT_VERSION")
+                page.visitor = field("VISITOR_DATA")
+                return page
+            }
+        }
+        throw CatalogError.incompatible
+    }
+}
+
+actor Catalog {
+    static let shared = Catalog()
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config)
+    }()
+
+    func page(_ feed: Feed, after previous: Page? = nil, comments: Bool = false) async throws -> Page {
+        var url = URLComponents(string: "https://www.youtube.com")!
+        var endpoint = "browse"
+        var query = [URLQueryItem(name: "hl", value: "en")]
+        switch feed {
+        case .home: url.path = "/"
+        case .channel(let id): url.path = "/channel/\(id)/videos"
+        case .related(let id):
+            url.path = "/watch"; endpoint = "next"; query.append(.init(name: "v", value: id))
+        case .search(let term):
+            url.path = "/results"; endpoint = "search"; query.append(.init(name: "search_query", value: term))
+        case .shorts:
+            url.path = "/results"; endpoint = "search"; query.append(.init(name: "search_query", value: "#shorts"))
+        }
+        url.queryItems = query
+        guard let address = url.url else { throw CatalogError.incompatible }
+        var request = URLRequest(url: address)
+        if let last = previous {
+            guard let token = comments ? last.commentsToken : last.token, !last.version.isEmpty else { throw CatalogError.noResults }
+            request.url = URL(string: "https://www.youtube.com/youtubei/v1/\(endpoint)?prettyPrint=false")
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let client = ["clientName":"WEB","clientVersion":last.version,"hl":"en","visitorData":last.visitor]
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["context":["client":client],"continuation":token] as ObjectMap)
+        }
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+        let (data,response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CatalogError.restricted }
+        var page: Page
+        if let last = previous {
+            page = try FeedParser.parse(data)
+            page.version = last.version
+            page.visitor = last.visitor
+            if comments && page.commentsToken == nil { page.commentsToken = page.token }
+        } else {
+            page = try FeedParser.initial(String(decoding: data, as: UTF8.self))
+        }
+        if feed == .home && page.clips.isEmpty { return try await self.page(.search("popular videos this week")) }
+        if feed == .shorts { page.clips = page.clips.filter(\.short) }
+        return page
+    }
+}

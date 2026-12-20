@@ -1,0 +1,89 @@
+import Foundation
+import Observation
+import SwiftData
+
+@Model
+final class Shelf {
+    var snapshot: Data = Data()
+    init() {}
+}
+
+struct LibraryData: Codable, Sendable {
+    var history: [Clip] = []
+    var saved: [Clip] = []
+    var liked: [Clip] = []
+    var follows: [Clip] = []
+    var hidden = Set<String>()
+    var lists: [String:[Clip]] = [:]
+    var position: [String:Double] = [:]
+    var progress: [String:Double] = [:]
+    var recent: [String] = []
+    var home: [Clip] = []
+    var queue: [Clip] = []
+
+    mutating func remember(_ clip: Clip, at seconds: Double, duration: Double) {
+        guard clip.id != Clip.sample.id, seconds.isFinite, seconds >= 0 else { return }
+        history.removeAll { $0.id == clip.id }
+        history.insert(clip, at: 0)
+        if history.count > 400 {
+            let old = history.removeLast()
+            position[old.id] = nil
+            progress[old.id] = nil
+        }
+        position[clip.id] = seconds
+        if duration.isFinite && duration > 0 {
+            progress[clip.id] = min(1, seconds / duration)
+            if seconds >= duration - 2 || seconds / duration >= 0.98 {
+                position[clip.id] = nil
+                progress[clip.id] = 1
+            }
+        }
+    }
+}
+
+@MainActor @Observable
+final class Library {
+    private let container: ModelContainer?
+    private let shelf: Shelf
+    var data = LibraryData() { didSet { save() } }
+    var warning: String?
+    var privateMode = UserDefaults.standard.bool(forKey: "private") {
+        didSet { UserDefaults.standard.set(privateMode, forKey: "private") }
+    }
+    init(ephemeral: Bool = false) {
+        do {
+            let container = try ModelContainer(for: Shelf.self, configurations: ModelConfiguration(isStoredInMemoryOnly: ephemeral))
+            let existing = try container.mainContext.fetch(FetchDescriptor<Shelf>()).first
+            let current = existing ?? Shelf()
+            if existing == nil { container.mainContext.insert(current) }
+            let state = current.snapshot.isEmpty ? LibraryData() : try JSONDecoder().decode(LibraryData.self, from: current.snapshot)
+            self.container = container
+            self.shelf = current
+            self.data = state
+        } catch {
+            self.container = nil
+            self.shelf = Shelf()
+            warning = "Library unavailable. Changes are temporary until storage is restored."
+        }
+    }
+    func save() {
+        guard let context = container?.mainContext else { return }
+        do {
+            shelf.snapshot = try JSONEncoder().encode(data)
+            try context.save()
+        } catch { warning = "Couldn’t save your library. Check device storage." }
+    }
+    func toggle(_ clip: Clip, in key: WritableKeyPath<LibraryData,[Clip]>) {
+        let follows = key == \LibraryData.follows
+        var items = data[keyPath:key]
+        if let i = items.firstIndex(where: { follows ? $0.channelID == clip.channelID : $0.id == clip.id }) {
+            items.remove(at: i)
+        } else { items.insert(clip, at: 0) }
+        data[keyPath:key] = items
+    }
+    func clearHistory() {
+        var d = data
+        d.history = []; d.progress = [:]; d.position = [:]; d.recent = []
+        data = d
+    }
+}
