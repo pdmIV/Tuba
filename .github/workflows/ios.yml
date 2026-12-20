@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -32,18 +31,6 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" version
-      - name: Check previous simulator crashes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          prior=$(gh run list --workflow ios.yml --branch main --event push --status failure --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [[ -n "$prior" ]]; then
-            gh run download "$prior" --pattern 'Diagnostics-*' -D "$RUNNER_TEMP/prior"
-            result=$(find "$RUNNER_TEMP/prior" -name Tests.xcresult -print -quit)
-            if [[ -n "$result" ]]; then bash scripts/crash-report.sh "$result"; fi
-          fi
       - name: Generate, build and validate device app
         run: bash scripts/build.sh
       - name: Run simulator tests
