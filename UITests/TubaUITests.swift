@@ -99,15 +99,29 @@ final class TubaUITests: XCTestCase {
 
     @MainActor func testSettings() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-fixture", "-showContinue", "YES"]
+        app.launchArguments = ["-fixture", "-history"]
         app.launch()
+        let shelf = app.staticTexts["Continue watching"].firstMatch
+        XCTAssertTrue(shelf.waitForExistence(timeout:15))
         let settings = app.buttons["Settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout:15))
         settings.tap()
         let toggle = app.switches["Show Continue Watching"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout:8))
-        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.9,dy:0.5)).tap()
-        XCTAssertEqual(toggle.value as? String,"0")
+        let done = app.buttons["Done"].firstMatch
+        func flip() {
+            toggle.coordinate(withNormalizedOffset:CGVector(dx:0.9,dy:0.5)).tap()
+            done.tap()
+            XCTAssertTrue(settings.waitForExistence(timeout:8))
+        }
+        flip()
+        XCTAssertTrue(shelf.waitForNonExistence(timeout:5))
+        settings.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout:6))
+        flip()
+        XCTAssertTrue(shelf.waitForExistence(timeout:6))
+        settings.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout:6))
         app.buttons["Colors"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Reset colors"].firstMatch.waitForExistence(timeout:5))
         app.navigationBars.buttons.firstMatch.tap()

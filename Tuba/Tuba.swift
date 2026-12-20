@@ -10,6 +10,12 @@ struct TubaApp: App {
     static let testing = ProcessInfo.processInfo.arguments.contains("-fixture") || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     init() {
         let library = Library(ephemeral: Self.testing)
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.testing && ProcessInfo.processInfo.arguments.contains("-history") {
+            UserDefaults.standard.set(true,forKey:"showContinue")
+            library.data.remember(Clip(id:"fixture",title:"Resume me"),at:15,duration:90)
+        }
+        #endif
         _player = State(initialValue: Playback(library: library))
     }
     var body: some Scene {
