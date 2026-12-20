@@ -75,7 +75,6 @@ final class Playback {
     @ObservationIgnored private var wantsResume = false
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var lastSave = 0.0
-    @ObservationIgnored private var pendingStart = 0.0
 
     init(library: Library) {
         self.library = library
@@ -107,7 +106,6 @@ final class Playback {
         loading = true
         duration = 0
         let start = offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0
-        pendingStart = start
         elapsed = start
         lastSave = start
         if show { expanded = true }

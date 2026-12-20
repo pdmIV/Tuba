@@ -10,7 +10,7 @@ permissions:
   contents: read
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -32,20 +32,18 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" version
       - name: Generate, build and validate device app
-        if: hashFiles('project.yml') != ''
         run: bash scripts/build.sh
       - name: Run simulator tests
-        if: hashFiles('project.yml') != ''
         run: bash scripts/test.sh
       - name: Upload unsigned IPA
-        if: github.event_name != 'pull_request' && hashFiles('project.yml') != ''
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Tuba-iOS-${{ github.run_number }}
           path: dist/
           if-no-files-found: error
       - name: Retain build diagnostics
-        if: always() && hashFiles('project.yml') != ''
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Diagnostics-${{ github.run_number }}

@@ -1,0 +1,193 @@
+import SwiftUI
+
+struct Following: View {
+    @Environment(Library.self) var store
+    @State private var clips: [Clip] = []
+    @State private var failed = 0
+    @State private var busy = false
+    @State private var filter = "All"
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment:.leading, spacing:16) {
+                if store.data.follows.isEmpty {
+                    ContentUnavailableView("Follow your favorites", systemImage:"person.2", description:Text("Use the menu beside a video to follow its channel on this device."))
+                } else {
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(store.data.follows, id: \.channelID) { item in
+                                NavigationLink {
+                                    Browsing(feed:.channel(item.channelID),owner:item).navigationTitle(item.channel)
+                                } label: {
+                                    VStack {
+                                        Poster(clip:item).frame(width:62,height:62).clipShape(Circle())
+                                        Text(item.channel).font(.caption).lineLimit(1).frame(width:85)
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }.scrollIndicators(.hidden)
+                    Picker("Uploads",selection:$filter) {
+                        ForEach(["All","Unwatched","Live"],id:\.self) { Text($0) }
+                    }.pickerStyle(.segmented)
+                    if busy { ProgressView().frame(maxWidth:.infinity) }
+                    if failed > 0 { Text("Couldn’t refresh \(failed) channels. Pull down to retry.").font(.callout).foregroundStyle(.secondary) }
+                    ForEach(clips.filter { item in
+                        !store.data.hidden.contains(item.id) && (filter == "All" ||
+                            (filter == "Unwatched" && !store.data.history.contains { $0.id == item.id }) ||
+                            (filter == "Live" && item.length.uppercased() == "LIVE"))
+                    }) { clip in VideoCard(clip:clip) }
+                }
+            }.padding(.horizontal)
+        }.navigationTitle("Following").task(id:store.data.follows) { await refresh() }.refreshable { await refresh() }
+    }
+
+    func refresh() async {
+        busy = true
+        defer { busy = false }
+        var latest: [Clip] = []
+        var errors = 0
+        let channels = store.data.follows
+        for start in stride(from:0,to:channels.count,by:4) {
+            if Task.isCancelled { return }
+            await withTaskGroup(of: [Clip]?.self) { group in
+                for owner in channels.dropFirst(start).prefix(4) {
+                    group.addTask {
+                        guard let page = try? await Catalog.shared.page(.channel(owner.channelID)) else { return nil }
+                        return page.clips.prefix(12).map { clip in
+                            var c = clip
+                            c.channel = owner.channel
+                            c.channelID = owner.channelID
+                            return c
+                        }
+                    }
+                }
+                for await batch in group {
+                    if let batch { latest += batch } else { errors += 1 }
+                }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        failed = errors
+        var seen = Set<String>()
+        clips = latest.filter { seen.insert($0.id).inserted }.sorted { Self.age($0.detail) < Self.age($1.detail) }
+    }
+    static func age(_ detail:String) -> Int {
+        let words = detail.lowercased().split(separator:" ")
+        for (index,word) in words.enumerated() where index > 0 {
+            for (prefix,seconds) in ["second":1,"minute":60,"hour":3600,"day":86400,"week":604800,"month":2592000,"year":31536000] where word.hasPrefix(prefix) {
+                return min(9999,max(0,Int(words[index-1]) ?? 1)) * seconds
+            }
+        }
+        return Int.max
+    }
+}
+
+struct ClipList: View {
+    let name: String
+    @Binding var clips: [Clip]
+    @Environment(Playback.self) var p
+    var body: some View {
+        List {
+            if !clips.isEmpty {
+                Button("Play all",systemImage:"play.fill") {
+                    guard let first = clips.first else { return }
+                    p.library.data.queue = Array(clips.dropFirst())
+                    p.play(first)
+                }
+            }
+            ForEach(clips) { clip in VideoCard(clip:clip,compact:true) }
+                .onDelete { clips.remove(atOffsets:$0) }
+                .onMove { clips.move(fromOffsets:$0,toOffset:$1) }
+        }.listStyle(.plain).navigationTitle(name)
+            .toolbar { EditButton() }
+            .overlay { if clips.isEmpty { ContentUnavailableView("No videos",systemImage:"rectangle.stack") } }
+    }
+}
+
+struct LibraryView: View {
+    @Environment(Library.self) var store
+    @Binding var settings: Bool
+    @State private var newList = false
+    @State private var name = ""
+    var body: some View {
+        @Bindable var store = store
+        List {
+            if let warning = store.warning { Text(warning).foregroundStyle(.orange) }
+            Section {
+                NavigationLink { ClipList(name:"Queue", clips:$store.data.queue) } label: { Label("Queue",systemImage:"text.line.first.and.arrowtriangle.forward") }
+                NavigationLink { ClipList(name:"Watch Later",clips:$store.data.saved) } label: { Label("Watch Later",systemImage:"bookmark") }
+                NavigationLink { ClipList(name:"Liked",clips:$store.data.liked) } label: { Label("Liked",systemImage:"hand.thumbsup") }
+                NavigationLink {
+                    ClipList(name:"History",clips: Binding(get:{store.data.history}, set:{ items in
+                        let ids = Set(items.map(\.id))
+                        store.data.position = store.data.position.filter { ids.contains($0.key) }
+                        store.data.progress = store.data.progress.filter { ids.contains($0.key) }
+                        store.data.history = items
+                    }))
+                } label: { Label("History",systemImage:"clock.arrow.circlepath") }
+            } header: { Text("On this device") }
+            Section("Playlists") {
+                Button("New playlist",systemImage:"plus") { name = ""; newList = true }
+                ForEach(store.data.lists.keys.sorted(),id:\.self) { key in
+                    NavigationLink {
+                        ClipList(name:key,clips:Binding(get:{store.data.lists[key] ?? []}, set:{store.data.lists[key] = $0}))
+                    } label: { Label(key,systemImage:"play.rectangle.on.rectangle") }
+                        .swipeActions { Button("Delete",role:.destructive) { store.data.lists[key] = nil } }
+                }
+            }
+        }.navigationTitle("Library")
+            .toolbar { Button("Settings",systemImage:"gearshape") { settings = true } }
+            .alert("New playlist",isPresented:$newList) {
+                TextField("Name",text:$name)
+                Button("Cancel",role:.cancel) {}
+                Button("Create") {
+                    let key = name.trimmingCharacters(in:.whitespacesAndNewlines)
+                    if !key.isEmpty && store.data.lists[key] == nil { store.data.lists[key] = [] }
+                }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || store.data.lists[name] != nil)
+            }
+    }
+}
+
+struct Preferences: View {
+    @Environment(Playback.self) var player
+    @Environment(Library.self) var store
+    @Environment(\.dismiss) var dismiss
+    @AppStorage("hideShorts") var hideShorts = false
+    @AppStorage("theme") var theme = "Dark"
+    @State private var confirm = false
+    var body: some View {
+        @Bindable var player = player
+        @Bindable var store = store
+        NavigationStack {
+            Form {
+                Section("Appearance") {
+                    Picker("Theme",selection:$theme) { ForEach(["System","Dark","Light"],id:\.self) { Text($0) } }
+                    Toggle("Hide Shorts tab",isOn:$hideShorts)
+                }
+                Section {
+                    Toggle("Autoplay related videos",isOn:$player.autoplay)
+                    LabeledContent("Promoted cards",value:"Filtered")
+                    LabeledContent("Playback",value:"Native")
+                } header: { Text("Playback") } footer: {
+                    Text("Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback.")
+                }
+                Section {
+                    Toggle("Pause history and searches",isOn:$store.privateMode)
+                    Button("Restore hidden videos") { store.data.hidden.removeAll() }.disabled(store.data.hidden.isEmpty)
+                    Button("Clear watch and search history",role:.destructive) { confirm = true }
+                } footer: { Text("Follows, likes and playlists live on this device. Tuba sends video requests to YouTube without signing in.") }
+                Section("Diagnostics") {
+                    Button("Play Apple test stream",systemImage:"waveform") {
+                        dismiss()
+                        Task { try? await Task.sleep(for:.milliseconds(450)); player.play(.sample) }
+                    }
+                    LabeledContent("Tuba",value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                }
+            }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { dismiss() } }
+                .confirmationDialog("Clear history and playback positions?",isPresented:$confirm) {
+                    Button("Clear history",role:.destructive) { store.clearHistory() }
+                }
+        }
+    }
+}

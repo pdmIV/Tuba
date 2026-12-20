@@ -1,0 +1,270 @@
+import SwiftUI
+
+struct Poster: View {
+    let clip: Clip
+    var body: some View {
+        Rectangle().fill(.quaternary)
+            .overlay {
+                if clip.id == "fixture" || clip == .sample {
+                    Image(systemName: "play.fill").foregroundStyle(.red).font(.largeTitle)
+                } else {
+                    AsyncImage(url: clip.thumbnail) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Image(systemName: "play.rectangle.fill").foregroundStyle(.tertiary)
+                    }
+                }
+            }.clipped().accessibilityHidden(true)
+    }
+}
+
+struct ClipActions: View {
+    @Environment(Library.self) var store
+    @Environment(Playback.self) var p
+    let clip: Clip
+    var body: some View {
+        SaveButton(clip: clip)
+        Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") { p.enqueue(clip, first: true) }
+        Button("Add to queue", systemImage: "text.badge.plus") { p.enqueue(clip) }
+        if !store.data.lists.isEmpty {
+            Menu("Add to playlist", systemImage: "music.note.list") {
+                ForEach(store.data.lists.keys.sorted(), id: \.self) { key in
+                    Button(key) {
+                        if store.data.lists[key]?.contains(where: { $0.id == clip.id }) == false {
+                            store.data.lists[key]?.append(clip)
+                        }
+                    }
+                }
+            }
+        }
+        if !clip.channelID.isEmpty {
+            let following = store.data.follows.contains { $0.channelID == clip.channelID }
+            Button(following ? "Unfollow" : "Follow channel", systemImage: following ? "person.badge.minus" : "person.badge.plus") {
+                store.toggle(clip, in: \.follows)
+            }
+        }
+        ShareLink(item: clip.link)
+        Button("Hide from feeds", systemImage: "eye.slash") { store.data.hidden.insert(clip.id) }
+    }
+}
+
+struct VideoCard: View {
+    let clip: Clip
+    var compact = false
+    @Environment(Playback.self) var p
+    @Environment(Library.self) var store
+    var body: some View {
+        let layout = compact ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) :
+            AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+        layout {
+            Button { p.play(clip) } label: {
+                Poster(clip: clip)
+                    .aspectRatio(16/9, contentMode: .fit)
+                    .overlay(alignment: .bottomTrailing) {
+                        if !clip.length.isEmpty {
+                            Text(clip.length).font(.caption2.bold().monospacedDigit())
+                                .foregroundStyle(.white).padding(4).background(.black.opacity(0.78), in: .rect(cornerRadius: 5)).padding(7)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if let progress = store.data.progress[clip.id], !store.privateMode {
+                            ProgressView(value: progress).tint(.red)
+                        }
+                    }.clipShape(.rect(cornerRadius: compact ? 10 : 16))
+            }.accessibilityLabel("Play " + clip.title).frame(width: compact ? 132 : nil)
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { p.play(clip) } label: {
+                        Text(clip.title).font(compact ? .subheadline.weight(.semibold) : .headline)
+                            .multilineTextAlignment(.leading).lineLimit(2)
+                    }
+                    if !clip.channel.isEmpty {
+                        if !clip.channelID.isEmpty {
+                            NavigationLink {
+                                Browsing(feed: .channel(clip.channelID), owner: clip).navigationTitle(clip.channel)
+                            } label: { Text(clip.channel).lineLimit(1).foregroundStyle(.secondary) }
+                        } else { Text(clip.channel).foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                    if !clip.detail.isEmpty { Text(clip.detail).foregroundStyle(.secondary).lineLimit(1) }
+                }.font(.caption)
+                Spacer(minLength: 0)
+                if clip.id == "fixture" { SaveButton(clip: clip).labelStyle(.iconOnly) }
+                else {
+                    Menu { ClipActions(clip: clip) } label: { Image(systemName: "ellipsis").frame(width: 32,height: 32) }
+                        .accessibilityLabel("Video actions")
+                }
+            }
+        }.buttonStyle(.plain).contextMenu { ClipActions(clip: clip) }
+    }
+}
+
+struct Browsing: View {
+    let feed: Feed
+    var owner: Clip?
+    @Environment(Library.self) var library
+    @Environment(Playback.self) var p
+    @State private var page = Page()
+    @State private var busy = false
+    @State private var message: String?
+    @State private var category = "Explore"
+    @State private var selected: Clip?
+    @State private var requestID = UUID()
+    private let categories = ["Explore","Music","Gaming","Technology","News","Podcasts","Sports","Live"]
+    var source: Feed { feed == .home && category != "Explore" ? .search(category) : feed }
+    var visible: [Clip] { page.clips.filter { !library.data.hidden.contains($0.id) } }
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                if feed == .home {
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(categories, id: \.self) { item in
+                                Button(item) { category = item }.font(.subheadline.weight(.medium))
+                                    .padding(.horizontal,15).padding(.vertical,9)
+                                    .foregroundStyle(item == category ? Color(uiColor:.systemBackground) : Color.primary)
+                                    .background(item == category ? Color.primary : Color.secondary.opacity(0.13), in: Capsule())
+                            }
+                        }
+                    }.scrollIndicators(.hidden)
+                    let ongoing = library.data.history.filter { (library.data.position[$0.id] ?? 0) > 0 }
+                    if category == "Explore" && !ongoing.isEmpty && !library.privateMode {
+                        Text("Continue watching").font(.title3.bold())
+                        ScrollView(.horizontal) {
+                            LazyHStack(alignment: .top, spacing: 12) {
+                                ForEach(ongoing.prefix(8)) { clip in VideoCard(clip: clip).frame(width: 225) }
+                            }
+                        }.scrollIndicators(.hidden)
+                    }
+                }
+                if let owner {
+                    let active = library.data.follows.contains { $0.channelID == owner.channelID }
+                    Button(active ? "Following" : "Follow channel", systemImage: active ? "checkmark" : "plus") {
+                        library.toggle(owner, in: \.follows)
+                    }.buttonStyle(.glassProminent)
+                }
+                if feed == .shorts {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 16) {
+                        ForEach(visible) { clip in
+                            Button { selected = clip } label: {
+                                Poster(clip: clip).aspectRatio(9/16, contentMode: .fit)
+                                    .overlay { LinearGradient(colors:[.clear,.black.opacity(0.86)], startPoint:.center, endPoint:.bottom) }
+                                    .overlay(alignment:.bottomLeading) {
+                                        Text(clip.title).font(.subheadline.bold()).foregroundStyle(.white).multilineTextAlignment(.leading).lineLimit(3).padding(12)
+                                    }.clipShape(.rect(cornerRadius: 16))
+                            }
+                        }
+                    }
+                } else {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum: 310), spacing: 18, alignment: .top)], spacing: 22) {
+                        ForEach(visible) { clip in VideoCard(clip: clip) }
+                    }
+                }
+                if busy { ProgressView().frame(maxWidth:.infinity) }
+                else if let message {
+                    VStack(spacing: 12) {
+                        Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button("Try again") { Task { await load() } }.buttonStyle(.glass)
+                    }.frame(maxWidth:.infinity)
+                } else if page.token != nil && !page.version.isEmpty {
+                    Button("Load more") { Task { await load(more: true) } }.buttonStyle(.glass).frame(maxWidth:.infinity)
+                } else if visible.isEmpty {
+                    ContentUnavailableView("No videos", systemImage:"play.rectangle", description: Text("Try a different search or refresh the feed."))
+                }
+            }.padding(.horizontal).padding(.bottom,30)
+        }
+        .task(id: source) { await load() }
+        .refreshable { await load() }
+        .fullScreenCover(item: $selected) { item in ShortsPlayer(clips: visible, initial: item.id) }
+    }
+
+    func load(more: Bool = false) async {
+        let id = UUID()
+        requestID = id
+        message = nil
+        busy = true
+        defer { if id == requestID { busy = false } }
+        if TubaApp.testing {
+            page = Page(clips:[Clip(id:"fixture",title:"The art of sound",channel:"Tuba", length:"3:12")])
+            return
+        }
+        let request = source
+        if !more { page = Page(clips: request == .home ? library.data.home : []) }
+        do {
+            var result = try await Catalog.shared.page(request, after: more ? page : nil)
+            guard id == requestID, !Task.isCancelled else { return }
+            if let owner {
+                for index in result.clips.indices {
+                    result.clips[index].channelID = owner.channelID
+                    result.clips[index].channel = owner.channel
+                }
+            }
+            if more {
+                let previous = Set(page.clips.map(\.id))
+                result.clips = page.clips + result.clips.filter { !previous.contains($0.id) }
+                if page.token == result.token { result.token = nil }
+            }
+            page = result
+            if request == .home && !more && !result.clips.isEmpty && !library.privateMode {
+                library.data.home = Array(result.clips.prefix(24))
+            }
+        } catch {
+            if id == requestID && !Task.isCancelled { message = error.localizedDescription }
+        }
+    }
+}
+
+struct SearchView: View {
+    @Environment(Library.self) var store
+    @Environment(Playback.self) var p
+    @State private var text = ""
+    @State private var submitted = ""
+    @FocusState private var focused: Bool
+    var body: some View {
+        Group {
+            if submitted.isEmpty {
+                List {
+                    Section {
+                        HStack {
+                            TextField("Search or paste a YouTube link", text: $text)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused)
+                                .submitLabel(.search).onSubmit { submit(text) }
+                            if !text.isEmpty {
+                                Button("Go", systemImage:"arrow.up.circle.fill") { submit(text) }.labelStyle(.iconOnly)
+                            } else {
+                                PasteButton(payloadType: String.self) { values in
+                                    if let value = values.first { submit(value) }
+                                }.labelStyle(.iconOnly)
+                            }
+                        }
+                    }
+                    if !store.privateMode && !store.data.recent.isEmpty {
+                        Section("Recent searches") {
+                            ForEach(store.data.recent.filter { text.isEmpty || $0.localizedCaseInsensitiveContains(text) }, id:\.self) { term in
+                                Button { submit(term) } label: { Label(term, systemImage: "clock.arrow.circlepath") }
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                    }
+                }.onAppear { if !TubaApp.testing { focused = true } }
+            } else {
+                Browsing(feed: .search(submitted)).id(submitted)
+                    .toolbar {
+                        ToolbarItem(placement:.topBarLeading) {
+                            Button("New search", systemImage:"chevron.backward") { submitted = "" }
+                        }
+                    }
+            }
+        }.navigationTitle(submitted.isEmpty ? "Search" : submitted)
+    }
+    func submit(_ raw: String) {
+        let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        focused = false
+        if let link = VideoLink(term) { text = ""; p.play(link.clip, at: link.time); return }
+        if !store.privateMode {
+            store.data.recent = Array(([term] + store.data.recent.filter { $0 != term }).prefix(12))
+        }
+        text = term
+        submitted = term
+    }
+}

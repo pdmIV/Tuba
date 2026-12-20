@@ -51,21 +51,81 @@ struct SaveButton: View {
 
 struct RootView: View {
     @Environment(Playback.self) var p
-    @State private var link = ""
+    @Environment(Library.self) var library
+    @AppStorage("hideShorts") private var hideShorts = false
+    @AppStorage("theme") private var theme = "Dark"
+    @State private var tab = 0
+    @State private var settings = false
     var body: some View {
-        NavigationStack {
-            VStack {
-                if TubaApp.testing { SaveButton(clip: Clip(id:"fixture", title:"Sample")) }
-                TextField("YouTube link", text: $link)
-                Button("Play") { if let url = VideoLink(link) { p.play(url.clip, at: url.time) } }
-                Button("Test playback") { p.play(.sample) }
-                if let clip = p.current {
-                    Cinema(player: p.player).aspectRatio(16/9, contentMode: .fit)
-                    Text(clip.title)
-                    if let error = p.error { Text(error) }
-                    SaveButton(clip: clip)
+        @Bindable var p = p
+        TabView(selection: $tab) {
+            Tab("Home", systemImage: "house.fill", value: 0) {
+                NavigationStack {
+                    Browsing(feed: .home)
+                        .navigationTitle("Tuba")
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Settings", systemImage: "gearshape") { settings = true }
+                            }
+                        }
                 }
-            }.padding().navigationTitle("Tuba")
+            }
+            if !hideShorts {
+                Tab("Shorts", systemImage: "rectangle.portrait.on.rectangle.portrait.fill", value: 1) {
+                    NavigationStack { Browsing(feed: .shorts).navigationTitle("Shorts") }
+                }
+            }
+            Tab("Following", systemImage: "play.rectangle.on.rectangle.fill", value: 2) {
+                NavigationStack { Following() }
+            }
+            Tab("Library", systemImage: "square.stack.fill", value: 3) {
+                NavigationStack { LibraryView(settings: $settings) }
+            }
+            Tab(value: 4, role: .search) {
+                NavigationStack { SearchView() }
+            }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory {
+            if let clip = p.current { MiniPlayer(clip: clip) }
+        }
+        .sheet(isPresented: $settings) { Preferences() }
+        .sheet(isPresented: $p.expanded) {
+            WatchView().presentationDragIndicator(.visible).presentationSizing(.page)
+        }
+        .preferredColorScheme(theme == "Dark" ? .dark : theme == "Light" ? .light : nil)
+        .onChange(of: hideShorts) { _, hidden in if hidden && tab == 1 { tab = 0 } }
+    }
+}
+
+struct MiniPlayer: View {
+    let clip: Clip
+    @Environment(Playback.self) var p
+    @Environment(\.tabViewBottomAccessoryPlacement) var placement
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { p.expanded = true } label: {
+                HStack {
+                    Poster(clip: clip).frame(width: 55, height: 34).clipShape(.rect(cornerRadius: 7))
+                    VStack(alignment: .leading) {
+                        Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        if placement != .inline {
+                            Text(p.error != nil ? "Playback unavailable" : clip.channel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }
+            if p.loading { ProgressView() }
+            else if p.error != nil {
+                Button("Retry", systemImage: "arrow.clockwise") { p.play(clip, at: p.elapsed) }
+            } else {
+                Button(p.playing ? "Pause" : "Play", systemImage: p.playing ? "pause.fill" : "play.fill") { p.toggle() }
+            }
+            if placement != .inline && p.nextClip != nil {
+                Button("Next", systemImage: "forward.end.fill") { p.next() }
+            }
+            Button("Close player", systemImage: "xmark") { p.close() }
+        }.labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal, 14)
     }
 }
