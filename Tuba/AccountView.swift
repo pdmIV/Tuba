@@ -49,7 +49,12 @@ struct AccountView: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .keyboardType(.asciiCapable).accessibilityIdentifier("oauth-client")
                     Button("Sign in with Google") {
-                        Task { await account.connect(id:input,browser:browser) }
+                        Task {
+                            await account.connect(id:input) { url, scheme in
+                                try await browser.authenticate(using:url,callback:.customScheme(scheme),
+                                                               additionalHeaderFields:[:])
+                            }
+                        }
                     }.disabled(account.busy || !GoogleAuthorization.valid(input.trimmingCharacters(in:.whitespacesAndNewlines)))
                 } header: { Text("Google sign-in") } footer: {
                     Text("Enter the public client ID ending in .apps.googleusercontent.com. Only enter your password on Google’s sign-in page.")

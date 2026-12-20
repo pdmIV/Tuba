@@ -167,7 +167,7 @@ final class YouTubeAccount {
         expiry = Date().addingTimeInterval(TimeInterval(token.expires_in) - 60)
         connected = true
     }
-    func connect(id:String, browser:WebAuthenticationSession) async {
+    func connect(id:String, authorize:@MainActor (URL, String) async throws -> URL) async {
         guard !busy, !connected else { return }
         busy = true
         defer { busy = false }
@@ -176,7 +176,7 @@ final class YouTubeAccount {
             let auth = try GoogleAuthorization(id.trimmingCharacters(in:.whitespacesAndNewlines))
             client = auth.client
             UserDefaults.standard.set(client,forKey:"iosOAuthClient")
-            let result = try await browser.authenticate(using:auth.startURL(),callback:.customScheme(auth.scheme))
+            let result = try await authorize(auth.startURL(),auth.scheme)
             let code = try auth.code(from:result)
             try await exchange(["client_id":client,"redirect_uri":auth.redirect,"code":code,
                                 "code_verifier":auth.verifier,"grant_type":"authorization_code"])

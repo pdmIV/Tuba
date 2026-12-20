@@ -106,11 +106,10 @@ final class TubaUITests: XCTestCase {
         settings.tap()
         let toggle = app.switches["Show Continue Watching"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout:8))
-        toggle.tap()
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.9,dy:0.5)).tap()
         XCTAssertEqual(toggle.value as? String,"0")
         app.buttons["Colors"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Playback progress"].firstMatch.waitForExistence(timeout:5) ||
-                      app.buttons["Playback progress"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Reset colors"].firstMatch.waitForExistence(timeout:5))
         app.navigationBars.buttons.firstMatch.tap()
         let account = app.buttons["youtube-account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout:6))
