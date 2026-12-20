@@ -155,6 +155,8 @@ struct Preferences: View {
     @AppStorage("hideShorts") var hideShorts = false
     @AppStorage("theme") var theme = "Dark"
     @State private var confirm = false
+    @State private var exportURL: URL?
+    @State private var exportError = false
     var body: some View {
         @Bindable var player = player
         @Bindable var store = store
@@ -166,13 +168,26 @@ struct Preferences: View {
                 }
                 Section {
                     Toggle("Autoplay related videos",isOn:$player.autoplay)
+                    Toggle("Skip creator sponsorships",isOn:$player.skipSponsors)
                     LabeledContent("Promoted cards",value:"Filtered")
                     LabeledContent("Playback",value:"Native")
                 } header: { Text("Playback") } footer: {
-                    Text("Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback.")
+                    Text("Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback. Optional SponsorBlock sends a four-character hash prefix to sponsor.ajay.app. Pausing history disables lookups.")
                 }
                 Section {
                     Toggle("Pause history and searches",isOn:$store.privateMode)
+                    if let exportURL {
+                        ShareLink(item:exportURL) { Label("Share library export",systemImage:"square.and.arrow.up") }
+                    } else {
+                        Button("Prepare library export",systemImage:"square.and.arrow.up") {
+                            do {
+                                let file = FileManager.default.temporaryDirectory.appendingPathComponent("Tuba-Library.json")
+                                try JSONEncoder().encode(store.data).write(to:file,options:[.atomic,.completeFileProtection])
+                                exportURL = file
+                            } catch { exportError = true }
+                        }
+                    }
+                    if exportError { Text("Couldn’t prepare export. Check available storage.").foregroundStyle(.orange) }
                     Button("Restore hidden videos") { store.data.hidden.removeAll() }.disabled(store.data.hidden.isEmpty)
                     Button("Clear watch and search history",role:.destructive) { confirm = true }
                 } footer: { Text("Follows, likes and playlists live on this device. Tuba sends video requests to YouTube without signing in.") }
@@ -181,12 +196,25 @@ struct Preferences: View {
                         dismiss()
                         Task { try? await Task.sleep(for:.milliseconds(450)); player.play(.sample) }
                     }
+                    NavigationLink("Open source licenses") {
+                        ScrollView {
+                            if let url = Bundle.main.url(forResource:"YouTubeKit-License",withExtension:"txt"),
+                               let notice = try? String(contentsOf:url,encoding:.utf8) {
+                                Text(notice).font(.footnote).padding()
+                            }
+                        }.navigationTitle("YouTubeKit")
+                    }
                     LabeledContent("Tuba",value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                 }
             }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() } }
+                .onDisappear { if let exportURL { try? FileManager.default.removeItem(at:exportURL) } }
                 .confirmationDialog("Clear history and playback positions?",isPresented:$confirm) {
-                    Button("Clear history",role:.destructive) { store.clearHistory() }
+                    Button("Clear history",role:.destructive) {
+                        store.clearHistory()
+                        if let exportURL { try? FileManager.default.removeItem(at:exportURL) }
+                        exportURL = nil
+                    }
                 }
         }
     }

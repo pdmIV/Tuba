@@ -29,6 +29,12 @@ struct WatchView: View {
                     }.aspectRatio(16/9, contentMode:.fit).frame(maxWidth:.infinity)
                     ScrollView {
                         LazyVStack(alignment:.leading,spacing:15) {
+                            if let time = p.undoTime {
+                                Button("Sponsor skipped · Undo",systemImage:"arrow.uturn.backward") {
+                                    p.undoTime = nil
+                                    p.seek(time)
+                                }.buttonStyle(.glass)
+                            }
                             Text(clip.title).font(.title3.bold()).textSelection(.enabled)
                             if !clip.detail.isEmpty { Text(clip.detail).font(.caption).foregroundStyle(.secondary) }
                             if !clip.channel.isEmpty {
@@ -45,6 +51,19 @@ struct WatchView: View {
                                 }
                             }
                             if clip != .sample { actions(clip) }
+                            if !p.related.chapters.isEmpty {
+                                DisclosureGroup("Chapters") {
+                                    ForEach(p.related.chapters) { chapter in
+                                        Button { p.seek(Double(chapter.id)) } label: {
+                                            HStack {
+                                                Text(String(format:"%d:%02d",chapter.id / 60,chapter.id % 60)).monospacedDigit()
+                                                Text(chapter.title).foregroundStyle(.primary)
+                                                Spacer()
+                                            }.padding(.vertical,6)
+                                        }
+                                    }
+                                }
+                            }
                             if let date = p.sleepUntil {
                                 Label("Pausing at \(date.formatted(date:.omitted,time:.shortened))",systemImage:"moon.zzz")
                                     .font(.caption).foregroundStyle(.secondary)

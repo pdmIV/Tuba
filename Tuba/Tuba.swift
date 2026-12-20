@@ -16,6 +16,7 @@ struct TubaApp: App {
                 .environment(player)
                 .environment(player.library)
                 .tint(.red)
+                .onChange(of: player.library.privateMode) { _, _ in player.historyModeChanged() }
                 .onChange(of: scene) { _, phase in if phase != .active { player.savePosition() } }
         }
     }

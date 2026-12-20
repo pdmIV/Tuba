@@ -63,6 +63,16 @@ final class Playback {
         didSet { player.defaultRate = speed; if playing { player.rate = speed } }
     }
     var height = 0 { didSet { applyQuality() } }
+    var skipSponsors = UserDefaults.standard.bool(forKey:"sponsors") {
+        didSet {
+            UserDefaults.standard.set(skipSponsors, forKey:"sponsors")
+            loadSegments(current?.id)
+        }
+    }
+    var undoTime: Double?
+    @ObservationIgnored private var ranges = [SponsorRange]()
+    @ObservationIgnored private var sponsorRequest: Task<Void,Never>?
+    @ObservationIgnored private var undoTask: Task<Void,Never>?
     var sleepUntil: Date?
     @ObservationIgnored private var timerTask: Task<Void,Never>?
     @ObservationIgnored private var request: Task<Void,Never>?
@@ -95,6 +105,7 @@ final class Playback {
         player.replaceCurrentItem(with: nil)
         if current?.id != clip.id {
             details?.cancel()
+            loadSegments(clip.id)
             related = Page()
             artwork = nil
             if clip.id != Clip.sample.id { loadDetails(clip) }
@@ -146,19 +157,25 @@ final class Playback {
             }
             if var result = await page, !Task.isCancelled, self?.current?.id == clip.id {
                 result.clips.removeAll { $0.id == clip.id }
+                if !result.owner.isEmpty && result.ownerID.hasPrefix("UC") {
+                    self?.current?.channel = result.owner
+                    self?.current?.channelID = result.ownerID
+                }
                 self?.related = result
+                self?.nowPlaying()
             }
         }
     }
     func resume() {
-        guard let item = player.currentItem else { return }
+        guard player.currentItem != nil else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback)
             try session.setActive(true)
             if duration > 0 && elapsed >= duration - 0.25 { seek(0) }
-            player.playImmediately(atRate: speed)
-            if item.status == .failed { failed() }
+            player.defaultRate = speed
+            player.play()
+
         } catch { loading = false; self.error = "Couldn’t activate audio output." }
     }
     func pause() { wantsResume = false; player.pause(); savePosition(); nowPlaying() }
@@ -187,11 +204,37 @@ final class Playback {
         pause()
         generation = UUID()
         request?.cancel(); details?.cancel()
+        loadSegments(nil)
         player.replaceCurrentItem(with: nil)
         current = nil; expanded = false; loading = false; playing = false
         setSleep(0)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    private func loadSegments(_ id: String?) {
+        sponsorRequest?.cancel()
+        undoTask?.cancel()
+        ranges = []
+        undoTime = nil
+        guard let id, skipSponsors, !library.privateMode else { return }
+        sponsorRequest = Task { [weak self] in
+            let matches = await SponsorRange.lookup(id)
+            guard !Task.isCancelled, self?.current?.id == id else { return }
+            self?.ranges = matches
+        }
+    }
+    func historyModeChanged() { loadSegments(current?.id) }
+    private func checkSponsors() {
+        guard playing, skipSponsors, !library.privateMode, duration > 0,
+              let index = ranges.firstIndex(where: { $0.contains(elapsed, duration:duration) }) else { return }
+        let range = ranges.remove(at:index)
+        undoTime = range.segment[0]
+        seek(range.segment[1])
+        undoTask?.cancel()
+        undoTask = Task { [weak self] in
+            try? await Task.sleep(for:.seconds(8))
+            if !Task.isCancelled { self?.undoTime = nil }
+        }
     }
     func setSleep(_ minutes: Int) {
         timerTask?.cancel()
@@ -243,6 +286,7 @@ final class Playback {
                 let t = item.currentTime().seconds
                 if t.isFinite { self.elapsed = max(0, t) }
                 if item.duration.seconds.isFinite { self.duration = item.duration.seconds }
+                self.checkSponsors()
                 if abs(self.elapsed - self.lastSave) >= 10 { self.savePosition(); self.nowPlaying() }
             }
         }

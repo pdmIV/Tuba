@@ -9,3 +9,5 @@ dist/
 *.p12
 *.mobileprovision
 Tuba.xcodeproj/
+Generated/
+Tuba/Assets.xcassets/

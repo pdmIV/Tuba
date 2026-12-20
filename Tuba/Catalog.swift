@@ -64,7 +64,15 @@ enum Feed: Hashable, Sendable {
     case home, search(String), channel(String), related(String), shorts
 }
 
+struct Chapter: Identifiable, Sendable {
+    let id: Int
+    let title: String
+}
+
 struct Page: Sendable {
+    var chapters: [Chapter] = []
+    var owner = ""
+    var ownerID = ""
     var clips: [Clip] = []
     var token: String?
     var version = ""
@@ -118,11 +126,21 @@ enum FeedParser {
                 return
             }
             guard let d = item as? ObjectMap else { return }
+            if let v = d["videoOwnerRenderer"] as? ObjectMap {
+                result.owner = text(v["title"])
+                result.ownerID = first("browseId", in:v) as? String ?? ""
+                return
+            }
+            if let v = d["chapterRenderer"] as? ObjectMap, let ms = v["timeRangeStartMillis"] as? Int,
+               ms >= 0, ms <= 604800000, !result.chapters.contains(where:{ $0.id == ms / 1000 }) {
+                result.chapters.append(Chapter(id: ms / 1000, title:text(v["title"])))
+                return
+            }
             if d.keys.contains(where: { key in
                 let k = key.lowercased()
                 return k.contains("promoted") || k.contains("advertis") || k.contains("sponsored")
                     || k.hasPrefix("adslot") || k == "addisplayrenderer" || k == "adplacements"
-                    || k == "infeedadlayoutRenderer".lowercased()
+                    || k == "infeedadlayoutrenderer"
             }) { return }
             if let comment = d["commentEntityPayload"] as? ObjectMap,
                let p = comment["properties"] as? ObjectMap {
@@ -164,11 +182,12 @@ enum FeedParser {
             }
             let isComments = comments || (d["targetId"] as? String)?.contains("comment") == true
                 || (d["sectionIdentifier"] as? String)?.contains("comment") == true
-            for k in d.keys.sorted() where !["playerOverlays","trackingParams","header","topbar","sidebar"].contains(k) {
+            for k in d.keys.sorted() where !["trackingParams","header","topbar","sidebar"].contains(k) {
                 if let value = d[k] { walk(value, comments: isComments || k.lowercased().contains("comment")) }
             }
         }
         walk(root)
+        result.chapters.sort { $0.id < $1.id }
         return result
     }
 

@@ -28,6 +28,14 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(page.token, "more")
         XCTAssertThrowsError(try FeedParser.initial("<html>Unavailable</html>"))
     }
+    func testSponsorBounds() {
+        let range = SponsorRange(segment:[2,10],category:"sponsor",actionType:"skip")
+        XCTAssertFalse(range.contains(0,duration:100))
+        XCTAssertTrue(range.contains(2,duration:100))
+        XCTAssertFalse(range.contains(10,duration:100))
+        XCTAssertFalse(range.contains(5,duration:9))
+        XCTAssertFalse(SponsorRange(segment:[],category:"sponsor",actionType:"skip").contains(4,duration:50))
+    }
     func testProgress() throws {
         let clip = Clip(id: "abcDEF-123_", title: "First")
         var data = LibraryData()
