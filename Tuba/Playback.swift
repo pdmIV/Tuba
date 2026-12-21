@@ -328,7 +328,7 @@ final class Playback {
         loadingUpNext = true
         let previous = related
         suggestions = Task { [weak self] in
-            func usable(_ rows:[Clip]) -> [Clip] {
+            @MainActor func usable(_ rows:[Clip]) -> [Clip] {
                 guard let self else { return [] }
                 return rows.filter { $0.id != clip.id && self.suggested($0) }
             }
