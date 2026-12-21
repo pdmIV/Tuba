@@ -212,8 +212,13 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout:6))
         home.doubleTap()
         XCTAssertTrue(first.waitForExistence(timeout:8))
-        XCTAssertTrue(first.isHittable)
-        app.swipeDown()
+        XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:8))
+        // A fast swipeDown can settle a still-decelerating list without ever
+        // engaging the refresh control. Drag slowly and hold past the threshold
+        // like a real pull-to-refresh.
+        let top = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.35))
+        let bottom = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.85))
+        top.press(forDuration:0.05,thenDragTo:bottom,thenHoldForDuration:0.5)
         XCTAssertTrue(app.buttons["Play Refreshed 0"].firstMatch.waitForExistence(timeout:8))
     }
 
