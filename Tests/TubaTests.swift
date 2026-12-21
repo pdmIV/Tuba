@@ -1,9 +1,23 @@
 import XCTest
 import MediaPlayer
 import UIKit
+import SwiftUI
 @testable import Tuba
 
 final class TubaTests: XCTestCase {
+    func testWatchLayoutAndTimes() {
+        for width in [320,390,430] {
+            let columns = WatchLayout.columns(.large)
+            XCTAssertEqual(columns,5)
+            XCTAssertGreaterThanOrEqual((width-32)/columns,44)
+        }
+        XCTAssertEqual(WatchLayout.columns(.xxxLarge),3)
+        XCTAssertEqual(WatchLayout.columns(.accessibility1),2)
+        XCTAssertEqual(WatchTime.label(-1),"0:00")
+        XCTAssertEqual(WatchTime.label(619.9),"10:19")
+        XCTAssertEqual(WatchTime.label(7201),"2:00:01")
+    }
+
     @MainActor func testBackgroundArtworkRequest() async throws {
         let image = try XCTUnwrap(UIImage(systemName:"play.fill"))
         let delivered = await Task.detached {
@@ -101,11 +115,12 @@ final class TubaTests: XCTestCase {
     func testPublicFormats() throws {
         let id = "abcdefghijk"
         let html = #"""
-        <script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","title":"Public video"},"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[{"url":"https://cdn.googlevideo.com/video","audioChannels":2,"mimeType":"video/mp4"}],"adaptiveFormats":[{"url":"https://cdn.googlevideo.com/audio","mimeType":"audio/mp4"}]}};</script>
+        <script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","title":"Public video","shortDescription":"Full description"},"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[{"url":"https://cdn.googlevideo.com/video","audioChannels":2,"mimeType":"video/mp4"}],"adaptiveFormats":[{"url":"https://cdn.googlevideo.com/audio","mimeType":"audio/mp4"}]}};</script>
         """#
         let media = try XCTUnwrap(PublicMedia.parse(html,id:id))
         XCTAssertEqual(try media.source(audioOnly:false).url.lastPathComponent,"video")
         XCTAssertEqual(try media.source(audioOnly:true).url.lastPathComponent,"audio")
+        XCTAssertEqual(media.description,"Full description")
         XCTAssertNil(PublicMedia.parse(html,id:"zzzzzzzzzzz"))
         let invalid = html.replacingOccurrences(of:"cdn.googlevideo.com",with:"cdn.googlevideo.com.example.org")
         XCTAssertThrowsError(try PublicMedia.parse(invalid,id:id)?.source(audioOnly:false))

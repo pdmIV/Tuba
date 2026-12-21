@@ -24,7 +24,7 @@ final class TubaUITests: XCTestCase {
         video.tap()
         let minimize = app.buttons["Minimize"].firstMatch
         XCTAssertTrue(minimize.waitForExistence(timeout:10))
-        XCTAssertTrue(app.navigationBars["Local movie"].waitForExistence(timeout:15))
+        XCTAssertTrue(app.buttons["Full screen"].firstMatch.waitForExistence(timeout:15))
         minimize.tap()
         let pause = app.buttons["Pause"].firstMatch
         XCTAssertTrue(pause.waitForExistence(timeout:10))
@@ -38,10 +38,46 @@ final class TubaUITests: XCTestCase {
         // Replacing a playing item must not reuse its old status observation.
         XCTAssertTrue(video.waitForExistence(timeout:5))
         video.tap()
-        XCTAssertTrue(app.navigationBars["Local movie"].waitForExistence(timeout:15))
+        XCTAssertTrue(app.buttons["Full screen"].firstMatch.waitForExistence(timeout:15))
         minimize.tap()
         XCTAssertTrue(pause.waitForExistence(timeout:10))
         XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    @MainActor func testWatchActions() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture"]
+        app.launch()
+        let video = app.buttons["Play The art of sound"].firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout:15))
+        video.tap()
+        let title = app.buttons["watch-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout:10))
+        XCTAssertFalse(app.navigationBars["Local movie"].exists)
+        XCTAssertFalse(app.buttons["Queue 0"].exists)
+        let more = app.buttons["More"].firstMatch
+        for name in ["Like","Comments","Share","Save","More"] {
+            let action = app.buttons[name].firstMatch
+            XCTAssertTrue(action.isHittable,name)
+            XCTAssertGreaterThanOrEqual(action.frame.width,44)
+            XCTAssertGreaterThanOrEqual(action.frame.height,44)
+            XCTAssertEqual(action.frame.midY,more.frame.midY,accuracy:3)
+        }
+        app.buttons["Save"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Saved"].firstMatch.waitForExistence(timeout:4))
+        title.tap()
+        XCTAssertTrue(app.navigationBars["Video details"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["Local movie"].firstMatch.waitForExistence(timeout:8))
+        app.buttons["Done"].firstMatch.tap()
+        more.tap()
+        let enqueue = app.buttons["Add to queue"].firstMatch
+        XCTAssertTrue(enqueue.waitForExistence(timeout:5))
+        enqueue.tap()
+        XCTAssertTrue(app.buttons["Queue 1"].firstMatch.waitForExistence(timeout:5))
+        more.tap()
+        app.buttons["Close player"].firstMatch.tap()
+        XCTAssertTrue(video.waitForExistence(timeout:5))
+        XCTAssertFalse(title.exists)
     }
 
     @MainActor func testNoEmptyGlassBarInLibrary() throws {
@@ -145,6 +181,10 @@ final class TubaUITests: XCTestCase {
         let exited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "state == %d", XCUIApplication.State.notRunning.rawValue), object: app)
         XCTAssertEqual(XCTWaiter.wait(for:[exited],timeout:7), .timedOut)
         XCTAssertEqual(app.state, .runningForeground)
+        if !minimize.exists {
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.23,dy:0.17)).tap()
+            XCTAssertTrue(minimize.waitForExistence(timeout:3))
+        }
         minimize.tap()
         XCTAssertTrue(app.buttons["Close player"].firstMatch.waitForExistence(timeout:5))
     }

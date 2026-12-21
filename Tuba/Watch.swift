@@ -1,163 +1,263 @@
 import SwiftUI
-import AVKit
 
 struct WatchView: View {
-    @Environment(Playback.self) var p
-    @Environment(Library.self) var library
-    @Environment(\.dismiss) var dismiss
-    @State private var comments = false
-    @State private var queue = false
+    @Environment(Playback.self) private var p
+    @Environment(Library.self) private var library
+    @State private var fullScreen = false
     @State private var web = false
+    @State private var details = false
+    @State private var queue = false
+    @State private var comments = false
+    @State private var playlists = false
+
     var body: some View {
         @Bindable var library = library
         NavigationStack {
             if let clip = p.current {
-                VStack(spacing:0) {
-                    ZStack {
-                        Color.black
-                        if p.error == nil {
-                            Cinema(playback:p)
-                            if p.loading {
-                                Poster(clip:clip).opacity(0.6)
-                                ProgressView().tint(.white)
-                            }
-                        } else {
-                            VStack(spacing:14) {
-                                Text(p.error ?? "").font(.callout).foregroundStyle(.white).multilineTextAlignment(.center)
-                                HStack {
-                                    Button("Retry",systemImage:"arrow.clockwise") { p.play(clip, at:p.elapsed) }
-                                    if clip != .sample {
-                                        Button("Web player",systemImage:"globe") { p.pause(); web = true }
-                                    }
-                                }.buttonStyle(.glass)
-                            }.padding()
-                        }
-                    }.aspectRatio(16/9, contentMode:.fit).frame(maxWidth:.infinity)
-                    ScrollView {
-                        LazyVStack(alignment:.leading,spacing:15) {
-                            if let time = p.undoTime {
-                                Button("Sponsor skipped · Undo",systemImage:"arrow.uturn.backward") {
-                                    p.undoTime = nil
-                                    p.seek(time)
-                                }.buttonStyle(.glass)
-                            }
-                            Text(clip.title).font(.title3.bold()).textSelection(.enabled)
-                            if !clip.detail.isEmpty { Text(clip.detail).font(.caption).foregroundStyle(.secondary) }
-                            if !clip.channel.isEmpty {
-                                HStack {
-                                    if !clip.channelID.isEmpty {
-                                        NavigationLink {
-                                            Browsing(feed:.channel(clip.channelID),owner:clip).navigationTitle(clip.channel)
-                                        } label: { Text(clip.channel).font(.headline) }.buttonStyle(.plain)
-                                        Spacer()
-                                        let followed = library.data.follows.contains { $0.channelID == clip.channelID }
-                                        Button(followed ? "Following" : "Follow") { library.toggle(clip, in:\.follows) }
-                                            .buttonStyle(.glassProminent)
-                                    } else { Text(clip.channel).font(.headline) }
-                                }
-                            }
-                            if clip != .sample { actions(clip) }
-                            if !p.related.chapters.isEmpty {
-                                DisclosureGroup("Chapters") {
-                                    ForEach(p.related.chapters) { chapter in
-                                        Button { p.seek(Double(chapter.id)) } label: {
-                                            HStack {
-                                                Text(String(format:"%d:%02d",chapter.id / 60,chapter.id % 60)).monospacedDigit()
-                                                Text(chapter.title).foregroundStyle(.primary)
-                                                Spacer()
-                                            }.padding(.vertical,6)
-                                        }
-                                    }
-                                }
-                            }
-                            if let date = p.sleepUntil {
-                                Label("Pausing at \(date.formatted(date:.omitted,time:.shortened))",systemImage:"moon.zzz")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            HStack {
-                                Text("Up next").font(.headline)
-                                Spacer()
-                                Button("Queue \(library.data.queue.count)",systemImage:"list.bullet") { queue = true }.buttonStyle(.glass)
-                            }
-                            if let first = library.data.queue.first {
-                                Button { p.next() } label: { Label(first.title,systemImage:"forward.end.fill").lineLimit(2) }
-                            }
-                            ForEach(p.related.clips.filter { !library.data.hidden.contains($0.id) }) { next in
-                                VideoCard(clip:next,compact:true)
-                            }
-                        }.padding()
-                    }.id(clip.id)
+                GeometryReader { proxy in
+                    let size = proxy.size
+                    let wide = size.width > size.height && size.width >= 640
+                    let layout = wide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
+                    let width = wide ? size.width - max(290,size.width * 0.38) : size.width
+                    layout {
+                        WatchPlayer(clip:clip,expanded:$fullScreen,web:$web)
+                            .frame(width:fullScreen ? size.width : width,
+                                   height:fullScreen || wide ? size.height : min(width * 9 / 16,size.height * 0.55))
+                        content(clip)
+                            .frame(width:fullScreen ? 0 : (wide ? size.width-width : size.width),
+                                   height:fullScreen ? 0 : nil)
+                            .clipped().accessibilityHidden(fullScreen)
+                    }
                 }
-                .navigationTitle(p.format.isEmpty ? "Now playing" : p.format)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement:.topBarLeading) { Button("Minimize",systemImage:"chevron.down") { dismiss() } }
-                    ToolbarItem(placement:.topBarTrailing) { PlaybackMenu() }
-                    ToolbarItem(placement:.topBarTrailing) { Button("Close",systemImage:"xmark") { p.close() } }
-                }
+                .background { if fullScreen { Color.black.ignoresSafeArea() } }
+                .statusBarHidden(fullScreen)
+                .persistentSystemOverlays(fullScreen ? .hidden : .automatic)
+                .toolbar(.hidden,for:.navigationBar)
                 .sheet(isPresented:$web) { WebSheet(clip:clip,seconds:Int(p.elapsed)) }
-                .sheet(isPresented:$comments) { CommentsView(clip:clip, source:p.related) }
+                .sheet(isPresented:$comments) { CommentsView(clip:clip,source:p.related).id(clip.id) }
+                .sheet(isPresented:$details) { VideoDetails(clip:clip) }
+                .sheet(isPresented:$playlists) { PlaylistPicker(clip:clip) }
                 .sheet(isPresented:$queue) {
                     NavigationStack {
-                        ClipList(name:"Queue", clips:$library.data.queue)
+                        ClipList(name:"Queue",clips:$library.data.queue)
                             .toolbar { ToolbarItem(placement:.topBarLeading) { Button("Done") { queue = false } } }
                     }
                 }
             }
         }
     }
-    func actions(_ clip: Clip) -> some View {
-        let liked = library.data.liked.contains { $0.id == clip.id }
-        return ScrollView(.horizontal) {
-            HStack {
-                Button(liked ? "Liked" : "Like",systemImage:liked ? "hand.thumbsup.fill" : "hand.thumbsup") {
-                    library.toggle(clip,in:\.liked)
+
+    private func content(_ clip:Clip) -> some View {
+        ScrollView {
+            LazyVStack(alignment:.leading,spacing:12) {
+                if let time = p.undoTime {
+                    Button("Sponsor skipped · Undo",systemImage:"arrow.uturn.backward") {
+                        p.undoTime = nil
+                        p.seek(time)
+                    }.buttonStyle(.glass)
                 }
-                SaveButton(clip:clip)
-                Button("Comments",systemImage:"bubble.left") { comments = true }
-                ShareLink(item:clip.link)
+                Button { details = true } label: {
+                    HStack(alignment:.top,spacing:8) {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(clip.title).font(.headline).lineLimit(2)
+                            if !clip.detail.isEmpty {
+                                Text(clip.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }.multilineTextAlignment(.leading)
+                        Spacer(minLength:0)
+                        Image(systemName:"chevron.down").font(.caption.bold()).foregroundStyle(.secondary).padding(.top,5)
+                    }.frame(minHeight:44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityHint("Show video details and chapters")
+                .accessibilityIdentifier("watch-title")
+                if !clip.channel.isEmpty { channel(clip) }
+                if clip != .sample { actions(clip) }
+                else { Button("Close player",systemImage:"xmark") { p.close() } }
+                if let date = p.sleepUntil {
+                    Label("Pausing at \(date.formatted(date:.omitted,time:.shortened))",systemImage:"moon.zzz")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Divider()
+                UpNext(queue:$queue)
+            }.padding(.horizontal,16).padding(.vertical,12)
+        }.id(clip.id)
+    }
+
+    private func channel(_ clip:Clip) -> some View {
+        HStack(spacing:10) {
+            if clip.channelID.isEmpty { Text(clip.channel).font(.subheadline.bold()).lineLimit(2) }
+            else {
+                NavigationLink {
+                    Browsing(feed:.channel(clip.channelID),owner:clip).navigationTitle(clip.channel)
+                } label: {
+                    Text(clip.channel).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                let followed = library.data.follows.contains { $0.channelID == clip.channelID }
+                Button(followed ? "Following" : "Follow") { library.toggle(clip,in:\.follows) }
+                    .buttonStyle(.glass).tint(followed ? Color.accentColor : Color.primary)
+                    .font(.subheadline.weight(.semibold)).layoutPriority(1)
+                    .accessibilityHint("Updates Following on this device")
+            }
+        }
+    }
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private func actions(_ clip:Clip) -> some View {
+        let liked = library.data.liked.contains { $0.id == clip.id }
+        let saved = library.data.saved.contains { $0.id == clip.id }
+        let count = WatchLayout.columns(typeSize)
+        return LazyVGrid(columns:Array(repeating:GridItem(.flexible(minimum:44),spacing:0),count:count),spacing:10) {
+            Button { library.toggle(clip,in:\.liked) } label: {
+                action(liked ? "Liked" : "Like",liked ? "hand.thumbsup.fill" : "hand.thumbsup",active:liked)
+            }
+            Button { comments = true } label: { action("Comments","bubble.left") }
+            ShareLink(item:clip.link) { action("Share","square.and.arrow.up") }
+            Button { library.toggle(clip,in:\.saved) } label: {
+                action(saved ? "Saved" : "Save",saved ? "bookmark.fill" : "bookmark",active:saved)
+            }
+            .accessibilityHint("Toggle Watch Later")
+            .contextMenu { playlistButton }
+            Menu {
+                Button("Play next",systemImage:"text.line.first.and.arrowtriangle.forward") { p.enqueue(clip,first:true) }
+                Button("Add to queue",systemImage:"text.badge.plus") { p.enqueue(clip) }
+                playlistButton
+                Divider()
                 Button("Web player",systemImage:"globe") { p.pause(); web = true }
                 Link(destination:clip.link.appending(queryItems:[.init(name:"t",value:String(Int(p.elapsed)))])) {
                     Label("Open in YouTube",systemImage:"arrow.up.right")
                 }
-                Menu("More",systemImage:"ellipsis") { ClipActions(clip:clip) }
-            }.buttonStyle(.glass).font(.subheadline)
-        }.scrollIndicators(.hidden)
+                Divider()
+                Button("Close player",systemImage:"xmark",role:.destructive) { p.close() }
+            } label: { action("More","ellipsis") }
+        }.buttonStyle(.plain)
+    }
+
+    private var playlistButton: some View {
+        Button("Add to playlist",systemImage:"music.note.list") { playlists = true }
+    }
+    private func action(_ title:String,_ image:String,active:Bool = false) -> some View {
+        VStack(spacing:5) {
+            Image(systemName:image).font(.system(size:19,weight:.medium)).frame(height:23)
+            Text(title).font(.caption2.weight(.medium))
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
+        }
+        .foregroundStyle(active ? Color.accentColor : Color.primary)
+        .frame(maxWidth:.infinity,minHeight:48)
+        .contentShape(Rectangle()).accessibilityElement(children:.ignore).accessibilityLabel(title)
     }
 }
 
-struct PlaybackMenu: View {
-    @Environment(Playback.self) var p
+enum WatchLayout {
+    static func columns(_ size:DynamicTypeSize) -> Int {
+        if size.isAccessibilitySize { return size >= .accessibility3 ? 1 : 2 }
+        return size > .large ? 3 : 5
+    }
+}
+
+private struct UpNext: View {
+    @Environment(Playback.self) private var p
+    @Environment(Library.self) private var library
+    @Binding var queue: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         @Bindable var p = p
-        Menu {
-            Picker("Speed", selection:$p.speed) {
-                ForEach([Float(0.5),0.75,1,1.25,1.5,1.75,2],id:\.self) { rate in
-                    Text("\(rate.formatted())×").tag(rate)
-                }
-            }.pickerStyle(.menu)
-            if p.adaptive {
-                Picker("Maximum quality", selection:$p.height) {
-                    ForEach([0,360,480,720,1080,1440,2160],id:\.self) { value in
-                        Text(value == 0 ? "Automatic" : "\(value)p").tag(value)
+        let items = library.data.queue
+        let layout = typeSize > .large ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) :
+            AnyLayout(HStackLayout(spacing:8))
+        layout {
+            Text("Up next").font(.headline)
+            if typeSize <= .large { Spacer(minLength:0) }
+            if !items.isEmpty {
+                Button { queue = true } label: {
+                    Label("Queue \(items.count)",systemImage:"list.bullet")
+                        .font(.caption.bold()).frame(minHeight:44)
+                }.accessibilityLabel("Queue \(items.count)")
+            }
+            Toggle("Autoplay",isOn:$p.autoplay).font(.caption).controlSize(.small).fixedSize()
+        }
+        if let first = items.first {
+            Button { p.next() } label: {
+                Label(first.title,systemImage:"forward.end.fill").lineLimit(2)
+                    .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).multilineTextAlignment(.leading)
+            }
+        }
+        ForEach(p.related.clips.filter { !library.data.hidden.contains($0.id) && $0.id != items.first?.id }) {
+            VideoCard(clip:$0,compact:true)
+        }
+    }
+}
+
+private struct VideoDetails: View {
+    @Environment(Playback.self) private var p
+    @Environment(\.dismiss) private var dismiss
+    let clip: Clip
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(clip.title).font(.headline).textSelection(.enabled)
+                    if !clip.detail.isEmpty { Text(clip.detail).font(.caption).foregroundStyle(.secondary) }
+                    if !p.related.description.isEmpty {
+                        Text(p.related.description).font(.callout).textSelection(.enabled)
                     }
-                }.pickerStyle(.menu)
+                }
+                if !p.related.chapters.isEmpty {
+                    Section("Chapters") {
+                        ForEach(p.related.chapters) { chapter in
+                            Button {
+                                p.seek(Double(chapter.id))
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    Text(WatchTime.label(Double(chapter.id))).monospacedDigit()
+                                    Text(chapter.title).foregroundStyle(.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("Playback") { PlaybackDetails() }
             }
-            if let current = p.current, current != .sample {
-                Button(p.audioOnly ? "Return to video" : "Audio only",systemImage:"headphones") {
-                    p.audioOnly.toggle()
-                    p.play(current, at:p.elapsed, show:false)
+            .navigationTitle("Video details").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }.presentationDetents([.medium,.large])
+    }
+}
+
+private struct PlaylistPicker: View {
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    let clip: Clip
+    @State private var name = ""
+    var body: some View {
+        let key = name.trimmingCharacters(in:.whitespacesAndNewlines)
+        NavigationStack {
+            List {
+                HStack {
+                    TextField("New playlist",text:$name)
+                    Button("Create") {
+                        library.data.lists[key] = [clip]
+                        dismiss()
+                    }.disabled(key.isEmpty || library.data.lists[key] != nil)
+                }
+                ForEach(library.data.lists.keys.sorted(),id:\.self) { list in
+                    let included = library.data.lists[list]?.contains { $0.id == clip.id } == true
+                    Button {
+                        library.data.lists[list]?.append(clip)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(list)
+                            Spacer()
+                            if included { Image(systemName:"checkmark") }
+                        }
+                    }.disabled(included)
                 }
             }
-            Toggle("Repeat video",isOn:$p.repeatOne)
-            Toggle("Autoplay",isOn:$p.autoplay)
-            Menu("Sleep timer",systemImage:"moon.zzz") {
-                ForEach([5,15,30,45,60],id:\.self) { minutes in Button("\(minutes) min") { p.setSleep(minutes) } }
-                Button("Off") { p.setSleep(0) }
-            }
-            Button("Back 10 seconds",systemImage:"gobackward.10") { p.seek(p.elapsed - 10) }
-            Button("Forward 10 seconds",systemImage:"goforward.10") { p.seek(p.elapsed + 10) }
-        } label: { Image(systemName:"slider.horizontal.3") }.accessibilityLabel("Playback options")
+            .navigationTitle("Add to playlist").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Cancel") { dismiss() } }
+        }.presentationDetents([.medium,.large])
     }
 }
 

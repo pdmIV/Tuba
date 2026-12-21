@@ -70,6 +70,7 @@ struct Chapter: Identifiable, Sendable {
 }
 
 struct Page: Sendable {
+    var description = ""
     var media: PublicMedia?
     var chapters: [Chapter] = []
     var owner = ""
@@ -260,6 +261,7 @@ actor Catalog {
             if case .related(let id) = feed {
                 let media = PublicMedia.parse(html, id:id)
                 page = (try? FeedParser.initial(html)) ?? Page()
+                page.description = media?.description ?? ""
                 page.media = media
             } else { page = try FeedParser.initial(html) }
         }

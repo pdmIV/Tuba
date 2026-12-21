@@ -85,9 +85,7 @@ struct RootView: View {
             if p.inShorts { p.close(); p.inShorts = false }
         }) { session in ShortsPlayer(session:session) }
         .sheet(isPresented: $settings) { Preferences() }
-        .sheet(isPresented: $p.expanded) {
-            WatchView().presentationDragIndicator(.visible).presentationSizing(.page)
-        }
+        .fullScreenCover(isPresented: $p.expanded) { WatchView() }
         .preferredColorScheme(theme == "Dark" ? .dark : theme == "Light" ? .light : nil)
         .onChange(of: hideShorts) { _, hidden in if hidden && tab == 1 { tab = 0 } }
     }

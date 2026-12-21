@@ -6,6 +6,7 @@ struct PublicMedia: Sendable {
     let id: String
     let status: String
     let title: String?
+    var description: String?
     var manifest: URL?
     var combined: URL?
     var audio: URL?
@@ -21,6 +22,7 @@ struct PublicMedia: Sendable {
         guard status == "OK" else { return Self(id:id,status:status,title:nil) }
         guard details?["videoId"] as? String == id else { return nil }
         var result = Self(id:id,status:status,title:details?["title"] as? String)
+        result.description = details?["shortDescription"] as? String
         guard let data = payload["streamingData"] as? ObjectMap else { return result }
         func trusted(_ value:Any?) -> URL? {
             guard let raw = value as? String, let url = URL(string:raw), url.scheme == "https",

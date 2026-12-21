@@ -1,25 +1,94 @@
 import SwiftUI
 import AVKit
 
-struct Cinema: UIViewControllerRepresentable {
-    let playback: Playback
-    func makeCoordinator() -> Controls { Controls(playback) }
+// Keep the same render layer and PiP session through rotation, expansion and minimize.
+@MainActor @Observable
+final class VideoOutput: NSObject, AVPictureInPictureControllerDelegate {
+    let layer = AVPlayerLayer()
+    private var pip: AVPictureInPictureController?
+    private var observation: NSKeyValueObservation?
+    private weak var playback: Playback?
+    private(set) var possible = false
+    private(set) var active = false
 
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let vc = AVPlayerViewController()
-        vc.updatesNowPlayingInfoCenter = false
-        vc.allowsPictureInPicturePlayback = true
-        vc.canStartPictureInPictureAutomaticallyFromInline = false
-        vc.allowsVideoFrameAnalysis = false
-        vc.player = playback.player
-        context.coordinator.install(on:vc)
-        return vc
+    func attach(_ playback: Playback) {
+        self.playback = playback
+        layer.player = playback.player
+        guard pip == nil, AVPictureInPictureController.isPictureInPictureSupported(),
+              let controller = AVPictureInPictureController(playerLayer:layer) else { return }
+        pip = controller
+        controller.delegate = self
+        observation = controller.observe(\.isPictureInPicturePossible, options:[.initial,.new]) { @Sendable [weak self] _, _ in
+            Task { @MainActor in self?.possible = self?.pip?.isPictureInPicturePossible == true }
+        }
     }
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
-        if vc.player !== playback.player { vc.player = playback.player }
+
+    func toggle() {
+        if active { stop() }
+        else if possible { pip?.startPictureInPicture() }
     }
-    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: Controls) {
+    func stop() { pip?.stopPictureInPicture() }
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        active = true
+    }
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        active = false
+        if layer.superlayer == nil { layer.player = nil }
+    }
+    func pictureInPictureController(_ controller: AVPictureInPictureController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        guard let playback, playback.current != nil else { completion(false); return }
+        playback.expanded = true
+        completion(true)
+    }
+}
+
+struct AirPlayPicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.prioritizesVideoDevices = true
+        picker.tintColor = .white
+        return picker
+    }
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+}
+
+struct Cinema: UIViewRepresentable {
+    let playback: Playback
+    let toggleControls: () -> Void
+    let minimize: () -> Void
+
+    final class Surface: UIView {
+        var output: VideoOutput?
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            output?.layer.frame = bounds
+            CATransaction.commit()
+        }
+    }
+
+    func makeCoordinator() -> Controls { Controls(playback) }
+    func makeUIView(context: Context) -> Surface {
+        let surface = Surface()
+        surface.backgroundColor = .black
+        let output = playback.picture
+        surface.output = output
+        output.attach(playback)
+        surface.layer.addSublayer(output.layer)
+        context.coordinator.install(on:surface)
+        return surface
+    }
+    func updateUIView(_ view: Surface, context: Context) {
+        context.coordinator.toggleControls = toggleControls
+        context.coordinator.minimize = minimize
+    }
+    static func dismantleUIView(_ view: Surface, coordinator: Controls) {
         coordinator.finish()
+        guard let output = view.output, output.layer.superlayer === view.layer else { return }
+        output.layer.removeFromSuperlayer()
+        if !output.active { output.layer.player = nil }
     }
 
     @MainActor final class Controls: NSObject, UIGestureRecognizerDelegate {
@@ -28,18 +97,27 @@ struct Cinema: UIViewControllerRepresentable {
         private var hide: Task<Void,Never>?
         init(_ p: Playback) { playback = p }
 
-        func install(on vc: AVPlayerViewController) {
+        var toggleControls: (() -> Void)?
+        var minimize: (() -> Void)?
+        @objc private func singleTap() { toggleControls?() }
+        @objc private func swipeDown() { finish(); minimize?() }
+
+        func install(on overlay: UIView) {
             let tap = UITapGestureRecognizer(target:self,action:#selector(doubleTap(_:)))
             tap.numberOfTapsRequired = 2
             let hold = UILongPressGestureRecognizer(target:self,action:#selector(longPress(_:)))
             hold.minimumPressDuration = 0.35
             hold.allowableMovement = 24
-            for recognizer in [tap as UIGestureRecognizer,hold] {
+            let single = UITapGestureRecognizer(target:self,action:#selector(singleTap))
+            let swipe = UISwipeGestureRecognizer(target:self,action:#selector(swipeDown))
+            swipe.direction = .down
+            single.require(toFail:tap)
+            single.require(toFail:hold)
+            for recognizer in [tap as UIGestureRecognizer,hold,single,swipe] {
                 recognizer.delegate = self
                 recognizer.cancelsTouchesInView = false
-                vc.view.addGestureRecognizer(recognizer)
+                overlay.addGestureRecognizer(recognizer)
             }
-            guard let overlay = vc.contentOverlayView else { return }
             feedback.translatesAutoresizingMaskIntoConstraints = false
             feedback.isHidden = true
             feedback.backgroundColor = .black.withAlphaComponent(0.72)
@@ -60,20 +138,9 @@ struct Cinema: UIViewControllerRepresentable {
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let surface = gesture.view else { return false }
-            var hit = touch.view
-            while let view = hit, view !== surface {
-                if view is UIControl || view.accessibilityTraits.contains(.button) { return false }
-                hit = view.superview
-            }
             let point = touch.location(in:surface)
-            guard surface.bounds.contains(point), point.y < surface.bounds.height - 32 else { return false }
+            guard surface.bounds.contains(point) else { return false }
             return !(gesture is UILongPressGestureRecognizer) || point.x >= surface.bounds.midX
-        }
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            if let other = other as? UITapGestureRecognizer, gesture is UITapGestureRecognizer {
-                return other.numberOfTapsRequired >= 2
-            }
-            return gesture is UILongPressGestureRecognizer && other is UILongPressGestureRecognizer
         }
         @objc private func doubleTap(_ tap: UITapGestureRecognizer) {
             guard let view = tap.view, playback.duration > 0 else { return }

@@ -69,6 +69,7 @@ enum PlaybackError: LocalizedError {
 @MainActor @Observable
 final class Playback {
     let player = AVPlayer()
+    let picture = VideoOutput()
     let library: Library
     var current: Clip?
     var expanded = false
@@ -253,13 +254,14 @@ final class Playback {
         library.data.queue = list
         nowPlaying()
     }
-    var nextClip: Clip? { inShorts ? nil : (library.data.queue.first ?? (autoplay ? related.clips.first : nil)) }
+    var nextClip: Clip? { inShorts ? nil : (library.data.queue.first ?? (autoplay ? related.clips.first { !library.data.hidden.contains($0.id) } : nil)) }
     func next() {
         guard let clip = nextClip else { return }
         library.data.queue.removeAll { $0.id == clip.id }
         play(clip, at: 0, show: false)
     }
     func close() {
+        picture.stop()
         pause()
         generation = UUID()
         request?.cancel(); details?.cancel(); watchPage?.cancel(); watchPage = nil
