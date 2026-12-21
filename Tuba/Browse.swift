@@ -44,7 +44,9 @@ struct ClipActions: View {
             }
         }
         ShareLink(item: clip.link)
-        Button("Hide from feeds", systemImage: "eye.slash") { store.data.hidden.insert(clip.id) }
+        Button("Hide from feeds", systemImage: "eye.slash") { store.data.hidden.insert(clip.id)
+            if !store.privateMode { store.flow.record(.hide,clip:clip) }
+        }
     }
 }
 
@@ -84,7 +86,7 @@ struct VideoCard: View {
                         if !clip.channelID.isEmpty {
                             NavigationLink {
                                 Browsing(feed: .channel(clip.channelID), owner: clip).navigationTitle(clip.channel)
-                            } label: { Text(clip.channel).lineLimit(1).foregroundStyle(.secondary) }
+                            } label: { ChannelIdentity(clip:clip,compact:true) }
                         } else { Text(clip.channel).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     if !clip.metadata.isEmpty { Text(clip.metadata).foregroundStyle(.secondary).lineLimit(1) }
@@ -103,11 +105,17 @@ struct VideoCard: View {
 struct Browsing: View {
     @AppStorage("showContinue") private var showContinue = true
     @Environment(YouTubeAccount.self) private var account
+    @AppStorage("flowNeuro") private var flowNeuro = false
+    @AppStorage("flowDiscovery") private var discovery = false
     @State private var personalized = true
     @State private var channels:[FeedChannel] = []
     @State private var notice:String?
     let feed: Feed
     var owner: Clip?
+    var headerVisibility:((Bool) -> Void)?
+    var autoPlayShorts = false
+    @State private var scrollAnchor = 0
+    @State private var launched = false
     @Environment(Library.self) var library
     @Environment(Playback.self) var p
     @State private var page = Page()
@@ -117,6 +125,7 @@ struct Browsing: View {
     @State private var requestID = UUID()
     private let categories = ["Explore","Music","Gaming","Technology","News","Podcasts","Sports","Live"]
     var source: Feed { feed == .home && category != "Explore" ? .search(category) : feed }
+    var flowActive:Bool { flowNeuro && !library.privateMode && (source == .home || source == .shorts) }
     var forYou:Bool { account.connected && personalized && (source == .home || source == .shorts) }
     var visible: [Clip] { page.clips.filter { !library.data.hidden.contains($0.id) } }
     var body: some View {
@@ -158,7 +167,13 @@ struct Browsing: View {
                     }
                 }
                 if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                if let owner { ChannelButton(clip:owner) }
+                if let owner {
+                    HStack {
+                        ChannelIdentity(clip:owner)
+                        Spacer()
+                        ChannelButton(clip:owner)
+                    }
+                }
                 if feed == .shorts {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 16) {
                         ForEach(visible) { clip in
@@ -194,8 +209,60 @@ struct Browsing: View {
             }.padding(.horizontal).padding(.bottom,30)
         }
         .oledCanvas()
-        .task(id:FeedKey(feed:source,account:forYou ? account.feedID : nil)) { await load() }
+        .onScrollGeometryChange(for:Int.self) { geometry in
+            guard feed == .home else { return 0 }
+            let y = geometry.contentOffset.y + geometry.contentInsets.top
+            return Int(max(0,min(y,geometry.contentSize.height - geometry.containerSize.height)) / 8)
+        } action: { previous,current in
+            if current <= 1 { headerVisibility?(true); scrollAnchor = current }
+            else if current > previous {
+                scrollAnchor = min(previous,scrollAnchor)
+                if current - scrollAnchor >= 5 { headerVisibility?(false); scrollAnchor = current }
+            } else {
+                scrollAnchor = max(previous,scrollAnchor)
+                if scrollAnchor - current >= 2 { headerVisibility?(true); scrollAnchor = current }
+            }
+        }
+        .onChange(of:autoPlayShorts,initial:true) { _,active in
+            if active { launchFirst() } else { launched = false }
+        }
+        .onChange(of:page.clips.first?.id) { _,_ in launchFirst() }
+        .overlay {
+            if autoPlayShorts && !launched && busy {
+                ZStack { Color.black.ignoresSafeArea(); ProgressView().tint(.white) }
+            }
+        }
+        .task(id:FeedKey(feed:source,account:forYou ? account.feedID : nil,flow:flowActive,discover:discovery)) { await load() }
         .refreshable { await load() }
+    }
+
+    private func launchFirst() {
+        guard autoPlayShorts, !launched, p.shortSession == nil, !p.inShorts,
+              let first = visible.first else { return }
+        launched = true
+        p.shortSession = ShortSession(clips:visible,initial:first.id)
+    }
+
+    private func ranked(_ input:[Clip],more:Bool) async -> [Clip] {
+        guard flowActive else { return input }
+        let shorts = source == .shorts
+        let profile = shorts ? library.flow.state.shorts : library.flow.state.home
+        let watched = (library.data.watchedIDs ?? Set(library.data.history.map(\.id))).union(account.importedIDs)
+        var subscribed = Set(library.data.follows.map(\.channelID))
+        subscribed.formUnion(account.subscriptions.compactMap { $0.snippet.resourceId?.channelId })
+        var candidates = input
+        if !more && discovery && !TubaApp.testing {
+            let seed = profile.finished.first ?? library.data.liked.first(where:{ $0.short == shorts })?.id
+            let topic = profile.interests.prefix(4).randomElement()
+            let extras = await FlowDiscovery.candidates(topic:topic,seed:seed,shorts:shorts)
+            candidates += extras
+        }
+        let hidden = library.data.hidden
+        let known = more ? Set(page.clips.map(\.id)) : []
+        return await Task.detached(priority:.userInitiated) { [candidates,subscribed] in
+            let eligible = candidates.filter { !hidden.contains($0.id) && !known.contains($0.id) }
+            return profile.rank(eligible,watched:watched,subscribed:subscribed)
+        }.value
     }
 
     func load(more: Bool = false) async {
@@ -253,7 +320,10 @@ struct Browsing: View {
                 channels = seeds
                 let watched = library.privateMode ? Set<String>() :
                     (library.data.watchedIDs ?? Set(library.data.history.map(\.id))).union(account.importedIDs)
-                page.clips += PersonalFeed.rank(batch,watched:watched,hidden:library.data.hidden)
+                let ordered = PersonalFeed.rank(batch,watched:watched,hidden:library.data.hidden)
+                let rankedBatch = await ranked(ordered,more:more)
+                guard id == requestID,session == account.sessionID,!Task.isCancelled else { return }
+                page.clips += rankedBatch
                 if !page.clips.isEmpty || !channels.isEmpty {
                     if page.clips.isEmpty { notice = "No matching uploads in this batch. Load more channels below." }
                     else if notice?.hasPrefix("No matching uploads") == true { notice = nil }
@@ -263,6 +333,7 @@ struct Browsing: View {
             }
             var result = try await Catalog.shared.page(request, after: more ? page : nil)
             if account.connected && !library.privateMode && notice == nil { result.clips = await account.dates(result.clips) }
+            result.clips = await ranked(result.clips,more:more)
             guard id == requestID, !Task.isCancelled, session == account.sessionID else { return }
             if let owner {
                 for index in result.clips.indices {
@@ -276,7 +347,7 @@ struct Browsing: View {
                 if page.token == result.token { result.token = nil }
             }
             page = result
-            if request == .home && !account.connected && !more && !result.clips.isEmpty && !library.privateMode {
+            if request == .home && !flowActive && !account.connected && !more && !result.clips.isEmpty && !library.privateMode {
                 library.data.home = Array(result.clips.prefix(24))
             }
         } catch {
@@ -337,6 +408,7 @@ struct SearchView: View {
         focused = false
         if let link = VideoLink(term) { text = ""; p.play(link.clip, at: link.time); return }
         if !store.privateMode {
+            store.flow.record(.search,clip:Clip(id:"search",title:term))
             store.data.recent = Array(([term] + store.data.recent.filter { $0 != term }).prefix(12))
         }
         text = term

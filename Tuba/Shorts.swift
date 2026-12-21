@@ -10,7 +10,6 @@ struct ShortSession: Identifiable {
 
 private struct ShortSurface: UIViewRepresentable {
     let player: AVPlayer
-    let fill: Bool
     final class Surface: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var video: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -22,7 +21,7 @@ private struct ShortSurface: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: Surface, context: Context) {
-        view.video.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        view.video.videoGravity = .resizeAspectFill
         if view.video.player !== player { view.video.player = player }
     }
     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.video.player = nil }
@@ -33,9 +32,7 @@ struct ShortsPlayer: View {
     @State private var index: Int
     @State private var discussion: Clip?
     @State private var webClip: Clip?
-    @State private var fill = true
     @State private var started = false
-    @AppStorage("progressRGB") private var progressRGB = Palette.red
     @Environment(Playback.self) private var p
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -52,7 +49,7 @@ struct ShortsPlayer: View {
                 let clip = session.clips[index]
                 // One clipped layer spans the entire display. No neighboring player
                 // or poster is rendered, including during bounce and rotation.
-                ShortSurface(player:p.player,fill:fill)
+                ShortSurface(player:p.player)
                     .ignoresSafeArea()
                     .overlay {
                         if p.loading || p.current?.id != clip.id {
@@ -82,36 +79,33 @@ struct ShortsPlayer: View {
                         Button("Web player") { p.pause(); webClip = clip }
                     }.padding(32).buttonStyle(.glass)
                 }
-                VStack(spacing:16) {
-                    HStack {
-                        Button(fill ? "Fit video" : "Fill screen", systemImage:fill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") { fill.toggle() }
-                        Spacer()
-                        Button("Close Shorts",systemImage:"xmark") { dismiss() }
-                    }
-                    Spacer()
-                    HStack(alignment:.bottom,spacing:16) {
-                        VStack(alignment:.leading,spacing:8) {
+                VStack(spacing:5) {
+                    Spacer(minLength:0)
+                    HStack(alignment:.bottom,spacing:10) {
+                        VStack(alignment:.leading,spacing:7) {
                             let current = p.current?.id == clip.id ? (p.current ?? clip) : clip
-                            if !current.channel.isEmpty { Text(current.channel).font(.headline).lineLimit(1) }
+                            if !current.channel.isEmpty { ChannelIdentity(clip:current) }
                             if !current.channelID.isEmpty { ChannelButton(clip:current).id(current.channelID).controlSize(.small) }
                             if !current.ageLabel.isEmpty { Text(current.ageLabel).font(.caption).foregroundStyle(.white.opacity(0.85)) }
                             Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(3)
                                 .accessibilityIdentifier("short-title")
                         }.shadow(radius:4)
                         Spacer(minLength:0)
-                        VStack(spacing:16) {
+                        VStack(spacing:2) {
                             RatingButton(clip:clip) { liked in
                                 Label(liked ? "Unlike" : "Like",systemImage:liked ? "hand.thumbsup.fill" : "hand.thumbsup")
                             }.id(clip.id)
                             Button("Comments",systemImage:"bubble.left") { discussion = clip }
                             SaveButton(clip:clip)
                             ShareLink(item:clip.link)
-                        }
-                    }
-                    if p.duration > 0 {
-                        ProgressView(value:min(1,max(0,p.elapsed/p.duration))).tint(Palette.color(progressRGB))
-                    }
-                }.labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).padding(.horizontal).padding(.vertical,6)
+                        }.labelStyle(.iconOnly).buttonStyle(ShortActionStyle())
+                    }.padding(.leading,14).padding(.trailing,6)
+                    ShortProgress().padding(.horizontal,14)
+                    Button { dismiss() } label: {
+                        Label("Home",systemImage:"house.fill").font(.subheadline.weight(.semibold))
+                            .frame(minWidth:78,minHeight:30)
+                    }.buttonStyle(.glass).accessibilityIdentifier("shorts-home")
+                }
             }
         }
         .foregroundStyle(.white).preferredColorScheme(.dark).statusBarHidden(true)
@@ -119,7 +113,14 @@ struct ShortsPlayer: View {
             guard !started, session.clips.indices.contains(index) else { return }
             started = true
             p.inShorts = true
+            p.shortsCache.move(session.clips,at:index)
             p.play(session.clips[index],at:session.start,show:false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            p.shortsCache.trim()
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
+            p.shortsCache.trim()
         }
         .sheet(item:$discussion) { item in CommentsView(clip:item,source:p.related) }
         .sheet(item:$webClip) { clip in WebSheet(clip:clip,seconds:0) }
@@ -128,6 +129,25 @@ struct ShortsPlayer: View {
         let next = index + delta
         guard session.clips.indices.contains(next) else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration:0.15)) { index = next }
+        p.shortsCache.move(session.clips,at:next)
         p.play(session.clips[next],at:0,show:false)
+    }
+}
+
+private struct ShortProgress:View {
+    @Environment(Playback.self) private var p
+    @AppStorage("progressRGB") private var progressRGB = Palette.red
+    var body:some View {
+        ProgressView(value:p.duration > 0 ? min(1,max(0,p.elapsed/p.duration)) : 0)
+            .tint(Palette.color(progressRGB)).opacity(p.duration > 0 ? 1 : 0)
+    }
+}
+
+private struct ShortActionStyle:ButtonStyle {
+    func makeBody(configuration:Configuration) -> some View {
+        configuration.label.font(.system(size:21,weight:.semibold))
+            .frame(width:46,height:44).contentShape(Rectangle())
+            .foregroundStyle(.white).shadow(color:.black.opacity(0.8),radius:3,y:1)
+            .scaleEffect(configuration.isPressed ? 0.89 : 1)
     }
 }

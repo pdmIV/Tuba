@@ -1,0 +1,112 @@
+import SwiftUI
+
+struct ChannelInfo: Codable,Hashable,Sendable {
+    var photo:URL?
+    var count:String?
+    static func photoURL(_ raw:String?) -> URL? {
+        guard let raw,let url = URL(string:raw),url.scheme == "https",
+              let host = url.host?.lowercased(),
+              host.hasSuffix(".ggpht.com") || host.hasSuffix(".googleusercontent.com") || host.hasSuffix(".ytimg.com") else { return nil }
+        return url
+    }
+
+    static func parse(_ raw:Any?) -> Self {
+        let images = (FeedParser.first("thumbnails",in:raw) ?? FeedParser.first("sources",in:raw)) as? [ObjectMap]
+        let photo = images?.compactMap { photoURL($0["url"] as? String) }.last
+        let count = FeedParser.text(FeedParser.first("subscriberCountText",in:raw))
+        return Self(photo:photo,count:count.isEmpty ? nil : count)
+    }
+}
+
+private struct ChannelBatch:Decodable {
+    struct Row:Decodable {
+        struct Snippet:Decodable {
+            struct Thumbnail:Decodable { let url:String }
+            let thumbnails:[String:Thumbnail]?
+        }
+        struct Statistics:Decodable {
+            let subscriberCount:String?
+            let hiddenSubscriberCount:Bool?
+        }
+        let id:String
+        let snippet:Snippet?
+        let statistics:Statistics?
+        var info:ChannelInfo {
+            let thumbs = snippet?.thumbnails
+            let photo = ChannelInfo.photoURL((thumbs?["default"] ?? thumbs?["medium"])?.url)
+            var count:String?
+            if statistics?.hiddenSubscriberCount != true, let raw = statistics?.subscriberCount,let n = Int(raw) {
+                count = n.formatted(.number.notation(.compactName)) + (n == 1 ? " subscriber" : " subscribers")
+            }
+            return ChannelInfo(photo:photo,count:count)
+        }
+    }
+    let items:[Row]
+}
+
+// Coalesce channel lookups for visible cards and keep results in memory only.
+@MainActor @Observable
+final class ChannelDirectory {
+    static let shared = ChannelDirectory()
+    private(set) var records:[String:ChannelInfo] = [:]
+    @ObservationIgnored private var pending = Set<String>()
+    @ObservationIgnored private var requested = Set<String>()
+    @ObservationIgnored private var worker:Task<Void,Never>?
+
+    func request(_ clip:Clip,account:YouTubeAccount) {
+        let id = clip.channelID
+        guard !id.isEmpty else { return }
+        if let info = clip.creator,info.count != nil {
+            if records[id] != info { records[id] = info }
+            if info.photo != nil { return }
+        }
+        guard account.connected, !TubaApp.testing, !requested.contains(id) else { return }
+        pending.insert(id)
+        guard worker == nil else { return }
+        worker = Task {
+            defer { worker = nil }
+            while !pending.isEmpty {
+                try? await Task.sleep(for:.milliseconds(120))
+                let ids = Array(pending.prefix(50))
+                pending.subtract(ids)
+                requested.formUnion(ids)
+                do {
+                    let data = try await account.api("channels",["part":"snippet,statistics",
+                        "id":ids.joined(separator:","),"maxResults":"50",
+                        "fields":"items(id,snippet(thumbnails),statistics(subscriberCount,hiddenSubscriberCount))"])
+                    let response = try JSONDecoder().decode(ChannelBatch.self,from:data)
+                    if records.count > 512 { records = [:]; requested = Set(ids) }
+                    for row in response.items { records[row.id] = row.info }
+                } catch { requested.subtract(ids) }
+            }
+        }
+    }
+}
+
+struct ChannelIdentity:View {
+    let clip:Clip
+    var compact = false
+    @Environment(YouTubeAccount.self) private var account
+    var body:some View {
+        let info = ChannelDirectory.shared.records[clip.channelID]
+        let photo = info?.photo ?? clip.creator?.photo
+        let count = info?.count ?? clip.creator?.count
+        let size:CGFloat = compact ? 26 : 38
+        HStack(spacing:compact ? 7 : 10) {
+            AsyncImage(url:photo) { image in image.resizable().scaledToFill() } placeholder: {
+                Circle().fill(.secondary.opacity(0.2)).overlay {
+                    Text(String(clip.channel.prefix(1)).uppercased()).font(.caption.bold())
+                }
+            }.frame(width:size,height:size).clipShape(Circle()).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:1) {
+                Text(clip.channel).font(compact ? .caption.weight(.medium) : .subheadline.bold()).lineLimit(1)
+                if let count { Text(count).font(compact ? .caption2 : .caption).foregroundStyle(.secondary).lineLimit(1) }
+            }.multilineTextAlignment(.leading)
+        }
+        .task(id:clip.channelID + account.sessionID.uuidString) {
+            guard !clip.channelID.isEmpty else { return }
+            do { try await Task.sleep(for:.milliseconds(120)) } catch { return }
+            ChannelDirectory.shared.request(clip,account:account)
+        }
+    }
+}

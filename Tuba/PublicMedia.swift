@@ -7,6 +7,7 @@ struct PublicMedia: Sendable {
     let status: String
     let title: String?
     var description: String?
+    var tags:[String] = []
     var published: Date?
     var manifest: URL?
     var combined: URL?
@@ -27,6 +28,7 @@ struct PublicMedia: Sendable {
            let raw = (micro["publishDate"] ?? micro["uploadDate"]) as? String {
             result.published = Clip.publication(raw)
         }
+        result.tags = details?["keywords"] as? [String] ?? []
         result.description = details?["shortDescription"] as? String
         guard let data = payload["streamingData"] as? ObjectMap else { return result }
         func trusted(_ value:Any?) -> URL? {

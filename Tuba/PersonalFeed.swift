@@ -3,6 +3,8 @@ import Foundation
 struct FeedKey: Hashable {
     let feed:Feed
     let account:UUID?
+    var flow = false
+    var discover = false
 }
 
 struct FeedChannel:Sendable,Hashable {

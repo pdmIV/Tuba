@@ -238,6 +238,68 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(page.token,"next")
     }
 
+    @MainActor func testRotationRestoresMode() {
+        let p = Playback(library:Library(ephemeral:true))
+        p.current = Clip(id:"a",title:"Movie")
+        p.playing = true
+        for (expanded,full) in [(false,false),(true,false),(true,true)] {
+            p.expanded = expanded
+            p.fullScreen = full
+            p.rotate(toLandscape:true)
+            XCTAssertTrue(p.fullScreen && p.expanded)
+            p.rotate(toLandscape:false)
+            XCTAssertEqual(p.fullScreen,full)
+            XCTAssertEqual(p.expanded,expanded)
+        }
+        p.current?.short = true
+        p.expanded = false
+        p.fullScreen = false
+        p.rotate(toLandscape:true)
+        XCTAssertFalse(p.fullScreen)
+    }
+
+    @MainActor func testShortWindow() {
+        let list = (0...8).map { Clip(id:String($0),title:"Short",short:true) }
+        XCTAssertEqual(ShortCache.window(list,at:3).map(\.id),["3","4","5","2","1"])
+        XCTAssertEqual(ShortCache.window(list,at:0).count,3)
+        XCTAssertEqual(ShortCache.window(list,at:8).count,3)
+    }
+
+    func testFlowProfile() throws {
+        let clip = Clip(id:"a",title:"Orbital rockets",channelID:"UC1")
+        let other = Clip(id:"b",title:"Coffee roasting",channelID:"UC2")
+        var state = FlowState()
+        let now = Date()
+        state.record(.like,clip:clip,date:now)
+        XCTAssertEqual(state.home.rank([other,clip],watched:[],subscribed:[],date:now).first?.id,"a")
+        var short = other
+        short.short = true
+        state.record(.like,clip:short,date:now)
+        XCTAssertEqual(state.shorts.interactions,1)
+        XCTAssertEqual(state.home.interactions,1)
+        XCTAssertLessThan(state.home.general.terms["coffee"] ?? 1,0.01)
+        XCTAssertGreaterThan(state.shorts.general.terms["coffee"] ?? 0,0.1)
+        for _ in 0..<10 { state.record(.skip,clip:clip,date:now) }
+        XCTAssertEqual(state.home.novelty,0.7,accuracy:0.001)
+        XCTAssertEqual(state.home.rank([other,clip],watched:[],subscribed:[],date:now),[other])
+        let restored = try JSONDecoder().decode(FlowState.self,from:JSONEncoder().encode(state))
+        XCTAssertEqual(restored.home.skips,10)
+        var watch = FlowWatch()
+        for _ in 0..<11 { _ = watch.tick(1,duration:100) }
+        XCTAssertTrue(watch.skipped)
+        for _ in 0..<9 { _ = watch.tick(1,duration:100) }
+        XCTAssertFalse(watch.skipped)
+        XCTAssertTrue(watch.watched)
+    }
+
+    func testChannelPhotoAndSubscribers() throws {
+        let json = #"{"videoOwnerRenderer":{"title":{"simpleText":"Creator"},"subscriberCountText":{"simpleText":"45K subscribers"},"thumbnail":{"thumbnails":[{"url":"https://yt3.ggpht.com/photo"}]}}}"#
+        let page = try FeedParser.parse(Data(json.utf8))
+        XCTAssertEqual(page.creator?.count,"45K subscribers")
+        XCTAssertEqual(page.creator?.photo?.host,"yt3.ggpht.com")
+        XCTAssertNil(ChannelInfo.photoURL("https://example.com/photo"))
+    }
+
     func testProgress() throws {
         let clip = Clip(id: "abcDEF-123_", title: "First")
         var data = LibraryData()

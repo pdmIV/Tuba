@@ -4,7 +4,7 @@ struct WatchView: View {
     @Environment(Playback.self) private var p
     @Environment(Library.self) private var library
     @Environment(\.openURL) private var openURL
-    @State private var fullScreen = false
+
     @State private var web = false
     @State private var details = false
     @State private var queue = false
@@ -13,6 +13,8 @@ struct WatchView: View {
 
     var body: some View {
         @Bindable var library = library
+        @Bindable var p = p
+        let fullScreen = p.fullScreen
         NavigationStack {
             if let clip = p.current {
                 GeometryReader { proxy in
@@ -21,7 +23,7 @@ struct WatchView: View {
                     let layout = wide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
                     let width = wide ? size.width - max(290,size.width * 0.38) : size.width
                     layout {
-                        WatchPlayer(clip:clip,expanded:$fullScreen,web:$web)
+                        WatchPlayer(clip:clip,expanded:$p.fullScreen,web:$web)
                             .frame(width:fullScreen ? size.width : width,
                                    height:fullScreen || wide ? size.height : min(width * 9 / 16,size.height * 0.55))
                         content(clip)
@@ -30,6 +32,7 @@ struct WatchView: View {
                             .clipped().accessibilityHidden(fullScreen)
                     }
                 }
+                .phoneRotation(p)
                 .oledCanvas()
                 .background { if fullScreen { Color.black.ignoresSafeArea() } }
                 .statusBarHidden(fullScreen)
@@ -92,7 +95,7 @@ struct WatchView: View {
                 NavigationLink {
                     Browsing(feed:.channel(clip.channelID),owner:clip).navigationTitle(clip.channel)
                 } label: {
-                    Text(clip.channel).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                    ChannelIdentity(clip:clip)
                         .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 ChannelButton(clip:clip).layoutPriority(1)

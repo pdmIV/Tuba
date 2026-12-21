@@ -53,6 +53,7 @@ struct LibraryData: Codable, Sendable {
 
 @MainActor @Observable
 final class Library {
+    let flow:FlowEngine
     private let container: ModelContainer?
     private let shelf: Shelf
     var data = LibraryData() { didSet { save() } }
@@ -61,6 +62,7 @@ final class Library {
         didSet { UserDefaults.standard.set(privateMode, forKey: "private") }
     }
     init(ephemeral: Bool = false) {
+        flow = FlowEngine(ephemeral:ephemeral)
         do {
             let container = try ModelContainer(for: Shelf.self, configurations: ModelConfiguration(isStoredInMemoryOnly: ephemeral))
             let existing = try container.mainContext.fetch(FetchDescriptor<Shelf>()).first
@@ -92,6 +94,7 @@ final class Library {
         data[keyPath:key] = items
     }
     func clearHistory() {
+        flow.reset()
         var d = data
         d.watchedIDs = []; d.history = []; d.progress = [:]; d.position = [:]; d.recent = []
         data = d

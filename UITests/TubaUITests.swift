@@ -149,7 +149,7 @@ final class TubaUITests: XCTestCase {
 
     @MainActor func testSingleFullScreenShort() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-fixture", "-hideShorts", "NO"]
+        app.launchArguments = ["-fixture", "-hideShorts", "NO","-directShorts","NO"]
         app.launch()
         let tab = app.buttons["Shorts"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout:15))
@@ -165,13 +165,31 @@ final class TubaUITests: XCTestCase {
         let changed = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == 'Second Short'"),object:title)
         XCTAssertEqual(XCTWaiter.wait(for:[changed],timeout:8),.completed)
         XCTAssertEqual(app.staticTexts.matching(identifier:"short-title").count,1)
-        app.buttons["Close Shorts"].firstMatch.tap()
-        XCTAssertTrue(first.waitForExistence(timeout:6))
+        XCTAssertFalse(app.buttons["Close Shorts"].exists)
+        XCTAssertFalse(app.buttons["Fit video"].exists)
+        app.swipeDown()
+        let back = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == 'First Short'"),object:title)
+        XCTAssertEqual(XCTWaiter.wait(for:[back],timeout:8),.completed)
+        app.buttons["shorts-home"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Play The art of sound"].firstMatch.waitForExistence(timeout:8))
+    }
+
+    @MainActor func testDirectShortsAndTopSearch() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-directShorts","YES","-hideShorts","NO"]
+        app.launch()
+        let search = app.buttons["Search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout:15))
+        XCTAssertLessThan(search.frame.midY,app.frame.midY)
+        app.buttons["Shorts"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["short-title"].firstMatch.waitForExistence(timeout:10))
+        app.buttons["shorts-home"].firstMatch.tap()
+        XCTAssertTrue(search.waitForExistence(timeout:8))
     }
 
     @MainActor func testShortReplies() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-fixture","-theme","OLED Black","-hideShorts","NO"]
+        app.launchArguments = ["-fixture","-theme","OLED Black","-hideShorts","NO","-directShorts","NO"]
         app.launch()
         let shorts = app.buttons["Shorts"].firstMatch
         XCTAssertTrue(shorts.waitForExistence(timeout:15))

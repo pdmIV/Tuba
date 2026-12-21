@@ -22,7 +22,7 @@ struct WatchPlayer: View {
     }
     private func minimize() {
         p.endBoost()
-        p.expanded = false
+        p.minimize()
     }
     private func resize() {
         reveal()

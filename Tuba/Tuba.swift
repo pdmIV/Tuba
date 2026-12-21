@@ -52,15 +52,27 @@ struct RootView: View {
     @AppStorage("hideShorts") private var hideShorts = false
     @AppStorage("theme") private var theme = "Dark"
     @State private var tab = 0
+    @State private var homePath = NavigationPath()
+    @State private var showHeader = true
+    @State private var search = false
+    @AppStorage("directShorts") private var directShorts = false
     @State private var settings = false
     var body: some View {
         @Bindable var p = p
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house.fill", value: 0) {
-                NavigationStack {
-                    Browsing(feed: .home)
+                NavigationStack(path:$homePath) {
+                    Browsing(feed:.home,headerVisibility:{ visible in
+                        if visible != showHeader { withAnimation(.easeOut(duration:0.18)) { showHeader = visible } }
+                    })
                         .navigationTitle("Tuba")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(showHeader ? .visible : .hidden,for:.navigationBar)
+                        .navigationDestination(isPresented:$search) { SearchView() }
                         .toolbar {
+                            ToolbarItem(placement:.topBarTrailing) {
+                                Button("Search",systemImage:"magnifyingglass") { search = true }
+                            }
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button("Settings", systemImage: "gearshape") { settings = true }
                             }
@@ -69,7 +81,7 @@ struct RootView: View {
             }
             if !hideShorts {
                 Tab("Shorts", systemImage: "rectangle.portrait.on.rectangle.portrait.fill", value: 1) {
-                    NavigationStack { Browsing(feed: .shorts).navigationTitle("Shorts") }.modifier(LegacyMiniPlayerInset())
+                    NavigationStack { Browsing(feed:.shorts,autoPlayShorts:directShorts && tab == 1).navigationTitle("Shorts") }.modifier(LegacyMiniPlayerInset())
                 }
             }
             Tab("Following", systemImage: "play.rectangle.on.rectangle.fill", value: 2) {
@@ -78,14 +90,19 @@ struct RootView: View {
             Tab("Library", systemImage: "square.stack.fill", value: 3) {
                 NavigationStack { LibraryView(settings: $settings) }.modifier(LegacyMiniPlayerInset())
             }
-            Tab(value: 4, role: .search) {
-                NavigationStack { SearchView() }.modifier(LegacyMiniPlayerInset())
-            }
         }
+        .phoneRotation(p)
         .tabBarMinimizeBehavior(.onScrollDown)
         .modifier(PlayerAccessory())
         .fullScreenCover(item:$p.shortSession,onDismiss:{
-            if p.inShorts { p.close(); p.inShorts = false }
+            if p.inShorts {
+                p.close()
+                p.inShorts = false
+                search = false
+                homePath = NavigationPath()
+                showHeader = true
+                tab = 0
+            }
         }) { session in ShortsPlayer(session:session) }
         .sheet(isPresented: $settings) { Preferences() }
         .fullScreenCover(isPresented: $p.expanded) { WatchView() }
@@ -160,5 +177,15 @@ struct MiniPlayer: View {
             }
             Button("Close player", systemImage: "xmark") { p.close() }
         }.labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal, 14)
+    }
+}
+
+extension View {
+    func phoneRotation(_ playback:Playback) -> some View {
+        onGeometryChange(for:Bool.self) { proxy in
+            proxy.size.width > proxy.size.height
+        } action: { horizontal in
+            if UIDevice.current.userInterfaceIdiom == .phone { playback.rotate(toLandscape:horizontal) }
+        }
     }
 }

@@ -9,6 +9,7 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     var detail = ""
     var short = false
     var published: Date?
+    var creator:ChannelInfo?
     static func publication(_ raw:String) -> Date? {
         let value = raw.count == 10 ? raw + "T00:00:00Z" : raw
         return try? Date.ISO8601FormatStyle().parse(value)
@@ -88,10 +89,12 @@ struct Chapter: Identifiable, Sendable {
 
 struct Page: Sendable {
     var description = ""
+    var tags:[String] = []
     var media: PublicMedia?
     var chapters: [Chapter] = []
     var owner = ""
     var ownerID = ""
+    var creator:ChannelInfo?
     var clips: [Clip] = []
     var token: String?
     var version = ""
@@ -148,6 +151,7 @@ enum FeedParser {
             guard let d = item as? ObjectMap else { return }
             if let v = d["videoOwnerRenderer"] as? ObjectMap {
                 result.owner = text(v["title"])
+                result.creator = ChannelInfo.parse(v)
                 result.ownerID = first("browseId", in:v) as? String ?? ""
                 return
             }
@@ -206,9 +210,11 @@ enum FeedParser {
                 if !detail.contains("ago"),let age = (lines + views).first(where:{ $0.contains("ago") }) {
                     detail = [detail,age].filter { !$0.isEmpty }.joined(separator:" · ")
                 }
+                let avatar = v["channelThumbnailSupportedRenderers"] ?? v["channelThumbnail"] ?? first("avatarViewModel",in:meta)
+                let creator = avatar.map { ChannelInfo.parse($0) }
                 seen.insert(id)
                 result.clips.append(Clip(id: id, title: title, channel: channel,
-                    channelID: browse.hasPrefix("UC") ? browse : "", length: length, detail: detail, short: short))
+                    channelID: browse.hasPrefix("UC") ? browse : "", length: length, detail: detail, short: short, creator:creator))
                 return
             }
             let isComments = comments || (d["targetId"] as? String)?.contains("comment") == true
@@ -296,6 +302,7 @@ actor Catalog {
                 let media = PublicMedia.parse(html, id:id)
                 page = (try? FeedParser.initial(html)) ?? Page()
                 page.description = media?.description ?? ""
+                page.tags = media?.tags ?? []
                 page.media = media
             } else { page = try FeedParser.initial(html) }
         }

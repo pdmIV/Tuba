@@ -170,6 +170,8 @@ struct Preferences: View {
     @Environment(\.dismiss) var dismiss
     @AppStorage("showContinue") private var showContinue = true
     @AppStorage("hideShorts") var hideShorts = false
+    @AppStorage("directShorts") private var directShorts = false
+    @AppStorage("preloadShorts") private var preloadShorts = true
     @AppStorage("theme") var theme = "Dark"
     @State private var confirm = false
     @State private var exportURL: URL?
@@ -180,12 +182,21 @@ struct Preferences: View {
         NavigationStack {
             Form {
                 Group {
-                    Section { AccountLink() }
+                    Section {
+                        AccountLink()
+                        NavigationLink {
+                            RecommendationSettings()
+                        } label: { Label("Recommendations",systemImage:"sparkles") }
+                    }
                     Section("Appearance") {
                         Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }
                         NavigationLink("Colors") { ColorSettings() }
                         Toggle("Show Continue Watching",isOn:$showContinue)
                         Toggle("Hide Shorts tab",isOn:$hideShorts)
+                        if !hideShorts {
+                            Toggle("Open Shorts full screen",isOn:$directShorts)
+                            Toggle("Preload nearby Shorts",isOn:$preloadShorts)
+                        }
                     }
                     Section {
                         Toggle("Autoplay related videos",isOn:$player.autoplay)
@@ -238,6 +249,48 @@ struct Preferences: View {
                         exportURL = nil
                     }
                 }
+        }
+    }
+}
+
+private struct RecommendationSettings:View {
+    @Environment(Library.self) private var library
+    @AppStorage("flowNeuro") private var enabled = false
+    @AppStorage("flowDiscovery") private var discovery = false
+    @State private var confirm = false
+    var body:some View {
+        Form {
+            Section {
+                Toggle("FlowNeuro",isOn:$enabled)
+            } footer: {
+                Text("Use Tuba’s on-device adaptation of FlowNeuro on Home and Shorts. It learns from playback, likes, searches and hidden videos. Pausing history suspends learning and ranking.")
+            }
+            if enabled {
+                Section {
+                    Toggle("Discover related videos",isOn:$discovery)
+                } footer: {
+                    Text("Also request related videos and search YouTube for a learned topic on refresh. This sends the topic and a video ID to YouTube. Your profile stays on this device.")
+                }
+                profile("Home",library.flow.state.home)
+                profile("Shorts",library.flow.state.shorts)
+            }
+            Section {
+                Button("Reset recommendation profile",role:.destructive) { confirm = true }
+                Link("How FlowNeuro works",destination:URL(string:"https://flow-tube.org/how-it-works")!)
+            }
+        }
+        .oledList()
+        .navigationTitle("Recommendations")
+        .confirmationDialog("Reset both profiles?",isPresented:$confirm) {
+            Button("Reset",role:.destructive) { library.flow.reset() }
+        }
+    }
+
+    private func profile(_ label:String,_ profile:FlowProfile) -> some View {
+        Section(label) {
+            LabeledContent("Interactions",value:profile.interactions.formatted())
+            if profile.interests.isEmpty { Text("Learning your interests").foregroundStyle(.secondary) }
+            else { Text(profile.interests.prefix(6).joined(separator:" · ")).font(.subheadline) }
         }
     }
 }

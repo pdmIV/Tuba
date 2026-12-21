@@ -68,10 +68,16 @@ struct RatingButton<Content:View>: View {
         Button {
             if remote {
                 Task {
-                    do { try await account.rate(clip,like:!liked) }
+                    do {
+                        try await account.rate(clip,like:!liked)
+                        if !liked && !library.privateMode { library.flow.record(.like,clip:clip) }
+                    }
                     catch { problem = error.localizedDescription }
                 }
-            } else { library.toggle(clip,in:\.liked) }
+            } else {
+                library.toggle(clip,in:\.liked)
+                if !liked && !library.privateMode { library.flow.record(.like,clip:clip) }
+            }
         } label: { label(liked) }
         .disabled(account.pending.contains("rating:" + clip.id))
         .accessibilityHint(remote ? "Updates your YouTube likes" : "Updates likes on this device")

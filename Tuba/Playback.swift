@@ -70,6 +70,34 @@ enum PlaybackError: LocalizedError {
 final class Playback {
     let player = AVPlayer()
     let picture = VideoOutput()
+    let shortsCache = ShortCache()
+    var fullScreen = false
+    private var beforeRotation:(expanded:Bool,fullScreen:Bool)?
+    private var landscape = false
+
+    func rotate(toLandscape value:Bool) {
+        guard value != landscape else { return }
+        landscape = value
+        if !value {
+            if let previous = beforeRotation {
+                fullScreen = previous.fullScreen
+                expanded = previous.expanded
+            }
+            beforeRotation = nil
+        } else if let clip = current, !clip.short, !inShorts, shortSession == nil,
+                  !picture.active, (expanded || playing) {
+            beforeRotation = (expanded,fullScreen)
+            expanded = true
+            fullScreen = true
+        }
+    }
+
+    func minimize() {
+        beforeRotation = nil
+        expanded = false
+        fullScreen = false
+    }
+
     let library: Library
     var current: Clip?
     var expanded = false
@@ -116,6 +144,7 @@ final class Playback {
     @ObservationIgnored private var retried = false
     @ObservationIgnored private var wantsResume = false
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
+    @ObservationIgnored private var lesson = FlowWatch()
     @ObservationIgnored private var lastSave = 0.0
 
     init(library: Library) {
@@ -132,7 +161,15 @@ final class Playback {
             return
         }
         endBoost()
-        if !retry { savePosition() }
+        if retry || error != nil { shortsCache.discard(clip.id) }
+        let cached = inShorts && !retry ? shortsCache.current(clip) : nil
+        if !retry {
+            if current?.id != clip.id {
+                finishLesson()
+                if inShorts && cached == nil { watchPage?.cancel() }
+            }
+            savePosition()
+        }
         request?.cancel()
         let token = UUID()
         generation = token
@@ -143,13 +180,13 @@ final class Playback {
         itemStatus = nil
         player.replaceCurrentItem(with: nil)
         if current?.id != clip.id || retry || error != nil {
-            watchPage?.cancel()
+            if !inShorts { watchPage?.cancel() }
             watchPage = nil
             details?.cancel()
             loadSegments(clip.id)
             related = Page()
             artwork = nil
-            if Clip.valid(clip.id) { loadDetails(clip) }
+            if Clip.valid(clip.id) { loadDetails(clip,cached:cached?.page) }
         }
         current = clip
         error = nil
@@ -160,17 +197,33 @@ final class Playback {
         let start = offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0
         elapsed = start
         lastSave = start
-        if show { expanded = true }
+        if show {
+            expanded = true
+            if landscape && !clip.short && beforeRotation == nil {
+                beforeRotation = (true,fullScreen)
+                fullScreen = true
+            }
+        }
         nowPlaying()
         request = Task { [weak self] in
             guard let self else { return }
             do {
-                let media = try await MediaSource.resolve(clip, audio: audioOnly && !inShorts, alternate: retry, page:watchPage)
+                let media:MediaSource
+                var prepared:AVURLAsset?
+                if let cached, let resolved = try? await cached.source.value {
+                    media = resolved
+                    prepared = cached.prepared(resolved)
+                } else {
+                    try Task.checkCancellation()
+                    if cached != nil { shortsCache.discard(clip.id) }
+                    media = try await MediaSource.resolve(clip, audio:audioOnly && !inShorts,alternate:retry,page:watchPage)
+                }
                 guard token == generation, !Task.isCancelled else { return }
                 if let title = media.title { current?.title = title }
                 format = media.label
                 adaptive = media.adaptive
-                let item = AVPlayerItem(url: media.url)
+                let item = AVPlayerItem(asset:prepared ?? AVURLAsset(url:media.url))
+                if inShorts { item.preferredForwardBufferDuration = 4 }
                 observeItem(item, token: token)
                 player.replaceCurrentItem(with: item)
                 applyQuality()
@@ -186,8 +239,8 @@ final class Playback {
             }
         }
     }
-    private func loadDetails(_ clip: Clip) {
-        let page = Task { try? await Catalog.shared.page(.related(clip.id)) }
+    private func loadDetails(_ clip:Clip,cached:Task<Page?,Never>?) {
+        let page = cached ?? Task { try? await Catalog.shared.page(.related(clip.id)) }
         watchPage = page
         details = Task { [weak self] in
             if let url = clip.thumbnail, let (data, _) = try? await URLSession.shared.data(from: url),
@@ -203,6 +256,7 @@ final class Playback {
                 if !result.owner.isEmpty && result.ownerID.hasPrefix("UC") {
                     self?.current?.channel = result.owner
                     self?.current?.channelID = result.ownerID
+                    if let creator = result.creator { self?.current?.creator = creator }
                 }
                 self?.related = result
                 self?.nowPlaying()
@@ -261,7 +315,17 @@ final class Playback {
         library.data.queue.removeAll { $0.id == clip.id }
         play(clip, at: 0, show: false)
     }
+    private func finishLesson() {
+        if let current, current != .sample, lesson.skipped && !library.privateMode {
+            library.flow.record(.skip,clip:current)
+        }
+        lesson = FlowWatch()
+    }
     func close() {
+        finishLesson()
+        beforeRotation = nil
+        fullScreen = false
+        shortsCache.clear()
         picture.stop()
         pause()
         generation = UUID()
@@ -287,7 +351,7 @@ final class Playback {
             self?.ranges = matches
         }
     }
-    func historyModeChanged() { loadSegments(current?.id) }
+    func historyModeChanged() { lesson = FlowWatch(); loadSegments(current?.id) }
     private func checkSponsors() {
         guard playing, skipSponsors, !library.privateMode, duration > 0,
               let index = ranges.firstIndex(where: { $0.contains(elapsed, duration:duration) }) else { return }
@@ -338,6 +402,7 @@ final class Playback {
                     self.failed()
                 case .readyToPlay:
                     self.loading = false
+                    if self.inShorts { self.shortsCache.warmNeighbors() }
                     let seconds = item.duration.seconds
                     self.duration = seconds.isFinite && seconds > 0 ? seconds : 0
                     self.nowPlaying()
@@ -362,7 +427,17 @@ final class Playback {
             Task { @MainActor in
                 guard let self, let item = self.player.currentItem, item.status == .readyToPlay else { return }
                 let t = item.currentTime().seconds
-                if t.isFinite { self.elapsed = max(0, t) }
+                if t.isFinite {
+                    if self.playing, let clip = self.current, clip != .sample && !self.library.privateMode {
+                        if t > 0 && !self.library.data.seen(clip.id) { self.library.data.markSeen(clip.id) }
+                        if self.library.flow.enabled {
+                            for event in self.lesson.tick(t - self.elapsed,duration:self.duration) {
+                                self.library.flow.record(event,clip:clip,description:self.related.description,tags:self.related.tags)
+                            }
+                        }
+                    }
+                    self.elapsed = max(0,t)
+                }
                 if item.duration.seconds.isFinite { self.duration = item.duration.seconds }
                 self.checkSponsors()
                 if abs(self.elapsed - self.lastSave) >= 10 { self.savePosition(); self.nowPlaying() }
