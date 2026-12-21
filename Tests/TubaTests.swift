@@ -133,7 +133,9 @@ final class TubaTests: XCTestCase {
         let data = Data("""
         [{"title":"Watched Older","titleUrl":"https://www.youtube.com/watch?v=abcdefghijk","time":"2026-01-01T12:13:00Z"},
          {"title":"Watched Newer","titleUrl":"https://www.youtube.com/watch?v=abcdefghijk","time":"2026-02-01T12:13:00.105Z","subtitles":[{"name":"Test Channel"}]},
-         {"titleUrl":"https://www.youtube.com/shorts/aaaaaaaaaaa","time":"2026-01-10T12:13:00Z"},
+         null,
+         {"titleUrl":42,"time":"2026-01-10T12:13:00Z"},
+         {"titleUrl":"https://www.youtube.com/shorts/aaaaaaaaaaa","time":"2026-01-10T12:13:00Z","subtitles":{}},
          {"titleUrl":"https://example.com/watch?v=nononononon","time":"2026-03-02T11:15:05Z"}]
         """.utf8)
         let rows = try Takeout.parse(data)
@@ -142,6 +144,7 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(rows.first?.clip.channel,"Test Channel")
         XCTAssertEqual(rows.last?.clip.short,true)
         XCTAssertThrowsError(try Takeout.parse(Data("[]".utf8)))
+        XCTAssertThrowsError(try Takeout.parse(Data("{}".utf8)))
         var local = LibraryData()
         local.history = [rows[0].clip]
         XCTAssertTrue(local.seen("abcdefghijk"))
@@ -157,9 +160,13 @@ final class TubaTests: XCTestCase {
          {"titleUrl":"https://www.youtube.com/shorts/12345678901","time":"2026-04-12T20:04:03Z"},
          {"titleUrl":"https://youtu.be/abcdefghijk","time":"2026-01-01T20:04:03Z"}]
         """.utf8)
-        let target = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at:target) }
-        try Takeout.store(Takeout.parse(json),target:target)
+        let directory = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let source = directory.appending(path:"watch-history.json")
+        let target = directory.appending(path:"snapshot.json")
+        try json.write(to:source)
+        try Takeout.store(Takeout.read(source),target:target)
         let restored = try JSONDecoder().decode([WatchRecord].self,from:Data(contentsOf:target))
         XCTAssertEqual(restored.map(\.id),["abcdefghijk","12345678901"])
         var library = LibraryData()

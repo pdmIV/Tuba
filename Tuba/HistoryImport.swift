@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct WatchRecord:Codable,Sendable,Identifiable {
@@ -10,25 +11,39 @@ struct WatchRecord:Codable,Sendable,Identifiable {
 enum Takeout {
     private struct Entry:Decodable {
         struct Subtitle:Decodable { let name:String?; let url:String? }
+        private enum CodingKeys:String,CodingKey { case title, titleUrl, subtitles, time }
+
         let title:String?
         let titleUrl:String?
         let subtitles:[Subtitle]?
         let time:String?
+
+        init(from decoder:Decoder) {
+            // A malformed row or optional metadata field shouldn't reject the export.
+            let fields = try? decoder.container(keyedBy:CodingKeys.self)
+            title = try? fields?.decode(String.self,forKey:.title)
+            titleUrl = try? fields?.decode(String.self,forKey:.titleUrl)
+            subtitles = try? fields?.decode([Subtitle].self,forKey:.subtitles)
+            time = try? fields?.decode(String.self,forKey:.time)
+        }
     }
     enum Failure:LocalizedError {
-        case empty, large
+        case invalidJSON, empty, large
         var errorDescription:String? {
             switch self {
+            case .invalidJSON: "This file isn’t a readable YouTube watch history export. Choose the unzipped watch-history.json from Google Takeout."
             case .empty: "No playable entries. Choose watch-history.json from a YouTube Takeout export."
             case .large: "Choose a smaller export (under 100 MB) to fit in memory."
             }
         }
     }
     static func parse(_ data:Data) throws -> [WatchRecord] {
-        let entries = try JSONDecoder().decode([Entry].self,from:data)
+        let entries:[Entry?]
+        do { entries = try JSONDecoder().decode([Entry?].self,from:data) }
+        catch is DecodingError { throw Failure.invalidJSON }
         let precise = Date.ISO8601FormatStyle(includingFractionalSeconds:true)
         var newest = [String:WatchRecord]()
-        for entry in entries {
+        for case let entry? in entries {
             guard let raw = entry.titleUrl,let link = VideoLink(raw),let stamp = entry.time,
                   let date = (try? precise.parse(stamp)) ?? Clip.publication(stamp) else { continue }
             var clip = link.clip
@@ -48,8 +63,6 @@ enum Takeout {
         return newest.values.sorted { $0.time > $1.time }
     }
     static func read(_ url:URL) throws -> [WatchRecord] {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
         guard size < 100_000_000 else { throw Failure.large }
         return try parse(Data(contentsOf:url,options:.mappedIfSafe))
@@ -137,10 +150,16 @@ struct AccountHistory:View {
                     }
                     if account.pending.contains("history") { ProgressView("Importing…") }
                     else {
-                        Button(account.imported.isEmpty ? "Import watch-history.json" : "Replace imported history") { picking = true }
+                        Button(account.imported.isEmpty ? "Import watch-history.json" : "Replace imported history") {
+                            problem = nil
+                            picking = true
+                        }
                         if !account.imported.isEmpty {
                             Button("Remove imported history",role:.destructive) { confirm = true }
                         }
+                    }
+                    if let problem {
+                        Text("Import failed: \(problem)").font(.footnote).foregroundStyle(.orange)
                     }
                 } footer: {
                     Text("YouTube does not share live watch history with Tuba. This device saves the latest watch per video from the file you choose. Matched videos lose their New badge and are excluded from For You. The copy stays out of library exports and is removed on disconnect.")
@@ -160,15 +179,60 @@ struct AccountHistory:View {
         .oledList()
         .navigationTitle("YouTube history")
         .searchable(text:$search,prompt:"Search imported videos")
-        .fileImporter(isPresented:$picking,allowedContentTypes:[.json]) { result in
-            Task {
-                do { try await account.importHistory(result.get()) }
-                catch { problem = error is DecodingError ? Takeout.Failure.empty.localizedDescription : error.localizedDescription }
+        .sheet(isPresented:$picking) {
+            HistoryFilePicker(onPick:importSelection)
+        }
+        .confirmationDialog("Remove this device’s copy? YouTube history will stay intact.",isPresented:$confirm) {
+            Button("Remove copy",role:.destructive) {
+                account.clearImport()
+                problem = nil
             }
         }
-        .accountProblem($problem)
-        .confirmationDialog("Remove this device’s copy? YouTube history will stay intact.",isPresented:$confirm) {
-            Button("Remove copy",role:.destructive) { account.clearImport() }
+    }
+
+    private func importSelection(_ copy:URL?) {
+        guard let copy else {
+            problem = "Files didn’t return a copy of the selected file. Try selecting watch-history.json again."
+            return
+        }
+        Task {
+            defer { try? FileManager.default.removeItem(at:copy) }
+            do {
+                try await account.importHistory(copy)
+                search = ""
+            } catch { problem = error.localizedDescription }
+        }
+    }
+}
+
+private struct HistoryFilePicker: UIViewControllerRepresentable {
+    @Environment(\.dismiss) private var dismiss
+    let onPick:(URL?) -> Void
+
+    func makeUIViewController(context:Context) -> UIDocumentPickerViewController {
+        // Open-in-place selection can stall on sideloaded iPhones.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes:[.json],asCopy:true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker:UIDocumentPickerViewController,context:Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    @MainActor
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let parent:HistoryFilePicker
+
+        init(_ parent:HistoryFilePicker) { self.parent = parent }
+
+        func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
+            parent.onPick(urls.first)
+            parent.dismiss()
+        }
+
+        func documentPickerWasCancelled(_ controller:UIDocumentPickerViewController) {
+            parent.dismiss()
         }
     }
 }
