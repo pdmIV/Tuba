@@ -44,6 +44,30 @@ final class TubaUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    @MainActor func testWatchFullScreen() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture", "-theme", "Dark"]
+        app.launch()
+        let video = app.buttons["Play The art of sound"].firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout:15))
+        video.tap()
+        let expand = app.buttons["Full screen"].firstMatch
+        XCTAssertTrue(expand.waitForExistence(timeout:15))
+        expand.tap()
+        let shrink = app.buttons["Exit full screen"].firstMatch
+        XCTAssertTrue(shrink.waitForExistence(timeout:4))
+        XCTAssertFalse(app.buttons["watch-title"].exists)
+        XCTAssertTrue(shrink.waitForNonExistence(timeout:8))
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.25,dy:0.45)).tap()
+        XCTAssertTrue(shrink.waitForExistence(timeout:4))
+        shrink.tap()
+        XCTAssertTrue(app.buttons["watch-title"].waitForExistence(timeout:5))
+        let shot = XCTAttachment(screenshot:app.screenshot())
+        shot.name = "Watch after exiting full screen"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor func testWatchActions() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture"]
@@ -67,7 +91,9 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Saved"].firstMatch.waitForExistence(timeout:4))
         title.tap()
         XCTAssertTrue(app.navigationBars["Video details"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.staticTexts["Local movie"].firstMatch.waitForExistence(timeout:8))
+        let format = app.descendants(matching:.any)["playback-format"].firstMatch
+        XCTAssertTrue(format.waitForExistence(timeout:8))
+        XCTAssertEqual(format.label,"Format, Local movie")
         app.buttons["Done"].firstMatch.tap()
         more.tap()
         let enqueue = app.buttons["Add to queue"].firstMatch

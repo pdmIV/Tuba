@@ -252,7 +252,12 @@ private struct PlayerSettings: View {
 struct PlaybackDetails: View {
     @Environment(Playback.self) private var p
     var body: some View {
-        if !p.format.isEmpty { LabeledContent("Format",value:p.format) }
+        if !p.format.isEmpty {
+            LabeledContent("Format",value:p.format)
+                .accessibilityElement(children:.ignore)
+                .accessibilityLabel("Format, " + p.format)
+                .accessibilityIdentifier("playback-format")
+        }
         if p.duration > 0 { LabeledContent("Duration",value:WatchTime.label(p.duration)) }
         LabeledContent("Speed",value:p.speed.formatted() + "×")
     }
