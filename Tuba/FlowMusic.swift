@@ -47,6 +47,9 @@ struct FlowMusic:Codable,Sendable {
     var history:[String:[Date]] = [:]
     var tracks:[String:Clip] = [:]
     var graph:[String:Double] = [:]
+    var related:[String:[String]]?
+    var backfilled:Bool?
+    var thumbnails:[String:String]?
     var seen = Set<String>()
     var blocked = Set<String>()
     var dislikes:[String:Date] = [:]
@@ -57,19 +60,85 @@ struct FlowMusic:Codable,Sendable {
     var plays = 0
     func pair(_ x:String,_ y:String) -> String { [x,y].sorted().joined(separator:"|") }
 
+    struct Taste:Sendable {
+        var artists:[String]
+        var names:[String:String]
+        var onRepeat:Int
+        var maturity:String
+        var rhythm:[Int]
+        var topGenres:[[String]]
+    }
+    func taste(now:Date,calendar:Calendar = .current) -> Taste {
+        let ranked = artists.keys.filter { !blocked.contains($0) }.sorted {
+            let a = artists[$0]?.score ?? 0, b = artists[$1]?.score ?? 0
+            return a == b ? $0 < $1 : a > b
+        }
+        var rhythm = Array(repeating:0,count:8), names = [String:String]()
+        for clip in tracks.values where !clip.channel.isEmpty && names[clip.artistKey] == nil {
+            names[clip.artistKey] = clip.channel
+        }
+        for (key,artist) in artists where names[key] == nil {
+            names[key] = artist.display.isEmpty ? key : artist.display
+        }
+        var count = 0
+        for (id,stamps) in history {
+            for stamp in stamps { rhythm[FlowProfile.slot(stamp,calendar:calendar)] += 1 }
+            if let track = tracks[id], blocked.contains(track.artistKey) { continue }
+            if count < 50 && activation(id,now) > 0 { count += 1 }
+        }
+        return Taste(artists:ranked,names:names,onRepeat:count,
+                     maturity:plays < 15 ? "cold_start" : plays <= 80 ? "warming" : "mature",
+                     rhythm:rhythm,topGenres:buckets.map { $0.sortedByWeight.prefix(4).map(\.key) })
+    }
+
+    mutating func favourite(_ key:String,display:String,enabled:Bool) {
+        guard !key.isEmpty else { return }
+        guard enabled else {
+            if artists[key]?.plays == 0 { artists[key] = nil }
+            return
+        }
+        blocked.remove(key)
+        dislikes[key] = nil
+        var artist = artists[key] ?? Artist()
+        artist.liked = true
+        artist.score = max(artist.score,0.8)
+        if !display.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { artist.display = display }
+        artists[key] = artist
+    }
+
+    private mutating func reconcile(_ key:String,_ display:String) {
+        let old = display.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard !old.isEmpty,old != key,key.utf8.contains(where:{ (65...90).contains($0) }) else { return }
+        if let prior = artists.removeValue(forKey:old) {
+            var artist = artists[key] ?? Artist()
+            artist.plays += prior.plays
+            artist.score = max(artist.score,prior.score)
+            artist.lastPlayed = max(artist.lastPlayed,prior.lastPlayed)
+            artist.liked = artist.liked || prior.liked
+            if artist.display.isEmpty { artist.display = prior.display }
+            artists[key] = artist
+        }
+        if let weight = rotation.removeValue(forKey:old) { rotation[key] = max(rotation[key] ?? 0,weight) }
+        if seen.remove(old) != nil { seen.insert(key) }
+        if blocked.remove(old) != nil { blocked.insert(key) }
+        if let timestamp = dislikes.removeValue(forKey:old) { dislikes[key] = timestamp }
+        for (id,track) in tracks where track.artistKey == old { tracks[id]?.channelID = key }
+    }
+
     @discardableResult
     mutating func listen(_ clip:Clip,from:Double = 0,to:Double,liked:Bool = false,genre:String? = nil,now:Date,calendar:Calendar = .current) -> Bool {
         let key = clip.artistKey
         let crossed = [0.15,0.50,0.90].filter { from < $0 && $0 <= to }
-        guard !key.isEmpty,!blocked.contains(key),liked || !crossed.isEmpty else { return false }
+        guard !key.isEmpty,liked || !crossed.isEmpty else { return false }
         let days = floor(now.timeIntervalSince(lastDecay ?? now)/86400)
         if days > 0 {
             rotation = rotation.mapValues { $0 * pow(0.85,days) }.filter { $0.value >= 0.02 }
         }
         if lastDecay == nil || days > 0 { lastDecay = now }
+        reconcile(key,clip.channel)
         let novel = seen.insert(key).inserted
         var a = artists[key,default:Artist()]
-        a.display = clip.channel
+        if !crossed.isEmpty && !clip.channel.isEmpty { a.display = clip.channel }
         a.lastPlayed = now
         for m in crossed {
             let weight = m >= 0.90 ? 1.0 : m >= 0.50 ? 0.70 : 0.35
@@ -90,7 +159,7 @@ struct FlowMusic:Codable,Sendable {
                 genreAffinity[genre] = genreAffinity[genre,default:0]*0.85+0.15
                 buckets[FlowProfile.slot(now,calendar:calendar)][genre,default:0] += 1
             }
-            if let prior = lastArtist,prior != key,let lastListen,now.timeIntervalSince(lastListen) < 1800 {
+            if !liked,let prior = lastArtist,prior != key,let lastListen,now.timeIntervalSince(lastListen) < 1800 {
                 graph[pair(key,prior),default:0] += 1
             }
             lastArtist = key; lastListen = now
@@ -102,8 +171,12 @@ struct FlowMusic:Codable,Sendable {
             history = history.filter { keep.contains($0.key) }
             genres = genres?.filter { keep.contains($0.key) }
             tracks = tracks.filter { keep.contains($0.key) }
+            thumbnails = thumbnails?.filter { keep.contains($0.key) }
         }
-        if artists.count > 600 { artists = Dictionary(uniqueKeysWithValues:artists.sorted { $0.value.lastPlayed > $1.value.lastPlayed }.prefix(500).map { ($0.key,$0.value) }) }
+        if artists.count > 600 { artists = Dictionary(uniqueKeysWithValues:artists.sorted { $0.value.score > $1.value.score }.prefix(500).map { ($0.key,$0.value) }) }
+        if genreAffinity.count > 200 { genreAffinity = genreAffinity.strongest(200) }
+        if seen.count > 3000 { seen = Set(seen.sorted().suffix(2500)) }
+        if dislikes.count > 200 { dislikes = dislikes.strongest(200) }
         if rotation.count > 400 { rotation = rotation.strongest(300) }
         if graph.count > 2000 { graph = graph.strongest(1500) }
         return counted

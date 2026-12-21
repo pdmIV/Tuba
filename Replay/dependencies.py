@@ -3,7 +3,9 @@ from pathlib import Path
 from hashlib import sha256
 import urllib.request
 
-LOCK = """org.jetbrains:annotations:13.0 ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478
+LOCK = """org.jetbrains.kotlin:kotlin-serialization-compiler-plugin:2.2.21 4746efacb8fac4239691908f239122bd0120558adc5fd21bfab209f27606b3bd
+org.json:json:20250517 3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796
+org.jetbrains:annotations:13.0 ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478
 com.google.code.gson:gson:2.12.1 ebee13d5fb7477cd7f1cc010e0c356df8ca80709715248da97f79e35ccb4fbec
 com.ibm.icu:icu4j:77.1 b3640b9f416a4411fd33c59abbeea8fd57d024c23e1819bf9673220a97499fe3
 org.jetbrains.kotlin:kotlin-compiler:2.2.21 0885d5546e3a18d8509ae99aaf735decc7b88e0c33fc0287b5f74bc085a7cff5

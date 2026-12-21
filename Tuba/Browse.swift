@@ -42,6 +42,12 @@ struct ClipActions: View {
             }
         }
         ShareLink(item: clip.link)
+        if !clip.short,store.flow.enabled,!store.privateMode {
+            Button("Mark as repetitive",systemImage:"clock.arrow.circlepath") {
+                let item = clip
+                store.flow.edit { $0.home.cool(item,now:Date()) }
+            }
+        }
         Button("Hide from feeds", systemImage: "eye.slash") { store.data.hidden.insert(clip.id)
             if !store.privateMode { store.flow.record(.hide,clip:clip) }
         }
@@ -134,6 +140,9 @@ struct Browsing: View {
     @State private var window = FeedWindow()
     @State private var loadedKey:FeedKey?
     private var page:Page { window.page }
+    private var hasReserve:Bool {
+        flowActive && source == .shorts && window.recommendation?.page.reserve?.hasItems == true
+    }
     let feed: Feed
     var owner: Clip?
     var homeReturn = 0
@@ -151,8 +160,22 @@ struct Browsing: View {
     @State private var requestID = UUID()
     @State private var discoveryTask:Task<[(FlowLane,[Clip])],Never>?
     private let categories = ["Explore","Music","Gaming","Technology","News","Podcasts","Sports","Live"]
+    private var topicButtons:[String] {
+        var labels = account.connected ? [] : ["Explore"]
+        if flowNeuro,discovery,!library.privateMode,library.flow.enabled {
+            for chip in library.flow.state.home.corpus?.chips ?? [] {
+                let label = chip.category?.capitalized ?? chip.label
+                guard !label.isEmpty,label.count <= 100,label != "Live",label != "Explore",
+                      !labels.contains(label) else { continue }
+                labels.append(label)
+            }
+        }
+        for item in categories.dropFirst() where !labels.contains(item) { labels.append(item) }
+        return labels
+    }
     var source: Feed {
         guard feed == .home, category != "Explore" else { return feed }
+        if !categories.contains(category) && !topicButtons.contains(category) { return .home }
         return category == "Live" ? .live : .search(category)
     }
     var flowActive:Bool { flowNeuro && !library.privateMode && (source == .home || source == .shorts) }
@@ -185,7 +208,7 @@ struct Browsing: View {
                 if feed == .home {
                     ScrollView(.horizontal) {
                         HStack {
-                            ForEach(account.connected ? Array(categories.dropFirst()) : categories, id: \.self) { item in
+                            ForEach(topicButtons, id: \.self) { item in
                                 Button(item) { category = item }.font(.subheadline.weight(.medium))
                                     .padding(.horizontal,15).padding(.vertical,9)
                                     .foregroundStyle(item == category ? Color(uiColor:.systemBackground) : Color.primary)
@@ -244,7 +267,7 @@ struct Browsing: View {
                         Button("Try again") { Task { await load() } }.buttonStyle(.glass)
                     }.frame(maxWidth:.infinity)
                 }
-                if !busy && ((forYou && !window.channels.isEmpty) || (page.token != nil && !page.version.isEmpty)) {
+                if !busy && (hasReserve || (forYou && !window.channels.isEmpty) || (page.token != nil && !page.version.isEmpty)) {
                     Button("Load more") { Task { await load(more: true) } }.buttonStyle(.glass).frame(maxWidth:.infinity)
                 } else if rows.isEmpty && !busy && message == nil {
                     ContentUnavailableView("No videos", systemImage:"play.rectangle", description: Text("Try a different search or refresh the feed."))
@@ -258,6 +281,9 @@ struct Browsing: View {
         .oledCanvas()
         .contentMargins(.top,feed == .home ? 60 : 0,for:.scrollContent)
         .scrollPosition($position)
+        .onChange(of:topicButtons) { _,labels in
+            if !categories.contains(category) && !labels.contains(category) { category = "Explore" }
+        }
         .onChange(of:homeReturn) { _,_ in
             scroll = HomeScroll()
             headerVisibility?(true)
@@ -316,7 +342,7 @@ struct Browsing: View {
     private func shortSession(_ clips:[Clip],initial:String) -> ShortSession {
         let origin = key
         return ShortSession(clips:clips,initial:initial,more:{
-            guard key == origin,!busy,(!window.channels.isEmpty || (page.token != nil && !page.version.isEmpty)) else { return [] }
+            guard key == origin,!busy,(hasReserve || !window.channels.isEmpty || (page.token != nil && !page.version.isEmpty)) else { return [] }
             let before = page.clips.count
             await load(more:true)
             guard key == origin,!Task.isCancelled else { return [] }
@@ -325,7 +351,7 @@ struct Browsing: View {
         })
     }
 
-    private func ranked(_ input:[Clip],more:Bool) async -> FlowResult {
+    private func ranked(_ input:[Clip],more:Bool,bufferOnly:Bool = false) async -> FlowResult {
         let personal = forYou, shorts = source == .shorts
         let known = more ? Set(page.clips.map(\.id)) : []
         let now = Date()
@@ -347,15 +373,23 @@ struct Browsing: View {
         let previous = page.clips, depth = more ? (window.recommendation?.depth ?? 0)+1 : 0
         let subscribed = Set(library.data.follows.map(\.channelID))
             .union(account.subscriptions.compactMap { $0.snippet.resourceId?.channelId })
+        let reserve = more && shorts ? window.recommendation?.page.reserve : nil
+        let suppressed = Set((reserve?.pools.values.flatMap { $0 } ?? []).filter { !eligible($0) }.map(\.id))
         var plan = FlowPlan()
         var candidates = input.filter(eligible)
         var origins:[String:FlowLane] = [:]
         var subjects:[String:Set<String>] = [:]
-        if discovery && !TubaApp.testing && !Task.isCancelled {
+        var graph:[String:FlowGraphHit] = [:]
+        if discovery && !bufferOnly && !TubaApp.testing && !Task.isCancelled {
             plan = await Task.detached {
                 FlowPlan(snapshot,shorts:shorts,now:now,depth:depth,random:Int.random(in:0...2147483647),subscribed:subscribed)
             }.value
             guard key == request,library.flow.enabled,!Task.isCancelled else { return FlowResult(page:FlowPage()) }
+            if let reserve {
+                let quotas = FlowAssembly.quotas(16,shorts:true,subs:!subscribed.isEmpty,established:snapshot.shorts.interactions >= 10)
+                if !reserve.needs(.discovery,quota:quotas) { plan.queries = [] }
+                if !reserve.needs(.related,quota:quotas) { plan.seed = nil }
+            }
             var included = Set(candidates.map(\.id))
             let task = Task { [plan] in
                 await FlowDiscovery.candidates(plan,shorts:shorts) { feed in
@@ -366,11 +400,20 @@ struct Browsing: View {
             discoveryTask = task
             let batches = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             guard !task.isCancelled,key == request else { return FlowResult(page:FlowPage()) }
-            var searches = plan.queries.makeIterator()
+            var searches = plan.queries.filter { !$0.isEmpty && $0.count <= 100 }.makeIterator()
             for (lane,clips) in batches {
-                let topic = lane == .discovery ? searches.next().map { "search:"+$0 } :
+                let query = lane == .discovery ? searches.next() : nil
+                if shorts,let query,clips.count >= 5 {
+                    let fresh = clips.filter { clip in
+                        guard let stamp = snapshot.home.impressions[clip.id] else { return true }
+                        return now.timeIntervalSince(stamp.date) >= (stamp.count >= 2 ? 216000 : 21600)
+                    }
+                    plan.novelty[query] = Double(fresh.count)/Double(clips.count)
+                }
+                let topic = lane == .discovery ? query.map { "search:"+$0 } :
                     (lane == .related ? plan.seed.map { "seed:"+$0 } : nil)
-                for clip in clips where eligible(clip) && included.insert(clip.id).inserted {
+                for (i,clip) in clips.enumerated() where eligible(clip) && included.insert(clip.id).inserted {
+                    if lane == .related { graph[clip.id] = FlowGraphHit(rank:i,count:clips.count) }
                     origins[clip.id] = lane
                     if let topic { subjects[clip.id] = [topic] }
                     candidates.append(clip)
@@ -380,10 +423,10 @@ struct Browsing: View {
         guard !Task.isCancelled else { return FlowResult(page:FlowPage()) }
         // Account and Takeout exclusions stay above this boundary. Only the engine's own
         // observations affect its watch penalties and exclusions.
-        let ranked = await Task.detached(priority:.userInitiated) { [candidates,origins,subjects] in
+        let ranked = await Task.detached(priority:.userInitiated) { [candidates,origins,subjects,graph] in
             snapshot.assemble(candidates,origins:origins,isShort:shorts,subscribed:subscribed,
                 progress:snapshot.home.progress ?? [:],session:session,previous:previous,more:more,now:now,
-                continuing:continuing,subjects:subjects)
+                continuing:continuing,subjects:subjects,reserve:reserve,suppressed:suppressed,graph:graph)
         }.value
         return FlowResult(page:ranked,plan:plan,shorts:shorts,depth:depth)
     }
@@ -404,6 +447,7 @@ struct Browsing: View {
         busy = true
         defer { if id == requestID { busy = false } }
         if let old = loadedKey,old.feed != request || old.session != requested.session ||
+            old.flow != requested.flow || (old.discover && !requested.discover) ||
             (old.account == nil) != (requested.account == nil) {
             window = FeedWindow()
             loadedKey = nil
@@ -459,6 +503,19 @@ struct Browsing: View {
 
         let pagingHome = more && request == .home && flowActive && library.flow.enabled
         var notice = more ? window.notice : nil
+        if more,hasReserve,let last = window.recommendation,let pager = last.page.reserve {
+            let exhausted = window.channels.isEmpty && (page.token == nil || page.version.isEmpty)
+            let lane:FlowLane = personal && !window.channels.isEmpty ? .subscriptions : .explore
+            if exhausted || !pager.needs(lane,quota:last.page.quotas) {
+                let result = await ranked([],more:true,bufferOnly:exhausted)
+                try Task.checkCancellation()
+                if exhausted || !result.page.clips.isEmpty {
+                    var buffered = page
+                    buffered.clips = result.page.clips
+                    return FeedWindow(page:buffered,channels:window.channels,notice:notice,recommendation:result,fromReserve:true)
+                }
+            }
+        }
         if personal && (!more || !window.channels.isEmpty) {
             var seeds = window.channels
             if !more {
@@ -502,7 +559,20 @@ struct Browsing: View {
             }
             notice = notice ?? "No unseen uploads from subscriptions or liked channels. Showing Explore."
         }
-        var result = try await Catalog.shared.page(request,after:more ? page : nil)
+        var result:Page
+        do {
+            result = try await Catalog.shared.page(request,after:more ? page : nil)
+        } catch {
+            try Task.checkCancellation()
+            guard more,hasReserve else { throw error }
+            // A failed refill must not discard playable reels or use up the cursor.
+            let retained = await ranked([],more:true,bufferOnly:true)
+            guard !retained.page.clips.isEmpty else { throw error }
+            var buffered = page
+            buffered.clips = retained.page.clips
+            return FeedWindow(page:buffered,channels:window.channels,notice:notice,
+                              recommendation:retained,fromReserve:true)
+        }
         if pagingHome {
             // Keep small, answered batches together. Commit the cursor only with the rows.
             var known = Set(page.clips.map(\.id))

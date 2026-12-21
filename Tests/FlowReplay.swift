@@ -30,6 +30,7 @@ private struct Replay:Decodable {
     let environment:Environment
     let buckets:[String:[Int]]
     let pickKeys:[String:[String]]
+    let stems:[String:[String:String]]
     struct More:Decodable { let attempt,n:Int; let failed:Bool; let outcome,step:String }
     struct Spacing:Decodable { let keys:[String:Set<String>]; let gap,exempt:Int; let order:[String] }
     let pagination:[More]
@@ -59,6 +60,29 @@ private struct Replay:Decodable {
     let lanes:[Lanes]
     let signals:[Signal]
     let music:[Listen]
+    let musicBackup:String
+    struct MusicTaste:Decodable {
+        struct Slot:Decodable { let plays:Int; let topGenres:[String] }
+        struct Artist:Decodable { let key,name:String; let score:Double; let plays:Int; let liked:Bool }
+        let topArtists:[Artist]
+        let timeOfDay:[Slot]
+        let discoveryAppetite:Double
+        let totalPlays,distinctArtists,trackedTracks,onRepeatCount:Int
+        let maturity:String
+    }
+    let musicTaste:MusicTaste
+    struct ShortRound:Decodable {
+        struct Offer:Decodable { let lane:FlowLane; let id,channel:String }
+        let offers:[Offer]
+        let ids:[String]
+    }
+    let shortPager:[ShortRound]
+    struct ChipFrame:Decodable {
+        struct Baseline:Decodable { let masses:[String:Double]; let computedAt:Int64 }
+        let set:Baseline
+        let chips:[FlowChip]
+    }
+    let chipTrace:[ChipFrame]
 
     func compare() -> [String] {
         var failures:[String] = []
@@ -80,6 +104,19 @@ private struct Replay:Decodable {
         var cal = Calendar(identifier:.gregorian)
         cal.timeZone = TimeZone(identifier:environment.zone)!
         cal.locale = Locale(identifier:environment.locale)
+        var chipCorpus = FlowCorpus()
+        chipCorpus.profiles = ["A":["piano":1],"B":["guitar":1]]
+        chipCorpus.channelCategories = ["A":.init(counts:["music":1],date:now),"B":.init(counts:["music":1],date:now)]
+        for (i,step) in chipTrace.enumerated() {
+            let group = [FlowGroup(id:"piano",topics:["piano","piano lesson"],mass:0.4+[0,0.2,0.4,0.4][i]),
+                         FlowGroup(id:"guitar",topics:["guitar","guitar blues"],mass:0.3),
+                         FlowGroup(id:"chess",topics:["chess","chess opening"],mass:0.2),
+                         FlowGroup(id:"basketball",topics:["basketball","basketball drills"],mass:0.1)]
+            chipCorpus.refreshChips(group,preferred:[],now:now.addingTimeInterval([0,3600,7200,93600][i]))
+            equal("stable interest masses \(i)",chipCorpus.chipMasses,step.set.masses)
+            equal("chip timestamp \(i)",chipCorpus.chipsComputedAt,step.set.computedAt)
+            equal("theme chips \(i)",chipCorpus.chips,step.chips)
+        }
         equal("slot",FlowProfile.slot(now,calendar:cal),environment.slot)
         for (zone,expected) in buckets {
             var local = cal
@@ -91,6 +128,9 @@ private struct Replay:Decodable {
         }
         equal("pin",environment.pin,"a1e067b06548c23d0bec569b56c79db8705e15f6")
         let clips = features.map { $0.video.clip }
+        for (language,pairs) in stems {
+            for (word,expected) in pairs { equal("stem "+language+" "+word,FlowText.table.stem(word,language:language),expected) }
+        }
         for (label,keys) in pickKeys { equal("pick "+label,FlowText.table.pickKeys(label),keys) }
         for (v,p) in zip(fit.videos,fit.penalties) {
             near("fit "+v.id,FlowAssembly.fit(v.clip,cap:3600,affinity:["guitar"]),p)
@@ -181,6 +221,15 @@ private struct Replay:Decodable {
         let mix = FlowYield(shown:[.subs:200,.related:120,.discovery:100],opened:[.subs:10,.related:20,.discovery:4])
         var pools:FlowAssembly.Pools = [:]
         for (i,c) in clips.enumerated() { pools[FlowLane.shorts[i%4],default:[]].append(c) }
+        var pager = FlowShortPager()
+        equal("Shorts benchmark length",shortPager.count,30)
+        for (i,round) in shortPager.enumerated() {
+            for (lane,batch) in Dictionary(grouping:round.offers,by:\.lane) {
+                pager.offer(batch.map { Clip(id:$0.id,title:"",channelID:$0.channel,short:true) },lane:lane)
+            }
+            let page = pager.take(subs:true,cold:false,watched:[],seen:pager.used)
+            equal("Shorts page \(i+1)",page.clips.map(\.id),round.ids)
+        }
         for (index,l) in lanes.enumerated() {
             let home = FlowAssembly.home([.subs:l.subs ? Array(clips.prefix(3)) : [],.discovery:Array(clips.dropFirst(4)),
                 .related:Array(clips.dropFirst().prefix(4))],size:l.size,subs:l.subs,count:l.count,yield:mix)
@@ -229,7 +278,7 @@ private struct Replay:Decodable {
             else { equal("unreadable \(i)",interests.strength(clips[i]),nil) }
         }
         let songs = ["A","B","A","C","D","A","E"].enumerated().map { i,key in
-            Clip(id:"song\(i)",title:"song\(i)",channel:key,channelID:key,category:"Music")
+            Clip(id:"song000000\(i)",title:"song000000\(i)",channel:key,channelID:key,category:"Music")
         }
         var mixes = FlowMusic()
         for (i,n) in [0,1,2,0,3,0].enumerated() {
@@ -242,6 +291,33 @@ private struct Replay:Decodable {
         for (i,mode) in FlowMusic.Surface.allCases.enumerated() {
             equal(mode.rawValue,mixes.mix(songs,surface:mode,now:now,calendar:cal).map(\.id),radio[i])
         }
+        mixes.favourite("UCNew",display:"New artist",enabled:true)
+        do {
+            let original = Data(musicBackup.utf8)
+            let imported = try FlowExchange.read(original,.music)
+            let outbound = try FlowExchange.export(imported,.music)
+            let expected = try JSONSerialization.jsonObject(with:original) as? NSDictionary
+            let actual = try JSONSerialization.jsonObject(with:outbound) as? NSDictionary
+            if expected == nil || expected != actual { failures.append("MusicBrainStorage export changed") }
+            for source in [mixes,imported.music ?? FlowMusic()] {
+                let shown = source.taste(now:now,calendar:cal)
+                equal("artist count",shown.artists.count,musicTaste.distinctArtists)
+                equal("artist order",Array(shown.artists.prefix(12)),musicTaste.topArtists.map(\.key))
+                for a in musicTaste.topArtists {
+                    equal("artist name",shown.names[a.key],a.name)
+                    near("artist affinity",source.artists[a.key]?.score ?? -1,a.score)
+                    equal("artist plays",source.artists[a.key]?.plays,a.plays)
+                    equal("artist liked",source.artists[a.key]?.liked,a.liked)
+                }
+                equal("music maturity",shown.maturity,musicTaste.maturity)
+                equal("tracked tracks",source.history.count,musicTaste.trackedTracks)
+                equal("music plays",source.plays,musicTaste.totalPlays)
+                equal("on repeat",shown.onRepeat,musicTaste.onRepeatCount)
+                equal("rhythm",shown.rhythm,musicTaste.timeOfDay.map(\.plays))
+                equal("bucket genres",shown.topGenres,musicTaste.timeOfDay.map(\.topGenres))
+                near("music appetite",source.appetite,musicTaste.discoveryAppetite)
+            }
+        } catch { failures.append("MusicBrainStorage import failed \(error)") }
         return failures
     }
 }
@@ -309,6 +385,25 @@ private struct Replay:Decodable {
     profile.block("Chess")
     check(profile.general.terms["chess"] == nil && profile.rank([Clip(id:"b",title:"Chess")],watched:[],subscribed:[]).isEmpty,"block")
     let cold = FlowState()
+    let fixed = Date(timeIntervalSince1970:1767618000)
+    let shorts = (0..<38).map { Clip(id:"s\($0)",title:"Short \($0)",channelID:"UC\($0)",short:true) }
+    let opening = cold.assemble(shorts,origins:[:],isShort:true,subscribed:[],progress:[:],session:nil,previous:[],more:false,now:fixed)
+    let buffered = cold.assemble([],origins:[:],isShort:true,subscribed:[],progress:[:],session:nil,previous:opening.clips,more:true,
+                                 now:fixed,reserve:opening.reserve,suppressed:["s16"])
+    check(opening.clips.count == 16 && buffered.clips.map(\.id) == Array(shorts[17...32]).map(\.id),"resume Shorts reserve after hiding")
+    var feedback = FlowState()
+    feedback.home.cooledSubjects = ["guitar":fixed]
+    let items = [Clip(id:"1",title:"Guitar blues"),Clip(id:"2",title:"Guitar lesson"),Clip(id:"3",title:"Piano")]
+    for (seconds,count) in [(0,1),(302400,1),(302401,2),(604800,3)] {
+        let mode = FlowCooldown(feedback.home.cooledSubjects,now:fixed.addingTimeInterval(Double(seconds)))
+        let result = FlowAssembly.home([.discovery:items],subs:false,count:0,yield:FlowYield(),cooldown:mode)
+        check(result.clips.count == count,"temporary cooldown \(seconds)")
+    }
+    var discoveryPlan = FlowPlan()
+    discoveryPlan.novelty = ["guitar":0.39,"piano":0.40]
+    feedback.remember(discoveryPlan,shorts:true,now:fixed)
+    let persisted = try FlowExchange.read(FlowExchange.export(feedback,.video),.video)
+    check(persisted.home.staleQueries == ["guitar":fixed] && persisted.home.cooledSubjects == ["guitar":fixed],"query and subject expiry state")
     for short in [true,false] {
         let candidates = (0..<38).map { Clip(id:String($0),title:"Title \($0)",channelID:"UC\($0)",short:short) }
         let first = cold.assemble(Array(candidates.prefix(15)),origins:[:],isShort:short,subscribed:[],progress:[:],session:nil,previous:[],more:false,now:Date())
@@ -340,7 +435,7 @@ private struct Replay:Decodable {
     check(watch.signal(duration:100,short:false) == .watch(0.6,1),"peak after seek")
     var prior = FlowState()
     prior.record(.like,clip:video)
-    check(abs((prior.home.general.terms["orbital"] ?? 0)-0.06449301496838222) < 1e-10,"orbital signal")
+    check(abs((prior.home.general.terms["orbit"] ?? 0)-0.06449301496838222) < 1e-10,"orbital signal")
     prior.record(.like,clip:other)
     check((prior.shorts.general.terms["coffee"] ?? 0) > 0.03 && (prior.home.general.terms["coffee"] ?? 1) < 0.01,"Shorts signal")
     check(FlowFeatures.terms("The café 日本語 ４３２１") == ["café","日本語"],"unicode terms")
@@ -361,7 +456,17 @@ private struct Replay:Decodable {
     @MainActor static func main() async throws {
         let replay = try JSONDecoder().decode(Replay.self,from:Data(contentsOf:URL(fileURLWithPath:"Tests/FlowReference.json")))
         var failures = replay.compare()
+        let home = try Data(contentsOf:URL(fileURLWithPath:"Tests/FlowHome.json"))
+        failures += try HomeReplay.run(home)
         failures += try await routeTests()
+        if CommandLine.arguments.contains("--exchange") {
+            // Only synthetic reference inputs ever leave the portable runner.
+            let tree = try JSONSerialization.jsonObject(with:home) as! [String:Any]
+            let brain = try FlowExchange.read(JSONSerialization.data(withJSONObject:tree["snapshot"]!),.video)
+            let music = try FlowExchange.read(Data(replay.musicBackup.utf8),.music)
+            try FlowExchange.export(brain,.video).write(to:URL(fileURLWithPath:".build/swift-video.json"))
+            try FlowExchange.export(music,.music).write(to:URL(fileURLWithPath:".build/swift-music.json"))
+        }
         for failure in failures.prefix(24) { print(failure) }
         print("Flow replay discrepancies: \(failures.count)")
         if !failures.isEmpty { exit(1) }

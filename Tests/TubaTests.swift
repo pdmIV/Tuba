@@ -378,6 +378,26 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(cache.cachedIDs.isEmpty)
     }
 
+    func testShortsReserveKeepsCursorAndRefreshIsAtomic() throws {
+        let items = (0..<38).map { Clip(id:"short\($0)",title:"Short",channelID:"UC\($0)",short:true) }
+        var pager = FlowShortPager()
+        pager.offer(items,lane:.explore)
+        var first = pager.take(subs:false,cold:true,watched:[],seen:[])
+        first.reserve = pager
+        var current = FeedWindow(page:Page(clips:first.clips,token:"next"),recommendation:FlowResult(page:first,shorts:true))
+        XCTAssertFalse(current.commit(FeedWindow(),more:false,hasVisibleRows:true))
+        var retained = try XCTUnwrap(current.recommendation?.page.reserve)
+        var second = retained.take(subs:false,cold:true,watched:["short16"],seen:[])
+        second.reserve = retained
+        let buffered = FeedWindow(page:Page(clips:second.clips,token:"next"),recommendation:FlowResult(page:second,shorts:true),fromReserve:true)
+        XCTAssertTrue(current.commit(buffered,more:true,hasVisibleRows:true))
+        XCTAssertEqual(current.page.token,"next")
+        XCTAssertEqual(current.page.clips.count,32)
+        XCTAssertFalse(current.page.clips.contains { $0.id == "short16" })
+        XCTAssertTrue(current.commit(FeedWindow(page:Page(clips:[items[0]])),more:false,hasVisibleRows:true))
+        XCTAssertNil(current.recommendation?.page.reserve)
+    }
+
     func testFlowProfile() throws {
         let clip = Clip(id:"a",title:"Orbital rockets",channelID:"UC1")
         let other = Clip(id:"b",title:"Coffee roasting",channelID:"UC2")
@@ -449,8 +469,8 @@ final class TubaTests: XCTestCase {
         state.record(.like,clip:clip,date:now)
         let bucket = FlowProfile.slot(now)
         // Single-topic like represents two full-watch units of evidence.
-        XCTAssertEqual(state.home.general.terms["orbital"] ?? 0,0.06449301496838222,accuracy:1e-10)
-        XCTAssertEqual(state.home.recent.terms["orbital"] ?? 0,0.48658288096740798,accuracy:1e-10)
+        XCTAssertEqual(state.home.general.terms["orbit"] ?? 0,0.06449301496838222,accuracy:1e-10)
+        XCTAssertEqual(state.home.recent.terms["orbit"] ?? 0,0.48658288096740798,accuracy:1e-10)
         XCTAssertEqual(state.home.contextWeight(bucket),0.4/30,accuracy:1e-10)
         XCTAssertEqual(FlowProfile.damping(0),1)
         XCTAssertEqual(FlowProfile.damping(1000),0.25)
@@ -460,7 +480,7 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(FlowWeights(terms:v.topics,traits:v.traits).match(v),1,accuracy:1e-10)
         XCTAssertEqual(FlowWeights(terms:["unrelated":1],traits:v.traits).match(v),0.09,accuracy:1e-10)
         state.record(.skip,clip:clip,date:now)
-        XCTAssertEqual(state.home.general.terms["orbital"] ?? 0,1-exp(-1.7/30),accuracy:1e-10)
+        XCTAssertEqual(state.home.general.terms["orbit"] ?? 0,1-exp(-1.7/30),accuracy:1e-10)
     }
 
     func testChannelPhotoAndSubscribers() throws {

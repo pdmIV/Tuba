@@ -14,6 +14,26 @@
 // Swift port for Tuba. Flow Android Client https://github.com/Flow-Tube/Flow
 import Foundation
 
+struct FlowSpelling:Codable,Sendable {
+    var form:String
+    var votes:Int?
+    static func surface(_ query:String,forms:[String:Self]) -> String {
+        let words = query.components(separatedBy:" ")
+        var out:[String] = [], i = 0
+        while i < words.count {
+            var used = 1, value = words[i]
+            for size in stride(from:min(3,words.count-i),through:1,by:-1) {
+                if let spelling = forms[words[i..<(i+size)].joined(separator:" ")] {
+                    value = spelling.form; used = size; break
+                }
+            }
+            out.append(value)
+            i += used
+        }
+        return out.joined(separator:" ")
+    }
+}
+
 // The bounded draws used by Kotlin Random(Int) and List.shuffled(random).
 struct FlowRandom {
     private var x,y,z,w,v,add:UInt32
@@ -55,11 +75,120 @@ struct FlowGroup:Identifiable,Sendable {
     let mass:Double
 }
 
+// InterestChips.kt. Keep the previous mass baseline until a day elapses
+// or a cluster changes enough to warrant replacing a visible chip.
+struct FlowChip:Codable,Sendable,Equatable {
+    let representative,label:String
+    let topics:[String]
+    var category:String?
+    var parts:[FlowChip] = []
+    let clusters:[String]
+}
+
+extension FlowCorpus {
+    func categoryOf(_ group:FlowGroup) -> String? {
+        guard let categories = channelCategories,!categories.isEmpty else { return nil }
+        var votes:[String:Double] = [:]
+        for (id,profile) in profiles {
+            guard let values = categories[id]?.counts,let first = values.sortedByWeight.first else { continue }
+            let weight = group.topics.reduce(0.0) { $0+profile[$1,default:0] }
+            if weight > 0 { votes[first.key,default:0] += weight * Double(first.value)/(Double(values.values.reduce(0,+))+1) }
+        }
+        guard let best = votes.sortedByWeight.first,best.value >= votes.values.reduce(0,+)*0.6,
+              best.key != "people",best.key != "entertainment" else { return nil }
+        return best.key
+    }
+
+    mutating func refreshChips(_ groups:[FlowGroup],preferred:Set<String>,now:Date) {
+        struct Group {
+            let key:String
+            let members:[FlowGroup]
+            let category:String?
+            let eligible:Bool
+            var mass:Double { members.reduce(0) { $0+$1.mass } }
+        }
+        func distinct(_ cluster:FlowGroup) -> [[String]] {
+            var parts = [[String]](), tokens = [Set<String>]()
+            for topic in cluster.topics {
+                let words = Set(FlowText.base(topic).components(separatedBy:" "))
+                if let i = tokens.firstIndex(where:{ !$0.isDisjoint(with:words) }) {
+                    tokens[i].formUnion(words); parts[i].append(topic)
+                } else { tokens.append(words); parts.append([topic]) }
+            }
+            return parts
+        }
+        let total = groups.reduce(0) { $0+$1.mass }
+        let eligible = groups.filter { group in
+            guard total > 0,group.mass/total >= 0.08 else { return false }
+            let seen = evidence?[group.id]
+            return group.topics.count >= 2 || !preferred.isDisjoint(with:group.topics) ||
+                   (seen?.watchSignals ?? 0) >= 2 || (seen?.explicitSignals ?? 0) > 0 || (seen?.positiveScore ?? 0) >= 1.2
+        }
+        var assembled:[Group] = [], themed = Set<String>()
+        let categories = Dictionary(grouping:eligible,by:categoryOf)
+        for key in categories.keys.compactMap({ $0 }).sorted() {
+            let members = categories[key] ?? []
+            if members.count >= 2 || members.flatMap(distinct).count >= 3 {
+                assembled.append(Group(key:"theme:"+key,members:members,category:key,eligible:true))
+                themed.formUnion(members.map(\.id))
+            }
+        }
+        let accepted = Set(eligible.map(\.id))
+        for group in groups where !themed.contains(group.id) {
+            assembled.append(Group(key:group.id,members:[group],category:nil,eligible:accepted.contains(group.id)))
+        }
+        assembled.sort { $0.mass > $1.mass }
+        let map = Dictionary(uniqueKeysWithValues:assembled.map { ($0.key,$0) })
+        let stamp = Int64(now.timeIntervalSince1970*1000)
+        let previous = chipMasses ?? [:]
+        let age = Double(stamp)-Double(chipsComputedAt ?? 0)
+        let stable = !previous.isEmpty && age >= 0 && age < 86400000 && previous.allSatisfy { key,mass in
+            guard let group = map[key],mass > 0 else { return false }
+            return abs(group.mass-mass)/mass <= 0.30
+        }
+        var keys = assembled.filter(\.eligible).prefix(4).map(\.key)
+        if stable {
+            let stored = chips?.map(\.representative) ?? []
+            keys = Set(stored) == Set(previous.keys) ? stored : previous.sortedByWeight.map(\.key)
+        } else {
+            chipMasses = Dictionary(uniqueKeysWithValues:keys.map { ($0,map[$0]!.mass) })
+            chipsComputedAt = stamp
+        }
+        func name(_ topics:[String],representative:String?) -> String {
+            let specific = topics.filter { FlowText.table.specificity($0) >= 0.5 }
+            let choices = specific.isEmpty ? topics : specific
+            var key = choices.first ?? ""
+            if let representative {
+                if choices.contains(representative) { key = representative }
+                var best = 0
+                for topic in choices {
+                    let e = evidence?[topic]
+                    let count = (e?.watchSignals ?? 0)+(e?.explicitSignals ?? 0)
+                    if count > best { best = count; key = topic }
+                }
+            }
+            let base = FlowText.base(key)
+            return displayForms?[base]?.form ?? (base.contains(where:\.isUppercase) ? base : base.capitalized)
+        }
+        chips = keys.compactMap { key in
+            guard let group = map[key] else { return nil }
+            let parts:[FlowChip] = group.category == nil ? [] : group.members.flatMap(distinct).map { topics in
+                FlowChip(representative:topics[0],label:name(topics,representative:nil),topics:topics,clusters:[topics[0]])
+            }
+            let terms = group.members.flatMap(\.topics)
+            return FlowChip(representative:key,label:parts.first?.label ?? name(terms,representative:key),
+                            topics:terms,category:group.category,parts:parts,clusters:group.members.map(\.id))
+        }
+    }
+}
+
 extension FlowProfile {
-    func groups() -> [FlowGroup] {
+    func groups(discovery:Bool = false) -> [FlowGroup] {
         var scores:[String:Double] = [:]
         for (topic,score) in general.terms {
             let key = FlowText.base(topic)
+            if score < 0.03 { continue }
+            if discovery && (FlowText.table.specificity(key) < 0.65 || Self.queryNoise.contains(key) || key.allSatisfy(\.isNumber)) { continue }
             guard key.count >= 2,preferences?.blocked.contains(key) != true else { continue }
             scores[key] = max(scores[key,default:0],score)
         }
@@ -73,6 +202,10 @@ extension FlowProfile {
         }
         let memory = corpus ?? FlowCorpus()
         for (pair,w) in memory.affinities.sortedByWeight {
+            let keys = pair.components(separatedBy:"|")
+            if keys.count == 2 { add(keys[0],keys[1],w) }
+        }
+        for (pair,w) in memory.tagAffinities ?? [:] {
             let keys = pair.components(separatedBy:"|")
             if keys.count == 2 { add(keys[0],keys[1],w) }
         }
@@ -112,9 +245,10 @@ extension FlowProfile {
         }.sorted { $0.mass == $1.mass ? $0.id < $1.id : $0.mass > $1.mass }
     }
 
+    private static let queryNoise:Set<String> = ["prompt","prompts","prompting","use","used","using","guide","tutorial","tips","tricks","thing","things","stuff","way","ways","type","types","kind","level","sensei","guru","master","pro","official","studio","studios","media","network"]
     func queries(now:Date,depth:Int = 0,seed:Int,calendar:Calendar = .current) -> [String] {
         var rng = FlowRandom(seed)
-        let major = groups()
+        let major = groups(discovery:true)
         let limit = persona == .specialist ? 3 : 6
         let core = Set(major.prefix(3).map(\.id))
         let firstSeen = corpus?.evidence?.mapValues { now.timeIntervalSince1970-Double($0.firstSeenAt)/1000 } ?? [:]
@@ -161,14 +295,27 @@ extension FlowProfile {
         let extra = preferred.subtracting(covered).subtracting(preferences?.blocked ?? []).sorted()
         tiers[1] += rng.shuffle(extra).prefix(3)
         let all = tiers.flatMap { rng.shuffle($0) }
-        return FlowDiversity.rotate(all,recent:corpus?.recentQueries ?? [])
+        var candidates = FlowDiversity.rotate(all,recent:corpus?.recentQueries ?? []).map {
+            FlowSpelling.surface($0,forms:corpus?.displayForms ?? [:])
+        }
+        if let staleQueries,!staleQueries.isEmpty {
+            let fresh = candidates.filter { query in
+                let key = FlowText.table.words(query).sorted().joined(separator:"|")
+                guard let stamp = staleQueries[key] else { return true }
+                return now.timeIntervalSince(stamp) >= 86400
+            }
+            if fresh.count >= 3 { candidates = fresh }
+        }
+        let cooldown = FlowCooldown(cooledSubjects,now:now)
+        let awake = candidates.filter { cooldown.subject($0)?.limit != 0 }
+        return awake.count >= 3 ? awake : candidates
     }
 }
 
 extension FlowText {
     func key(_ word:String) -> String {
         let term = word.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
-        return keys[term] ?? term
+        return stem(term)
     }
 }
 
@@ -270,6 +417,7 @@ extension FlowProfile {
 
 struct FlowPlan:Sendable {
     var queries:[String] = []
+    var novelty:[String:Double] = [:]
     var seed:String?
     var channel:String?
     var neighbour:String?
@@ -315,7 +463,12 @@ struct FlowResult:Sendable {
 extension FlowState {
     func assemble(_ candidates:[Clip],origins:[String:FlowLane],isShort:Bool,subscribed:Set<String>,
                   progress:[String:Double],session:FlowSession?,previous:[Clip],more:Bool,now:Date,
-                  continuing:Set<String> = [],subjects:[String:Set<String>] = [:]) -> FlowPage {
+                  continuing:Set<String> = [],subjects:[String:Set<String>] = [:],
+                  reserve:FlowShortPager? = nil,suppressed:Set<String> = [],
+                  graph:[String:FlowGraphHit] = [:],calendar:Calendar = .current,
+                  observe:((FlowLane,Clip,FlowFeatures)->Void)? = nil,
+                  score:((String,Double)->Void)? = nil,
+                  assembled:((FlowAssembly.Pools,[Clip],FlowPage)->Void)? = nil) -> FlowPage {
         let prior = Set(previous.map(\.id))
         // V2 finished also includes likes. A like alone is a seed, not proof of completion.
         let watched = Set(progress.filter { $0.value >= (isShort ? 0.9 : 0.85) }.keys)
@@ -338,14 +491,23 @@ extension FlowState {
         }
         var weak:[Clip] = [], passed:[Clip] = []
         var keys = subjects
+        var topics = [String:[String:Double]]()
+        let rawSubscriptions = pools[.subs] ?? []
         let live = FlowLive(!isShort && home.preferences?.followRecent != false ? home.plays ?? [] : [])
         var scores = [String:Double]()
         for lane in isShort ? FlowLane.shorts : FlowLane.home {
             guard let raw = pools[lane] else { continue }
-            let ranked = home.rank(raw,watched:watched,subscribed:subscribed,date:now,shortVector:shorts.general,
-                                     progress:progress,session:session,subject:{ id,topic in
-                                         if !isShort { keys[id,default:[]].insert("topic:"+topic) }
-                                     })
+            // The upstream pager ranks titled subscription and discovery batches only.
+            if isShort && (lane == .related || lane == .explore || raw.count < 2) { continue }
+            let floor = !isShort && (lane == .related || lane == .neighbours || lane == .discovery)
+            let ranked = home.rank(raw,watched:watched,subscribed:subscribed,date:now,calendar:calendar,shortVector:shorts.general,
+                                     progress:progress,session:session,relevant:floor,inspect:{ c,f in
+                                         observe?(lane,c,f)
+                                         if !isShort {
+                                             topics[c.id] = f.topics
+                                             if let topic = f.dominant { keys[c.id,default:[]].insert("topic:"+topic) }
+                                         }
+                                     },trace:score)
             if (lane == .subs || lane == .discovery) && !isShort && live.weighted.count >= 40 {
                 pools[lane] = ranked.filter { c in
                     guard let score = live.strength(c) else { return true }
@@ -358,8 +520,23 @@ extension FlowState {
         }
         if isShort {
             let seen = Set(home.shortSeen.filter { now.timeIntervalSince($0.value) < 604800 }.keys)
-            return FlowAssembly.shorts(pools,size:16,subs:!subscribed.isEmpty,cold:shorts.interactions < 10,
-                watched:watched,seen:seen,used:more ? prior : [],recent:more ? previous.suffix(2).map(\.channelID) : [])
+            var pager = more ? reserve ?? FlowShortPager() : FlowShortPager()
+            if more {
+                pager.used.formUnion(prior)
+                if reserve == nil { pager.recent = Array(previous.map(\.channelID).filter { !$0.isEmpty }.suffix(2)) }
+            }
+            for (lane,list) in pools { pager.offer(list,lane:lane) }
+            var page = pager.take(subs:!subscribed.isEmpty,cold:shorts.interactions < 10,
+                                  watched:watched,seen:seen) { clip in
+                if suppressed.contains(clip.id) || home.excludes(clip,now:now) { return false }
+                guard let prefs = home.preferences else { return true }
+                if prefs.blockedChannels.contains(clip.channelID) { return false }
+                if prefs.blocked.isEmpty { return true }
+                let features = FlowFeatures(clip,corpus:home.corpus ?? FlowCorpus())
+                return prefs.blocked.isDisjoint(with:features.topics.keys.map(FlowText.base))
+            }
+            page.reserve = pager
+            return page
         }
         if !scores.isEmpty {
             let sorted = scores.filter { $0.value >= 0.3 }.sortedByWeight
@@ -381,20 +558,26 @@ extension FlowState {
         case .skimmer: cap = 1500
         default: cap = 3600
         }
-        let affinity = Set(home.interests).union(home.preferences?.preferred ?? [])
+        let affinity = Set((home.corpus?.affinities ?? [:]).filter { $0.value > 0 }.keys).union(home.preferences?.preferred ?? [])
+        let share = FlowInterestShare(home.groups())
         for lane in [FlowLane.related,.discovery,.memory,.neighbours] {
             guard let items = pools[lane] else { continue }
-            var ranked = FlowAssembly.demote(items,cap:cap,affinity:affinity)
+            let ordered = lane == .related ? FlowGraphHit.boost(items,graph) : items
+            var ranked = FlowAssembly.demote(ordered,cap:cap,affinity:affinity)
             if lane == .memory || lane == .neighbours {
                 var seen = Set<String>()
                 ranked = Array(ranked.filter { seen.insert($0.channelID).inserted }.prefix(lane == .memory ? 6 : 4))
             } else {
-                ranked = Array(ranked.prefix(mix.limit(lane,lane == .related ? 12 : 15)))
+                ranked = share.interleave(ranked,topics:topics)
+                let limit = mix.limit(lane,lane == .related ? 12 : 15)
+                ranked = lane == .related ? Array(ranked.prefix(limit)) : FlowInterestShare.spread(ranked,subjects:subjects,limit:limit)
             }
             pools[lane] = ranked
         }
         var channels = Set<String>()
-        let fresh = pools[.subs,default:[]].filter { clip in
+        // Fresh uploads bypass rank's diversity pass. Reapply explicit exclusions and live tiers.
+        let fresh = rawSubscriptions.filter { clip in
+            guard topics[clip.id] != nil,scores[clip.id,default:1] >= 0.5 else { return false }
             let age = clip.published.map { now.timeIntervalSince($0) } ?? Double(Following.age(clip.detail))
             return (0...259200).contains(age) && (home.impressions[clip.id]?.count ?? 0) < 3
         }.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
@@ -404,7 +587,8 @@ extension FlowState {
             guard let last = home.impressions[clip.id] else { return false }
             return now.timeIntervalSince(last.date) < (last.count >= 2 ? 216000 : 21600)
         }
-        let unseen = distinct.filter { !shown($0) }.prefix(freshSlots)
+        let cooldown = FlowCooldown(home.cooledSubjects,now:now)
+        let unseen = distinct.filter { !shown($0) && cooldown.subject($0.title)?.limit != 0 }.prefix(freshSlots)
         let seen = distinct.filter(shown).prefix(freshSlots)
         let taken = Set((unseen + seen).map(\.id))
         let subs = pools[.subs,default:[]].filter { !taken.contains($0.id) }.prefix(mix.limit(.subs,15))
@@ -412,7 +596,18 @@ extension FlowState {
         let pins = unseen.prefix(2)
         func nearer(_ a:Clip,_ b:Clip) -> Bool { scores[a.id,default:0] > scores[b.id,default:0] }
         var page = FlowAssembly.home(pools,subs:!subscribed.isEmpty,count:home.interactions,yield:mix,
-            pins:Array(pins),onScreen:prior,weak:weak.sorted(by:nearer),passed:passed.sorted(by:nearer))
+            pins:Array(pins),onScreen:prior,weak:weak.sorted(by:nearer),passed:passed.sorted(by:nearer),cooldown:cooldown)
+        // Public catalog results do not come from a learned query. Keep them
+        // available if all discovery lanes were empty or below the relevance floor.
+        if page.clips.isEmpty {
+            let catalog = valid.filter { origins[$0.id] == nil && !subscribed.contains($0.channelID) }
+            if !catalog.isEmpty {
+                pools[.discovery] = home.rank(catalog,watched:watched,subscribed:subscribed,date:now,
+                    calendar:calendar,shortVector:shorts.general,progress:progress,session:session)
+                page = FlowAssembly.home(pools,subs:!subscribed.isEmpty,count:home.interactions,yield:mix,onScreen:prior,cooldown:cooldown)
+            }
+        }
+        assembled?(pools,Array(pins),page)
         let laidOut = FlowAssembly.rhythm(page,subscribed:subscribed,keep:pins.count,first:!more)
         let tail = more ? Array(previous.suffix(10)) : []
         let recent:[Set<String>] = tail.suffix(2).map { c in
@@ -424,6 +619,14 @@ extension FlowState {
     }
 
     mutating func remember(_ plan:FlowPlan,shorts isShort:Bool,now:Date) {
+        if !plan.novelty.isEmpty {
+            var stale = (home.staleQueries ?? [:]).filter { now.timeIntervalSince($0.value) <= 86400 }
+            for (query,ratio) in plan.novelty {
+                let key = FlowText.table.words(query).sorted().joined(separator:"|")
+                if !key.isEmpty { stale[key] = ratio < 0.4 ? now : nil }
+            }
+            home.staleQueries = stale.strongest(40)
+        }
         if !plan.queries.isEmpty {
             if home.corpus == nil { home.corpus = FlowCorpus() }
             var recent = home.corpus?.recentQueries ?? []

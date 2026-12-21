@@ -25,6 +25,8 @@ struct FlowCandidate {
     let clip:Clip
     let score:Double
     let topic:String
+    var unrelated = false
+    var weights:[String:Double] = [:]
 }
 enum FlowDiversity {
     static func gate(_ input:[Clip],_ history:[String:FlowImpression],now:Date) -> [Clip] {
@@ -51,13 +53,15 @@ enum FlowDiversity {
         let common = a.intersection(b).count
         return Double(common)/Double(a.count+b.count-common)
     }
-    static func order(_ input:[FlowCandidate]) -> [Clip] {
+    static func order(_ input:[FlowCandidate],extraSlots:Int = 0,dropUnrelated:Bool = false) -> [Clip] {
         let distinct = Set(input.map(\.topic).filter { !$0.isEmpty }).count
         let limit = distinct <= 2 ? 6 : distinct <= 4 ? 4 : 3
-        let slots = distinct <= 4 ? 2 : 1
+        let slots = (distinct <= 4 ? 2 : 1) + extraSlots
         let peak = input.first?.score ?? 0
         var totals:[String:Double] = [:]
-        for c in input { totals[c.topic,default:0] += 1 }
+        for c in input {
+            for (key,value) in c.weights { totals[FlowText.base(key),default:0] += value }
+        }
         let top = Set(totals.sortedByWeight.prefix(3).map(\.key))
         var out:[Clip] = [], deferred:[Clip] = [], relaxed:[Clip] = []
         var titles:[String:Set<String>] = [:], topics:[String:Int] = [:]
@@ -73,9 +77,10 @@ enum FlowDiversity {
             return out.suffix(5).contains { overlap(words,tokens($0.title)) > threshold }
         }
         for c in input {
+            if dropUnrelated && c.unrelated { continue }
             if out.count >= 20 { relaxed.append(c.clip); continue }
             let extra = !c.topic.isEmpty && !top.contains(c.topic) && explored < slots && peak > 0 && c.score >= peak*0.3
-            if !out.contains(where:{$0.channelID == c.clip.channelID}) &&
+            if !c.unrelated && !out.contains(where:{$0.channelID == c.clip.channelID}) &&
                 topics[c.topic,default:0] < limit+(extra ? 1 : 0) && !similar(c.clip,0.55) {
                 out.append(c.clip)
                 if !c.topic.isEmpty { topics[c.topic,default:0] += 1 }

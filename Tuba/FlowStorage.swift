@@ -134,12 +134,30 @@ extension FlowProfile {
         for i in times.indices { scrub(&times[i]) }
     }
     mutating func forget(_ id:String) {
+        corpus?.channelMemory?[id] = nil
         corpus?.profiles[id] = nil
         corpus?.labels[id] = nil
         corpus?.coWatch[id] = nil
         if let keys = corpus?.coWatch.keys { for key in keys { corpus?.coWatch[key]?[id] = nil } }
         if corpus?.lastStrong == id { corpus?.lastStrong = nil }
     }
+    mutating func cool(_ clip:Clip,now:Date) {
+        let features = FlowFeatures(clip,corpus:corpus ?? FlowCorpus(),learning:true)
+        guard let key = features.dominant.map(FlowText.base),!key.isEmpty else { return }
+        var active = (cooledSubjects ?? [:]).filter { now.timeIntervalSince($0.value) < 604800 }
+        active[key] = now
+        cooledSubjects = active.strongest(40)
+    }
+}
+
+struct FlowChannelMemory:Codable,Sendable {
+    struct Upload:Codable,Sendable {
+        var videoId,title,thumbnailUrl,uploadDate:String?
+        var durationSec,publishedAt,viewCount:Int64?
+    }
+    var name:String?
+    var lastFetchedAt,rejectedAt,forgottenAt:Int64?
+    var uploads:[Upload]?
 }
 
 // Flow's two JSON documents have independent versions. Only transfer recommendation data.
@@ -165,7 +183,7 @@ enum FlowExchange {
                    "interactions":p.interactions,"consecutiveSkips":p.skips,"personaStability":p.personaStability ?? 0,
                    "blockedChannels":settings.blockedChannels.sorted(),"preferredTopics":settings.preferred.sorted(),
                    "blockedTopics":settings.blocked.sorted(),"hasCompletedOnboarding":settings.onboarded,
-                   "timeBucketCounts":Dictionary(uniqueKeysWithValues:zip(slots,p.timeCounts)),
+                   "timeBucketCounts":Dictionary(uniqueKeysWithValues:zip(slots,p.timeCounts)).filter { $0.value != 0 },
                    "timeVectors":Dictionary(uniqueKeysWithValues:zip(slots,p.times.map(vector))),
                    "idfWordFrequency":c.frequency,"idfTotalDocuments":c.documents,"channelTopicProfiles":c.profiles,
                    "watchHistoryMap":p.progress ?? [:],"seenShortsHistory":p.shortSeen.mapValues(ms),
@@ -175,24 +193,41 @@ enum FlowExchange {
             }
             obj["categoryAffinity"] = c.categoryAffinity
             obj["languageProfile"] = c.languageProfile
+            obj["keyLanguage"] = c.keyLanguage
+            obj["tagAffinities"] = c.tagAffinities
+            if let forms = c.displayForms { obj["displayForms"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(forms)) }
             obj["languageVotes"] = c.languageVotes
             obj["feedHistory"] = p.impressions.mapValues { ["lastShown":ms($0.date),"showCount":Int64($0.count)] }
             obj["lastPersona"] = p.lastPersona?.rawValue.uppercased().replacingOccurrences(of:" ",with:"_")
             obj["clusterRotation"] = p.rotations?.mapValues(ms)
             obj["recentRelatedSeeds"] = p.seedTimes?.mapValues(ms)
             obj["recentShortsSeeds"] = state.shorts.seedTimes?.mapValues(ms)
+            obj["suppressedVideoIds"] = p.suppressedVideos?.mapValues(ms)
+            obj["suppressedChannels"] = p.suppressedChannels?.mapValues(ms)
+            obj["cooledSubjects"] = p.cooledSubjects?.mapValues(ms)
+            obj["staleQueries"] = p.staleQueries?.mapValues(ms)
+            obj["interestChipMasses"] = c.chipMasses
+            obj["interestChipsComputedAt"] = c.chipsComputedAt
+            obj["channelMemoryClearedAt"] = c.memoryClearedAt
+            var memory = c.channelMemory ?? [:]
+            for (id,label) in c.labels { memory[id,default:FlowChannelMemory()].name = label }
+            obj["channelMemory"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(memory))
+            if let patterns = p.rejections {
+                obj["rejectionPatterns"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(patterns))
+            }
         } else {
             let m = state.music ?? FlowMusic()
             obj = ["schemaVersion":1,"genreAffinity":m.genreAffinity,"trackPlays":m.history.mapValues{$0.map(ms)},
                    "recentRotation":m.rotation,"artistCooc":m.graph,"seenArtists":m.seen.sorted(),
                    "blockedArtists":m.blocked.sorted(),"dislikedArtists":m.dislikes.mapValues(ms),
-                   "timeBuckets":Dictionary(uniqueKeysWithValues:zip(musicSlots,m.buckets)),
+                   "artistRelated":m.related ?? [:],"backfilled":m.backfilled ?? false,
+                   "timeBuckets":Dictionary(uniqueKeysWithValues:zip(musicSlots,m.buckets)).filter { !$0.value.isEmpty },
                    "totalPlays":m.plays,"discoveryAppetite":m.appetite,"lastRotationDecay":m.lastDecay.map(ms) ?? 0]
             obj["artistAffinity"] = m.artists.mapValues { a -> [String:Any] in
                 ["plays":a.plays,"score":a.score,"lastPlayed":ms(a.lastPlayed),"liked":a.liked,"display":a.display]
             }
             obj["trackMeta"] = m.tracks.mapValues {
-                ["title":$0.title,"artist":$0.channel,"artistKey":$0.artistKey,"thumbnail":$0.thumbnail?.absoluteString ?? ""]
+                ["title":$0.title,"artist":$0.channel,"artistKey":$0.artistKey,"thumbnail":m.thumbnails?[$0.id] ?? $0.thumbnail?.absoluteString ?? ""]
             }
         }
         return try JSONSerialization.data(withJSONObject:obj,options:[.sortedKeys])
@@ -205,7 +240,7 @@ enum FlowExchange {
     }
     private struct Entry:Decodable { var lastShown:Int64?; var showCount:Int? }
     private struct Video:Decodable {
-        let schemaVersion:Int, global:Vector
+        let schemaVersion:Int?, global:Vector
         var recentVector,shortsVector:Vector?
         var categoryAffinity,channelScores,topicAffinities,formatAffinity,watchHistoryMap:[String:Double]?
         var interactions,consecutiveSkips,idfTotalDocuments,personaStability:Int?
@@ -215,22 +250,33 @@ enum FlowExchange {
         var timeVectors:[String:Vector]?
         var channelTopicProfiles:[String:[String:Double]]?
         var clusterRotation,recentRelatedSeeds,recentShortsSeeds,seenShortsHistory:[String:Int64]?
+        var suppressedVideoIds,suppressedChannels:[String:Int64]?
+        var cooledSubjects,staleQueries:[String:Int64]?
+        var channelMemory:[String:FlowChannelMemory]?
+        var interestChipMasses:[String:Double]?
+        var interestChipsComputedAt,channelMemoryClearedAt:Int64?
+        var rejectionPatterns:[String:FlowRejection]?
         var recentQueryTokens:[Set<String>]?
         var topicEvidence:[String:FlowEvidence]?
         var languageProfile:String?
+        var keyLanguage:String?
+        var displayForms:[String:FlowSpelling]?
+        var tagAffinities:[String:Double]?
         var languageVotes:[String:Int]?
         var feedHistory:[String:Entry]?
         var lastPersona:String?
     }
     private struct Music:Decodable {
         struct Artist:Decodable { var display:String?; var score:Double?; var plays:Int?; var lastPlayed:Int64?; var liked:Bool? }
-        struct Track:Decodable { var title,artist,artistKey:String? }
+        struct Track:Decodable { var title,artist,artistKey,thumbnail:String? }
         let schemaVersion:Int, artistAffinity:[String:Artist]
         var trackMeta:[String:Track]?
         var totalPlays:Int?
         var discoveryAppetite:Double?
         var trackPlays:[String:[Int64]]?
         var recentRotation,artistCooc,genreAffinity:[String:Double]?
+        var artistRelated:[String:[String]]?
+        var backfilled:Bool?
         var timeBuckets:[String:[String:Double]]?
         var seenArtists,blockedArtists:Set<String>?
         var lastRotationDecay:Int64?
@@ -240,8 +286,16 @@ enum FlowExchange {
         guard data.count <= 16*1024*1024 else { throw FlowArchive.Failure.invalid }
         var state = FlowState()
         if kind == .video {
-            let v = try JSONDecoder().decode(Video.self,from:data)
-            guard v.schemaVersion == 21 else { throw FlowArchive.Failure.invalid }
+            struct Snapshot:Decodable { let format:String; let brain:Video }
+            let decoder = JSONDecoder()
+            let v:Video
+            if let wrapper = try? decoder.decode(Snapshot.self,from:data),wrapper.format == "flow-home-snapshot/1" {
+                v = wrapper.brain
+                guard (v.schemaVersion ?? 21) == 21 else { throw FlowArchive.Failure.invalid }
+            } else {
+                v = try decoder.decode(Video.self,from:data)
+                guard v.schemaVersion == 21 else { throw FlowArchive.Failure.invalid }
+            }
             var p = FlowProfile(), c = FlowCorpus()
             p.general = v.global.value
             p.recent = v.recentVector?.value ?? FlowWeights()
@@ -255,6 +309,20 @@ enum FlowExchange {
             p.progress = v.watchHistoryMap
             p.finished = Array((p.progress ?? [:]).sortedByWeight.filter { $0.value > 0.85 }.prefix(500).map(\.key))
             p.shortSeen = (v.seenShortsHistory ?? [:]).mapValues(date)
+            p.suppressedVideos = v.suppressedVideoIds?.mapValues(date)
+            p.suppressedChannels = v.suppressedChannels?.mapValues(date)
+            p.cooledSubjects = v.cooledSubjects?.mapValues(date)
+            p.staleQueries = v.staleQueries?.mapValues(date)
+            c.chipMasses = v.interestChipMasses
+            c.chipsComputedAt = v.interestChipsComputedAt
+            c.channelMemory = v.channelMemory
+            c.memoryClearedAt = v.channelMemoryClearedAt
+            c.labels = (v.channelMemory ?? [:]).compactMapValues { entry in
+                guard (entry.forgottenAt ?? 0) == 0,(entry.rejectedAt ?? 0) == 0,
+                      let name = entry.name,!name.isEmpty else { return nil }
+                return name
+            }
+            p.rejections = v.rejectionPatterns
             p.rotations = v.clusterRotation?.mapValues(date)
             p.seedTimes = v.recentRelatedSeeds?.mapValues(date)
             state.shorts.seedTimes = v.recentShortsSeeds?.mapValues(date)
@@ -268,6 +336,9 @@ enum FlowExchange {
             c.affinities = v.topicAffinities ?? [:]
             c.categoryAffinity = v.categoryAffinity
             c.languageProfile = v.languageProfile
+            c.keyLanguage = v.keyLanguage
+            c.displayForms = v.displayForms
+            c.tagAffinities = v.tagAffinities
             c.languageVotes = v.languageVotes?.filter { (0..<200).contains($0.value) }
             c.formats = v.formatAffinity ?? [:]
             c.profiles = v.channelTopicProfiles ?? [:]
@@ -287,6 +358,9 @@ enum FlowExchange {
             }
             m.history = (v.trackPlays ?? [:]).mapValues { $0.map(date) }
             m.graph = v.artistCooc ?? [:]
+            m.related = v.artistRelated
+            m.backfilled = v.backfilled
+            m.thumbnails = v.trackMeta?.compactMapValues(\.thumbnail)
             m.plays = min(1000000000,max(0,v.totalPlays ?? 0))
             m.appetite = min(0.95,max(0.05,v.discoveryAppetite ?? 0.3))
             m.genreAffinity = v.genreAffinity ?? [:]

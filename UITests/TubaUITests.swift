@@ -300,6 +300,26 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.switches["Follow recent interests"].firstMatch.exists)
     }
 
+    @MainActor func testMusicTasteNavigation() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-flowNeuro","YES","-private","NO"]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout:15))
+        settings.tap()
+        let taste = app.buttons["flow-taste"].firstMatch
+        XCTAssertTrue(taste.waitForExistence(timeout:8))
+        taste.tap()
+        XCTAssertTrue(app.navigationBars["Your taste"].waitForExistence(timeout:8))
+        let music = app.buttons["Music taste and mixes"].firstMatch
+        for _ in 0..<3 where !music.isHittable { app.swipeUp() }
+        XCTAssertTrue(music.isHittable)
+        music.tap()
+        XCTAssertTrue(app.navigationBars["Music taste"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.descendants(matching:.any)["music-on-repeat"].firstMatch.waitForExistence(timeout:8))
+        XCTAssertTrue(app.descendants(matching:.any)["music-rhythm-0"].firstMatch.waitForExistence(timeout:8))
+    }
+
     @MainActor func testSettings() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture", "-history"]

@@ -14,6 +14,101 @@
 // Swift port for Tuba. Flow Android Client https://github.com/Flow-Tube/Flow
 import Foundation
 
+// NeuroCooldown.kt and CooledSubjects. A temporary break is independent
+// of topic preferences, "Not interested" and the watch history.
+struct FlowCooldown:Sendable {
+    let active:[(key:String,words:Set<String>,limit:Int)]
+    init(_ dates:[String:Date]?,now:Date) {
+        active = (dates ?? [:]).sortedByWeight.compactMap { key,date in
+            let elapsed = now.timeIntervalSince(date)
+            guard elapsed < 604800,!key.isEmpty else { return nil }
+            return (key,Set(key.components(separatedBy:" ")),elapsed <= 302400 ? 0 : 1)
+        }
+    }
+    func subject(_ title:String) -> (key:String,limit:Int)? {
+        guard !active.isEmpty else { return nil }
+        var words = Set(FlowText.table.words(title).flatMap { $0.components(separatedBy:" ") })
+        for token in title.split(whereSeparator:{ !$0.isLetter && !$0.isNumber }) where token.allSatisfy(\.isNumber) {
+            words.insert(String(token))
+        }
+        guard let hit = active.first(where:{ $0.words.isSubset(of:words) }) else { return nil }
+        return (hit.key,hit.limit)
+    }
+}
+
+struct FlowGraphHit:Sendable {
+    var rank,count:Int
+    var seed = 0.0
+    var hits = 1
+    var boost:Double {
+        min(0.08,(seed >= 1 ? 0.04 : 0)+(hits > 1 ? 0.03 : 0)+(rank < max(1,(count+2)/3) ? 0.02 : 0))
+    }
+    static func boost(_ items:[Clip],_ graph:[String:Self]) -> [Clip] {
+        guard items.count > 1,!graph.isEmpty else { return items }
+        let end = Double(items.count-1)
+        var ranked:[(Clip,Double)] = []
+        for (i,c) in items.enumerated() {
+            let score = 1.0 - Double(i)/end
+            ranked.append((c,score+(graph[c.id]?.boost ?? 0)))
+        }
+        return ranked.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+}
+
+// NeuroInterestShare and HomeFeedRanking.spreadAcrossSearches
+struct FlowInterestShare {
+    var weights:[String:Double] = [:]
+    var index:[String:String] = [:]
+    init(_ groups:[FlowGroup]) {
+        let total = groups.reduce(0) { $0+$1.mass }
+        for g in groups where total > 0 && g.mass/total >= 0.08 {
+            weights[g.id] = sqrt(g.mass)
+            for key in g.topics { index[key] = g.id }
+        }
+    }
+    func interleave(_ items:[Clip],topics:[String:[String:Double]]) -> [Clip] {
+        guard items.count >= 2,weights.count >= 2 else { return items }
+        var buckets:[String:[Clip]] = [:], order:[String] = []
+        for c in items {
+            var sums:[String:Double] = [:]
+            for (key,value) in topics[c.id] ?? [:] {
+                if let group = index[FlowText.base(key)] { sums[group,default:0] += value }
+            }
+            let best = sums.sortedByWeight.first?.key ?? ""
+            if buckets[best] == nil { order.append(best) }
+            buckets[best,default:[]].append(c)
+        }
+        let groups = order.filter { !$0.isEmpty }
+        guard groups.count >= 2 else { return items }
+        let unknown = buckets[""]?.count ?? 0
+        var w = weights, served = [String:Int](), out = [Clip]()
+        w[""] = groups.reduce(0) { $0+w[$1,default:0] } * Double(unknown)/Double(items.count-unknown)
+        while out.count < items.count {
+            var next = "", best = Double.infinity
+            for k in order where served[k,default:0] < buckets[k,default:[]].count {
+                let due = Double(served[k,default:0]+1)/w[k,default:1]
+                if due < best { best = due; next = k }
+            }
+            guard let queue = buckets[next],served[next,default:0] < queue.count else { return items }
+            out.append(queue[served[next,default:0]])
+            served[next,default:0] += 1
+        }
+        return out
+    }
+    static func spread(_ items:[Clip],subjects:[String:Set<String>],limit:Int) -> [Clip] {
+        func search(_ c:Clip) -> String? { subjects[c.id]?.first { $0.hasPrefix("search:") } }
+        let n = Set(items.compactMap(search)).count
+        guard n > 1 else { return Array(items.prefix(limit)) }
+        var counts:[String:Int] = [:], even:[Clip] = [], overflow:[Clip] = []
+        for c in items {
+            guard let q = search(c) else { even.append(c); continue }
+            counts[q,default:0] += 1
+            if counts[q,default:0] <= (limit+n-1)/n { even.append(c) } else { overflow.append(c) }
+        }
+        return Array((even+overflow).prefix(limit))
+    }
+}
+
 enum FlowLane:String,Codable,Sendable,CaseIterable {
     case subs="SUBS", related="RELATED", discovery="DISCOVERY", memory="CHANNEL_MEMORY"
     case neighbours="NEIGHBOURS", explore="EXPLORE", subscriptions="SUBSCRIPTIONS"
@@ -70,9 +165,44 @@ struct FlowYield:Codable,Sendable {
 
 struct FlowPage:Sendable {
     var clips:[Clip] = []
+    var reserve:FlowShortPager?
     var sources:[String:FlowLane] = [:]
     var consumed:Set<String> = []
     var quotas:[FlowLane:Int] = [:]
+}
+
+// ShortsFeedPager owns source-ordered queues for the lifetime of one feed.
+// A page and its remaining queues are committed together by FeedWindow.
+struct FlowShortPager:Sendable {
+    private(set) var pools:FlowAssembly.Pools = [:]
+    var used = Set<String>()
+    var recent:[String] = []
+    var hasItems:Bool { pools.values.contains { !$0.isEmpty } }
+
+    func needs(_ lane:FlowLane,quota:[FlowLane:Int]) -> Bool {
+        pools[lane,default:[]].count < max(4,2 * quota[lane,default:0])
+    }
+
+    mutating func offer(_ clips:[Clip],lane:FlowLane) {
+        var ids = Set(pools[lane,default:[]].map(\.id))
+        for c in clips where !c.id.isEmpty && !used.contains(c.id) && ids.insert(c.id).inserted {
+            pools[lane,default:[]].append(c)
+        }
+    }
+
+    mutating func take(subs:Bool,cold:Bool,watched:Set<String>,seen:Set<String>,
+                       allowed:(Clip)->Bool = { _ in true }) -> FlowPage {
+        var excluded = watched
+        for list in pools.values {
+            for clip in list where !allowed(clip) { excluded.insert(clip.id) }
+        }
+        let page = FlowAssembly.shorts(pools,size:16,subs:subs,cold:cold,watched:excluded,seen:seen,
+                                       used:used,recent:recent)
+        pools = pools.mapValues { $0.filter { !page.consumed.contains($0.id) } }
+        used.formUnion(page.consumed)
+        recent = Array((recent + page.clips.map(\.channelID).filter { !$0.isEmpty }).suffix(2))
+        return page
+    }
 }
 
 // HomeLoadMorePolicy.kt. A failed request must leave its continuation retryable.
@@ -183,15 +313,20 @@ enum FlowAssembly {
     }
 
     static func home(_ pools:Pools,size:Int = 40,subs:Bool,count:Int,yield:FlowYield,
-                     pins:[Clip] = [],onScreen:Set<String> = [],weak:[Clip] = [],passed:[Clip] = []) -> FlowPage {
+                     pins:[Clip] = [],onScreen:Set<String> = [],weak:[Clip] = [],passed:[Clip] = [],
+                     cooldown:FlowCooldown? = nil) -> FlowPage {
         var result = FlowPage(), channels:[String:Int] = [:], added:[FlowLane:Int] = [:]
+        var subjects = Set<String>()
         let singles = Set(((pools[.memory] ?? []) + (pools[.neighbours] ?? [])).map(\.channelID))
         let fresh = Set((pins + pools.values.flatMap{$0}).map(\.id)).subtracting(onScreen)
         if fresh.count >= size/2 { result.consumed = onScreen }
         func add(_ c:Clip,_ lane:FlowLane,_ cap:Int) -> Bool {
             let id = c.channelID
             if !id.isEmpty && channels[id,default:0] >= cap { return false }
+            let subject = cooldown?.subject(c.title)
+            if let subject,subject.limit == 0 || subjects.contains(subject.key) { return false }
             guard result.consumed.insert(c.id).inserted else { return false }
+            if let subject { subjects.insert(subject.key) }
             result.clips.append(c)
             result.sources[c.id] = lane
             if !id.isEmpty { channels[id,default:0] += 1 }

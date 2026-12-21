@@ -3,6 +3,9 @@
 import com.google.gson.GsonBuilder
 import io.github.aedev.flow.data.model.Video
 import io.github.aedev.flow.data.recommendation.*
+import io.github.aedev.flow.data.recommendation.eval.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import io.github.aedev.flow.data.recommendation.music.*
 import io.github.aedev.flow.data.shorts.ShortWatchClassifier
 import io.github.aedev.flow.data.shorts.feed.*
@@ -32,6 +35,11 @@ fun main(){
     val tokenizer = NeuroTokenizer(IcuWordBreaker)
     exportVocabulary(tokenizer)
     result["pickKeys"]=listOf("Guitar","Linux","Jazz","Chess","Black holes","Guitar and jazz","Rock | Linux","AI","Cooking","Machine learning").associateWith { tokenizer.keysOf(it) }
+    result["stems"]=listOf("en","fr","es","it","pt","de","ru","uk","tr").associateWith { language ->
+        val local=NeuroTokenizer(IcuWordBreaker).apply { keyLanguage=language }
+        listOf("upgrading","headphones","guitars","cuisinières","croquetas","fotografie","corações",
+            "häusern","машинами","écoles","videos","adventures","racing","8gb","casero").associateWith(local::keyOf)
+    }
     val titles = NeuroLanguages::class.java.getResourceAsStream("/neuro/language_titles.tsv")!!.bufferedReader().readLines()
     result["languages"]=titles.filter{it.isNotBlank() && !it.startsWith("#")}.map {
         val title=it.substringAfter('\t')
@@ -102,6 +110,18 @@ fun main(){
         val order=spaceBySubject(inputs,{subjects.getValue(it.id)},gap,listOf("B"),listOf(setOf("a"),setOf("a")),exempt)
         mapOf("keys" to subjects,"gap" to gap,"exempt" to exempt,"order" to order.map{it.id})
     } }
+    result["shortPager"]=kotlinx.coroutines.runBlocking {
+        val bench=ShortsFeedBenchmark(seed=7L)
+        val pager=ShortsFeedPager(bench.sources,bench.engine,bench.context,nowMillis={replayClock})
+        List(30) { index ->
+            val offers=mutableListOf<Map<String,String>>()
+            captureOffer={lane,reels->reels.forEach { offers.add(mapOf("lane" to lane.name,"id" to it.id,"channel" to it.channelId)) }}
+            val page=if(index==0) pager.open(null) else pager.nextPage()
+            captureOffer=null
+            bench.shown.addAll(page.map{it.id})
+            mapOf("offers" to offers,"ids" to page.map{it.id})
+        }
+    }
     result["lanes"]=listOf(0,7,40).flatMap{ size->listOf(0,100).flatMap { count->listOf(false,true).map { subs->
         val mix=HomeLaneYield(mapOf(FeedSource.SUBS to 200.0,FeedSource.RELATED to 120.0,FeedSource.DISCOVERY to 100.0),mapOf(FeedSource.SUBS to 10.0,FeedSource.RELATED to 20.0,FeedSource.DISCOVERY to 4.0)).mix()
         val s=if(subs) 1 else 0
@@ -148,7 +168,7 @@ fun main(){
         val counted=MusicBrainLearn.applyMusicSignal(music,signal,MusicBrainLearn.newlyCrossed(prev,frac),replayClock,null)
         mapOf("fraction" to frac,"counted" to counted,"plays" to music.totalPlays,"affinity" to (music.artistAffinity["UCArtist"]?.score?:0.0),"rotation" to (music.recentRotation["UCArtist"]?:0.0),"appetite" to music.discoveryAppetite)
     }
-    val songs=List(7){i->MusicRankInput("song"+i,listOf("A","B","A","C","D","A","E")[i],if(i%2==0)"Jazz" else "Soul")}
+    val songs=List(7){i->MusicRankInput("song000000"+i,listOf("A","B","A","C","D","A","E")[i],if(i%2==0)"Jazz" else "Soul")}
     val playOrder=listOf(0,1,2,0,3,0)
     val brainMusic=MusicBrain()
     var last:String?=null
@@ -162,6 +182,18 @@ fun main(){
     result["daily"]=MusicBrainMixes.dailyMixes(brainMusic,replayClock,8).map{it.seedTrackIds}
     result["graph"]=brainMusic.artistCooc
     result["heavy"]=MusicBrainRanker.heavyRotation(brainMusic,replayClock,10)
+    MusicBrainLearn.recordArtistRelated(brainMusic,"A",listOf("A","B","B","","D"))
+    MusicBrainLearn.setFavouriteArtist(brainMusic,"UCNew","New artist",true)
+    brainMusic.backfilled=true
+    val store=MusicBrainStorage(android.content.Context())
+    val bytes=java.io.ByteArrayOutputStream()
+    kotlinx.coroutines.runBlocking {
+        store.save(brainMusic)
+        store.exportToStream(bytes)
+        check(store.importFromStream(bytes.toByteArray().inputStream()).toSerializable()==brainMusic.toSerializable())
+    }
+    result["musicBackup"]=bytes.toString("UTF-8")
+    result["musicTaste"]=MusicBrainProfile.tasteProfile(brainMusic,replayClock)
     val played=List(40){i->LivePlay(NeuroTitleVectors.unpack(NeuroTitleVectors.pack(embeddings.vector(inputs[i%3].title)!!))!!,replayClock-i*86400000L)}
     val live=NeuroLiveInterests(played)
     result["live"]=inputs.map{v->embeddings.vector(v.title)?.let{live.liveness(it)}}
@@ -180,6 +212,63 @@ fun main(){
     val groups=NeuroClusters.buildClusters(established.interests.topics,emptyMap(),emptyMap(),NeuroTopicCatalog.TOPIC_CATEGORIES,tokenizer::keyOf)
     result["tasteTopics"]=tasteTopics(established,12,established.preferredTopics,tokenizer::specificity).map { it.id }
     result["tasteGroups"]=tasteGroups(established,groups,established.preferredTopics,tokenizer::specificity,8).map{g->g.members.map{it.id}}
+    replayRandom = kotlin.random.Random(7)
+    val learned = linkedMapOf<Int,ContentVector>()
+    captureLearning = { index, vector -> if(index < 12 || index in listOf(20,21,40,41,58,59,60,61,100,101,200,201,298,299)) learned[index]=vector }
+    val fixture = HomeReplayFixtures.techViewer(replayClock)
+    captureLearning = null
+    val snapshot = fixture.snapshot
+    val json = Json { encodeDefaults=true }
+    val trace = linkedMapOf<String,Any>()
+    trace["snapshot"]=com.google.gson.JsonParser.parseString(json.encodeToString(snapshot))
+    trace["training"]=(0 until 150).map { NeuroLearningBenchmark.tech(it) }
+    trace["checkpoints"]=learned
+    val scores=linkedMapOf<String,Double>()
+    val homeVectors=linkedMapOf<String,ContentVector>()
+    replayScores={ entries -> entries.forEach { (v,x,score) -> scores[v.id]=score; homeVectors[v.id]=x } }
+    captureHome={ lanes,mix ->
+        trace["lanes"]=mapOf("pins" to lanes.pinnedFresh,"subs" to lanes.bestSubs,"discovery" to lanes.bestDiscovery,
+                "memory" to lanes.bestMemory,"related" to lanes.bestRelated).mapValues { (_,videos)-> videos.map{it.id} }
+        trace["order"]=mix.videos.map{it.id}
+    }
+    val metrics=HomeReplay.replay(snapshot,fixture.labels,replayClock)
+    trace["scores"]=scores
+    trace["features"]=homeVectors
+    replayScores=null
+    captureHome=null
+    val chipEngine=NeuroLearningBenchmark.engine(HomeReplay.brainOf(snapshot),NeuroLearningBenchmark.NO_JITTER)
+    trace["chips"]=kotlinx.coroutines.runBlocking { chipEngine.interestChips(replayClock) }
+    trace["masses"]=kotlinx.coroutines.runBlocking { chipEngine.getBrainSnapshot().interestChips.masses }
+    val chipClusters=listOf(
+        NeuroClusters.TopicCluster("piano",listOf("piano","piano lesson"),0.4),
+        NeuroClusters.TopicCluster("guitar",listOf("guitar","guitar blues"),0.3),
+        NeuroClusters.TopicCluster("chess",listOf("chess","chess opening"),0.2),
+        NeuroClusters.TopicCluster("basketball",listOf("basketball","basketball drills"),0.1))
+    var prior=InterestChipSet()
+    result["chipTrace"]=listOf(0.0,0.2,0.4,0.4).mapIndexed { i,change ->
+        val clusters=chipClusters.map { if(it.representative=="piano") it.copy(mass=it.mass+change) else it }
+        val groups=InterestChips.groups(clusters,{true}) { if(it.representative in setOf("guitar","piano")) "music" else null }
+        prior=InterestChips.stable(prior,groups,replayClock+listOf(0,1,2,26)[i]*3600000L)
+        mapOf("set" to prior,"chips" to InterestChips.chips(prior,groups))
+    }
+    trace["negative"]=kotlinx.coroutines.runBlocking {
+        val engine=NeuroLearningBenchmark.engine(HomeReplay.brainOf(snapshot),NeuroLearningBenchmark.NO_JITTER)
+        val store=NeuroStorage(android.content.Context())
+        List(3){ index ->
+            val clip=NeuroLearningBenchmark.tech(index)
+            engine.markNotInterested(clip)
+            val after=engine.getBrainSnapshot()
+            val saved=with(store) { after.toSerializable() }
+            mapOf("patterns" to saved.rejectionPatterns,"global" to saved.global,"recent" to saved.recentVector,
+                "channels" to saved.suppressedChannels,"videos" to saved.suppressedVideoIds,
+                "time" to after.timeVectors.getValue(TimeBucket.current()),"scores" to saved.channelScores,
+                "penalties" to listOf(0,15,30,60,90).map { days ->
+                    NeuroScoring.calculateRejectionPatternPenalty(learned.getValue(0),after.rejectionPatterns,replayClock+days*86400000L)
+                })
+        }
+    }
+    println(metrics.render(fixture.name))
+    File("Tests/FlowHome.json").writeText(GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create().toJson(trace)+"\n")
     File("Tests/FlowReference.json").writeText(GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create().toJson(result)+"\n")
 }
 
@@ -199,7 +288,9 @@ private fun exportVocabulary(t: NeuroTokenizer) {
     NeuroSpecificity.words("en").forEach{(word,n)->zipf.merge(t.keyOf(word),n,::maxOf)}
     val results=linkedMapOf(
         "han" to File(System.getenv("FLOW_FOLD")).readLines().filter{it.length==2 && !it.startsWith("#")}.associate{it[0].toString() to it[1].toString()},
-        "keys" to translations, "zipf" to zipf.toSortedMap(),
+        "keys" to translations, "zipf" to zipf.toSortedMap(),"lemmas" to t.lemmas,
+        "unstemmed" to NeuroStemmer::class.java.getResourceAsStream("/neuro/keys/unstemmed.txt")!!.bufferedReader().readLines().map{it.trim()}.filter{it.isNotEmpty() && !it.startsWith("#")},
+        "otherLatin" to NeuroStemmer.OtherLatinLanguages, "otherCyrillic" to NeuroStemmer.OtherCyrillicLanguages,
         "stop" to t.baseStopWords.sorted(), "never" to NeuroKeySpec.NEVER_ALONE,
         "language" to mapOf(
             "functions" to NeuroLanguages.FunctionWords, "own" to NeuroLanguages.OwnLetterSets,
@@ -210,6 +301,7 @@ private fun exportVocabulary(t: NeuroTokenizer) {
             "vi" to NeuroLanguages.VIETNAMESE_LETTERS,
             "lists" to (langs+NeuroLanguages.FunctionWords.keys+listOf("ja","hi","ko")).distinct().associateWith{t.stopList(it).sorted()}
         ),
+        "broad" to NeuroScoring::class.java.getDeclaredField("REJECTION_BROAD_TOPICS").apply { isAccessible=true }.get(NeuroScoring),
         "short" to NeuroText.SHORT_TOPICS, "expressions" to NeuroKeySpec.EXPRESSIONS,
         "phrases" to (t.compoundTerms+NeuroKeySpec.EXPRESSION_KEYS+NeuroTopicCatalog.TOPIC_CATEGORIES.flatMap{it.topics}.map{t.tokenize(it).joinToString(" ")}).sorted(),
         "formats" to NeuroFormats.SURFACES, "channels" to (NeuroLanguages.channelTopics+(field("alwaysTopical") as Set<*>).filterIsInstance<String>()).sorted(),

@@ -25,6 +25,7 @@ struct FeedWindow {
     var channels:[FeedChannel] = []
     var notice:String?
     var recommendation:FlowResult?
+    var fromReserve = false
 
     // Commit rows and pagination together. A failed refresh must not consume
     // channel seeds or invalidate the previous continuation.
@@ -34,7 +35,7 @@ struct FeedWindow {
         if more {
             var ids = Set(page.clips.map(\.id))
             next.page.clips = page.clips + incoming.page.clips.filter { ids.insert($0.id).inserted }
-            if page.token == next.page.token { next.page.token = nil }
+            if !incoming.fromReserve && page.token == next.page.token { next.page.token = nil }
         }
         self = next
         return true

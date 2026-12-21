@@ -16,6 +16,20 @@ import Foundation
 
 
 struct FlowEvidence:Codable,Sendable {
+    init() {}
+    // Kotlin serialization elides properties equal to their defaults.
+    init(from decoder:Decoder) throws {
+        let data = try decoder.container(keyedBy:CodingKeys.self)
+        positiveSignals = try data.decodeIfPresent(Int.self,forKey:.positiveSignals) ?? 0
+        negativeSignals = try data.decodeIfPresent(Int.self,forKey:.negativeSignals)
+        watchSignals = try data.decodeIfPresent(Int.self,forKey:.watchSignals) ?? 0
+        explicitSignals = try data.decodeIfPresent(Int.self,forKey:.explicitSignals) ?? 0
+        positiveScore = try data.decodeIfPresent(Double.self,forKey:.positiveScore) ?? 0
+        videoIds = try data.decodeIfPresent([String].self,forKey:.videoIds) ?? []
+        channelIds = try data.decodeIfPresent([String].self,forKey:.channelIds) ?? []
+        firstSeenAt = try data.decodeIfPresent(Int64.self,forKey:.firstSeenAt) ?? 0
+        lastSeenAt = try data.decodeIfPresent(Int64.self,forKey:.lastSeenAt) ?? 0
+    }
     var positiveSignals = 0, watchSignals = 0, explicitSignals = 0
     var negativeSignals:Int?
     var positiveScore = 0.0
@@ -57,7 +71,19 @@ struct FlowEvidence:Codable,Sendable {
 }
 
 struct FlowCorpus:Codable,Sendable {
+    var channelMemory:[String:FlowChannelMemory]?
+    var chipMasses:[String:Double]?
+    var chipsComputedAt,memoryClearedAt:Int64?
+    var chips:[FlowChip]?
+    struct CategoryRecord:Codable,Sendable {
+        var counts:[String:Int] = [:]
+        var date:Date
+    }
+    var channelCategories:[String:CategoryRecord]?
     var languageProfile:String?
+    var keyLanguage:String?
+    var displayForms:[String:FlowSpelling]?
+    var tagAffinities:[String:Double]?
     var languageVotes:[String:Int]?
     mutating func vote(_ language:String) {
         var votes = languageVotes ?? [:]
@@ -125,7 +151,7 @@ struct FlowCorpus:Codable,Sendable {
     mutating func learn(_ c:Clip,_ f:FlowFeatures,_ event:FlowAction,at now:Date) {
         if event.fraction > 0,let lang = f.language { vote(lang) }
         var signals = evidence ?? [:]
-        for topic in Set(f.topics.sortedByWeight.prefix(5).map({ FlowText.base($0.key) })) {
+        for topic in Set(f.sortedTopics.prefix(5).map(FlowText.base)) {
             signals[topic,default:FlowEvidence()].note(event,c,now:now)
         }
         if signals.count > 500 {
@@ -137,6 +163,18 @@ struct FlowCorpus:Codable,Sendable {
             signals = Dictionary(uniqueKeysWithValues:kept.map { ($0.key,$0.value) })
         }
         evidence = signals
+        if (event == .skip || event.fraction > 0),!c.channelID.isEmpty,
+           let value = c.category?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),let id = Self.categoryIDs[value] {
+            var record = channelCategories?[c.channelID] ?? CategoryRecord(date:now)
+            record.date = now
+            record.counts[id,default:0] += 1
+            if channelCategories == nil { channelCategories = [:] }
+            channelCategories?[c.channelID] = record
+            if let records = channelCategories,records.count > 1000 {
+                let keep = records.mapValues(\.date).strongest(1000)
+                channelCategories = records.filter { keep[$0.key] != nil }
+            }
+        }
         guard event.weight > 0 else { return }
         if event != .search { document(c.id,terms:f.documentTerms) }
         if !c.short && event != .search && !f.formats.isEmpty {
@@ -150,7 +188,37 @@ struct FlowCorpus:Codable,Sendable {
             categories[id,default:0] += 1
             categoryAffinity = categories.values.reduce(0,+) > 400 ? categories.mapValues { $0/2 } : categories
         }
-        let top = f.topics.sortedByWeight.prefix(3).map { FlowText.base($0.key) }
+        if !f.spellings.isEmpty || !f.alternateForms.isEmpty {
+            var forms = displayForms ?? [:]
+            for (key,label) in f.spellings where event != .search {
+                if let current = forms[key] {
+                    let n = current.votes ?? 1
+                    if label == current.form { forms[key]?.votes = min(20,n+1) }
+                    else if n > 1 { forms[key]?.votes = n-1 }
+                    else { forms[key] = FlowSpelling(form:label,votes:1) }
+                } else { forms[key] = FlowSpelling(form:label,votes:1) }
+            }
+            let gaps = event == .search ? f.spellings : f.alternateForms
+            for (key,label) in gaps where forms[key] == nil {
+                forms[key] = FlowSpelling(form:label.contains(where:\.isUppercase) ? label : label.capitalized,votes:1)
+            }
+            if forms.count > 2000 {
+                let kept = forms.keys.sorted { (forms[$0]?.votes ?? 1) > (forms[$1]?.votes ?? 1) }.prefix(2000)
+                forms = Dictionary(uniqueKeysWithValues:kept.map { ($0,forms[$0]!) })
+            }
+            displayForms = forms
+        }
+        if f.tagKeys.count > 1 {
+            var pairs = tagAffinities ?? [:]
+            for (i,a) in f.tagKeys.enumerated() {
+                for b in f.tagKeys.dropFirst(i+1) {
+                    let pair = [a,b].sorted().joined(separator:"|")
+                    pairs[pair] = min(1,pairs[pair,default:0]+0.05)
+                }
+            }
+            tagAffinities = pairs.count > 400 ? pairs.strongest(300) : pairs
+        }
+        let top = f.sortedTopics.prefix(3).map(FlowText.base)
         for (i,key) in top.enumerated() {
             if !c.short { lastTopics[key] = now }
             for other in top.dropFirst(i+1) where key != other {
@@ -276,13 +344,15 @@ struct FlowText:Decodable,Sendable {
         return best.key
     }
     struct Domain:Decodable,Sendable { let domain:String; let contextWords:[String] }
-    let keys,han,expressions:[String:String]
+    let keys,han,expressions,lemmas:[String:String]
+    let unstemmed,otherLatin,otherCyrillic:Set<String>
     let zipf:[String:Int]
     let stop,never,short,phrases,channels,fast,slow,sponsor,spam,noise:Set<String>
+    let broad:Set<String>
     let domains:[String:[Domain]]
     let formats,categories:[String:[String]]
-    private static let empty = Self(language:nil,keys:[:],han:[:],expressions:[:],zipf:[:],stop:[],never:[],short:[],
-                                    phrases:[],channels:[],fast:[],slow:[],sponsor:[],spam:[],noise:[],
+    private static let empty = Self(language:nil,keys:[:],han:[:],expressions:[:],lemmas:[:],unstemmed:[],otherLatin:[],otherCyrillic:[],zipf:[:],stop:[],never:[],short:[],
+                                    phrases:[],channels:[],fast:[],slow:[],sponsor:[],spam:[],noise:[],broad:[],
                                     domains:[:],formats:[:],categories:[:])
     static let table:Self = {
         #if FLOW_PORTABLE
@@ -297,7 +367,43 @@ struct FlowText:Decodable,Sendable {
         for (key,list) in table.formats { for item in list { result[item] = key } }
         return result
     }()
-    static func base(_ key:String) -> String { String(key.prefix { $0 != ":" }) }
+    static func base(_ key:String) -> String {
+        guard let separator = key.firstIndex(of:":") else { return key }
+        return String(key[..<separator])
+    }
+    // Count each pacing marker once, including overlapping markers. Indexing
+    // by first byte avoids a Foundation substring search per marker per card.
+    private struct Marker:Sendable {
+        let bytes:[UInt8]
+        let bit:UInt64
+        let fast:Bool
+    }
+    private static let markers:[UInt8:[Marker]] = {
+        var index:[UInt8:[Marker]] = [:]
+        let words = table.fast.map { ($0,true) } + table.slow.map { ($0,false) }
+        guard words.count <= 64 else { return [:] }
+        for (i,item) in words.enumerated() {
+            let bytes = Array(item.0.utf8)
+            guard let initial = bytes.first else { return [:] }
+            index[initial,default:[]].append(Marker(bytes:bytes,bit:1 << i,fast:item.1))
+        }
+        return index
+    }()
+    func pacingCounts(_ lower:String) -> (Int,Int) {
+        guard lower.utf8.allSatisfy({ $0 < 128 }),!Self.markers.isEmpty else {
+            return (fast.filter { lower.contains($0) }.count,slow.filter { lower.contains($0) }.count)
+        }
+        var hits:UInt64 = 0, accelerated = 0
+        let title = Array(lower.utf8)
+        for i in title.indices {
+            guard let candidates = Self.markers[title[i]] else { continue }
+            for candidate in candidates where hits & candidate.bit == 0 && title[i...].starts(with:candidate.bytes) {
+                hits |= candidate.bit
+                if candidate.fast { accelerated += 1 }
+            }
+        }
+        return (accelerated,hits.nonzeroBitCount-accelerated)
+    }
     func specificity(_ term:String) -> Double {
         let terms = Self.base(term).split(separator:" ")
         guard !terms.isEmpty else { return 1 }
@@ -318,7 +424,10 @@ struct FlowText:Decodable,Sendable {
         return next == 0 || Double(winner.1) >= 1.5*Double(next)+1 ? word+":"+winner.0 : word
     }
     func fold(_ input:String) -> String {
-        if input.utf8.allSatisfy({$0<128}) { return input.lowercased().replacingOccurrences(of:"\u{60}",with:"'") }
+        if input.utf8.allSatisfy({$0<128}) {
+            let lower = input.lowercased()
+            return input.utf8.contains(96) ? lower.replacingOccurrences(of:"\u{60}",with:"'") : lower
+        }
         let lower = input.replacingOccurrences(of:"İ",with:"i").replacingOccurrences(of:"’",with:"'")
             .precomposedStringWithCompatibilityMapping.lowercased()
         if lower.unicodeScalars.contains(where:{ (0x3040...0x30ff).contains($0.value) }) { return lower }
@@ -361,7 +470,42 @@ struct FlowText:Decodable,Sendable {
         }
         return out
     }
-    func chunks(_ input:String,profile:String = "en",detected:String? = nil,pieces supplied:[String]? = nil) -> [[String]] {
+    // NeuroStemmer.key. A viewer's key language stays fixed when the stop list changes.
+    func stem(_ raw:String,language:String = "en") -> String {
+        let word = raw.lowercased()
+        if language == "en",let cached = keys[word] { return cached }
+        let lemma = lemmas[word] ?? word
+        guard !unstemmed.contains(lemma),lemma.utf8.count <= 200,let first = lemma.unicodeScalars.first,
+              lemma.unicodeScalars.allSatisfy({ $0.properties.isAlphabetic }) else { return lemma }
+        let algorithm:Int32
+        switch first.value {
+        case 0x0041...0x007A,0x00C0...0x024F,0x1E00...0x1EFF:
+            if otherLatin.contains(language) { return lemma }
+            switch language {
+            case "fr": algorithm = 1
+            case "es": algorithm = 2
+            case "it": algorithm = 3
+            case "pt": algorithm = 4
+            case "de": algorithm = 5
+            default: algorithm = 0
+            }
+        case 0x0400...0x052F:
+            guard !otherCyrillic.contains(language) else { return lemma }
+            algorithm = 6
+        default: return lemma
+        }
+        func apply(_ input:String) -> String {
+            let bytes = Array(input.utf8)
+            var buffer = [UInt8](repeating:0,count:256)
+            let n = tuba_stem(algorithm,bytes,Int32(bytes.count),&buffer,256)
+            return n > 0 ? String(decoding:buffer.prefix(Int(n)),as:UTF8.self) : input
+        }
+        let root = apply(lemma)
+        guard root != lemma,root.utf16.count >= 3,(lemmas[root] ?? root) == root,apply(root) == root else { return lemma }
+        return root
+    }
+    func chunks(_ input:String,profile:String = "en",detected:String? = nil,pieces supplied:[String]? = nil,
+                keyLanguage:String = "en") -> [[String]] {
         let all = supplied ?? pieces(input)
         guard !all.isEmpty else { return [] }
         let global = language?.lists[profile] ?? []
@@ -380,14 +524,46 @@ struct FlowText:Decodable,Sendable {
             guard raw.count <= 40, raw.count >= 3 || short.contains(raw) || (cjk && raw.count >= 2),
                   raw.contains(where:\.isLetter), !stop.contains(raw),!global.contains(raw),!local.contains(raw),
                   Self.formatMap[raw] == nil else { close(); continue }
-            let key = keys[raw] ?? raw
-            if noise.contains(raw) { close(); continue }
+            let key = stem(raw,language:keyLanguage)
+            // NeuroChunker retains noise words for document counts and phrase formation.
+            // FlowFeatures removes noise at the topic boundary.
             current.append(key)
         }
         close()
         return result
     }
     func words(_ input:String) -> [String] { chunks(input).flatMap{$0} }
+
+    // NeuroDisplayForms.spellingsIn preserves the title's typography, including
+    // multiword keys. Never join across two tags or a discarded stop word.
+    func spellings(in text:String,wanted:Set<String>,language:String) -> [String:String] {
+        guard !text.isEmpty,!wanted.isEmpty else { return [:] }
+        func keep(_ c:Character) -> Bool { c.isLetter || c.isNumber || c == "+" || c == "#" }
+        let pieces = text.precomposedStringWithCompatibilityMapping.split(whereSeparator:\.isWhitespace).map { chunk in
+            var piece = chunk.drop(while:{ !keep($0) })
+            while let last = piece.last,!keep(last) { piece = piece.dropLast() }
+            if piece.hasSuffix("'s") || piece.hasSuffix("’s") { piece = piece.dropLast(2) }
+            return String(piece)
+        }
+        var index = [Int](), tokens = [String]()
+        for (i,piece) in pieces.enumerated() where !piece.isEmpty {
+            for term in chunks(piece,keyLanguage:language).flatMap({$0}) {
+                tokens.append(term); index.append(i)
+            }
+        }
+        var out = [String:String]()
+        for start in tokens.indices {
+            for end in start..<min(start+3,tokens.count) {
+                if end > start && index[end]-index[end-1] > 1 { break }
+                let key = tokens[start...end].joined(separator:" ")
+                if wanted.contains(key),out[key] == nil {
+                    let value = pieces[index[start]...index[end]].joined(separator:" ")
+                    if value != key { out[key] = value }
+                }
+            }
+        }
+        return out
+    }
 
     // NeuroTokenizer.keysOf keeps words in the same chunk together for an explicit pick.
     func pickKeys(_ label:String) -> [String] {

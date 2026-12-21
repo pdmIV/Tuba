@@ -235,7 +235,15 @@ struct Preferences: View {
                             }
                         }
                         if exportError { Text("Couldn’t prepare export. Check available storage.").foregroundStyle(.orange) }
-                        Button("Restore hidden videos") { store.data.hidden.removeAll() }.disabled(store.data.hidden.isEmpty)
+                        Button("Restore hidden videos") {
+                            let ids = store.data.hidden
+                            store.data.hidden.removeAll()
+                            if !store.privateMode {
+                                store.flow.edit { profile in
+                                    for id in ids { profile.home.suppressedVideos?[id] = nil }
+                                }
+                            }
+                        }.disabled(store.data.hidden.isEmpty)
                         Button("Clear watch and search history",role:.destructive) { confirm = true }
                     } footer: { Text("New means unwatched in Tuba. Clearing history resets these badges. Private mode hides badges and stops saving playback history. YouTube actions still update your account.") }
                     Section("Diagnostics") {

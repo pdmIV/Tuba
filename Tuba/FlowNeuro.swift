@@ -19,6 +19,13 @@ import Observation
 // This Swift implementation uses Tuba's own candidate sources and profile store.
 struct FlowFeatures:Sendable {
     var topics:[String:Double] = [:]
+    // Kotlin's linked map preserves extraction order for equal-weight topics.
+    var topicOrder:[String] = []
+    var plantable = Set<String>()
+    var tagKeys:[String] = []
+    var spellings:[String:String] = [:]
+    var alternateForms:[String:String] = [:]
+    var sortedTopics:[String] { topicOrder.sorted { topics[$0,default:0] > topics[$1,default:0] } }
     let traits:[Double]
     let live:Double
     private static let noise = Set("the and you your are for from this that with how what why when who was has about into part full free episode official shorts short video videos youtube like subscribe channel watch new more link https www com".split(separator:" ").map(String.init))
@@ -39,7 +46,7 @@ struct FlowFeatures:Sendable {
             (3...36).contains($0.count) && !noise.contains($0) && !$0.allSatisfy(\.isNumber)
         }
     }
-    init(_ clip:Clip,description:String = "",tags:[String] = [],corpus:FlowCorpus = FlowCorpus()) {
+    init(_ clip:Clip,description:String = "",tags:[String] = [],corpus:FlowCorpus = FlowCorpus(),learning:Bool = false) {
         let table = FlowText.table
         let pieces = table.pieces(clip.title)
         for term in pieces { if let key = FlowText.formatMap[term] { formats.insert(key) } }
@@ -47,8 +54,15 @@ struct FlowFeatures:Sendable {
             for term in table.segments(raw) { if let key = FlowText.formatMap[term] { formats.insert(key) } }
         }
         let detected = table.detect(clip.title)
-        let parts = table.chunks(clip.title,profile:corpus.languageProfile ?? "en",detected:detected ?? "",pieces:pieces)
+        let parts = table.chunks(clip.title,profile:corpus.languageProfile ?? "en",detected:detected ?? "",pieces:pieces,
+                                 keyLanguage:corpus.keyLanguage ?? "en")
         let title = parts.flatMap{$0}
+        if learning {
+            for (i,word) in pieces.enumerated() where i > 0 && !word.isEmpty && word.allSatisfy(\.isNumber) {
+                let prev = table.stem(pieces[i-1],language:corpus.keyLanguage ?? "en")
+                if title.contains(prev) { documentTerms.insert(prev+" "+word) }
+            }
+        }
         let owner = table.words(clip.channel).filter { table.channels.contains($0) }
         let lines = description.split(separator:"\n").map { $0.trimmingCharacters(in:.whitespaces).lowercased() }
         language = lines.first(where:{ !$0.isEmpty }).map { table.detect(clip.title+"\n"+$0) } ?? detected
@@ -60,12 +74,15 @@ struct FlowFeatures:Sendable {
         let confirmed = Set(tagLists.filter { (2...3).contains($0.count) }.map { $0.joined(separator:" ") })
         let context = Set(title + words + owner + tagLists.flatMap{$0})
         var weighted:[String:Double] = [:]
+        var order:[String] = []
         func add(_ key:String,_ weight:Double) {
             guard !table.never.contains(key),!table.noise.contains(key) else { return }
+            if weighted[key] == nil { order.append(key) }
             weighted[key,default:0] += corpus.weight(key,weight)
         }
-        for key in Set(owner) { add(key,0.6) }
+        for key in owner where weighted[key] == nil { add(key,0.6) }
         documentTerms.formUnion(title)
+        var unclaimed:[String] = []
         for part in parts {
             var covered = Set<Int>()
             for start in part.indices {
@@ -75,33 +92,57 @@ struct FlowFeatures:Sendable {
                     guard Set(part[range]).count == length else { continue }
                     documentTerms.insert(key)
                     if confirmed.contains(key) || table.phrases.contains(key) || corpus.phrase(key) {
+                        plantable.insert(key)
+                        if weighted[key] == nil { order.append(key) }
                         weighted[key] = corpus.weight(key,1.2)
                         covered.formUnion(range)
                     }
                 }
             }
-            for i in part.indices where !covered.contains(i) { add(table.resolve(part[i],context:context),0.5) }
+            for i in part.indices where !covered.contains(i) { unclaimed.append(part[i]) }
         }
+        for word in unclaimed { add(table.resolve(word,context:context),0.5) }
         for word in words { add(table.resolve(word,context:context),0.2) }
         let verified = Set(title + words)
+        if learning { plantable.formUnion(Set(title).intersection(words)) }
         for list in tagLists {
+            if learning {
+                for w in list where tagKeys.count < 6 && !tagKeys.contains(w) { tagKeys.append(w) }
+                plantable.formUnion(verified.intersection(list))
+                if list.count >= 2 && !verified.isDisjoint(with:list) { plantable.insert(list.joined(separator:" ")) }
+            }
             let weight = verified.isDisjoint(with:list) ? 0.10 : 0.65
             let phrase = (2...3).contains(list.count)
             if phrase { add(list.joined(separator:" "),weight) }
             for word in list { add(table.resolve(word,context:context),phrase ? weight/2 : weight) }
         }
-        if let profile = corpus.profiles[clip.channelID],profile.count >= 3 {
-            for (key,w) in profile where weighted[key] == nil { weighted[key] = 0.3*w }
+        if !learning,let profile = corpus.profiles[clip.channelID],profile.count >= 3 {
+            for (key,w) in profile.sortedByWeight where weighted[key] == nil {
+                order.append(key)
+                weighted[key] = 0.3*w
+            }
         }
         documentTerms.formUnion(weighted.keys)
+        if learning {
+            let own = corpus.ids.contains(clip.id) ? 1 : 0
+            for word in order where !word.contains(" ") && corpus.frequency[word,default:0] > own {
+                plantable.insert(word)
+            }
+            let wanted = Set(weighted.keys.map(FlowText.base))
+            spellings = table.spellings(in:clip.title,wanted:wanted,language:corpus.keyLanguage ?? "en")
+            if !tags.isEmpty || !clip.channel.isEmpty {
+                let metadata = (tags+[clip.channel]).joined(separator:" | ")
+                alternateForms = table.spellings(in:metadata,wanted:wanted,language:corpus.keyLanguage ?? "en")
+            }
+        }
         let magnitude = sqrt(weighted.values.reduce(0){$0+$1*$1})
         topics = magnitude > 0 ? weighted.mapValues { $0/magnitude } : [:]
+        topicOrder = magnitude > 0 ? order : []
         let seconds = clip.length.split(separator:":").reduce(0.0) { $0*60+(Double($1) ?? 0) }
         live = clip.live == true || clip.length.uppercased() == "LIVE" ? 1 : 0
         let duration = seconds > 0 ? seconds : (live > 0 ? 3600 : 300)
         let lower = clip.title.lowercased()
-        let fast = table.fast.filter { lower.contains($0) }.count
-        let slow = table.slow.filter { lower.contains($0) }.count
+        let (fast,slow) = table.pacingCounts(lower)
         var pace = clip.short ? 0.85 : 0.5
         if fast > slow { pace = min(0.95,0.6 + Double(fast)/10) }
         if slow > fast { pace = max(0.05,0.4 - Double(slow)/10) }
@@ -122,7 +163,7 @@ struct FlowFeatures:Sendable {
     }
 
     var dominant:String? {
-        topics.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
+        topicOrder.max { topics[$0,default:0] < topics[$1,default:0] }
     }
 }
 
@@ -164,7 +205,11 @@ struct FlowWeights:Codable,Sendable {
                 }
             }
             if strong {
-                for (word,_) in features.topics.sorted(by:{ $0.value > $1.value }).prefix(3) {
+                let ranked = features.sortedTopics.filter { features.plantable.contains($0) }
+                let phrases = ranked.filter { $0.contains(" ") }.prefix(3)
+                let covered = Set(phrases.flatMap { $0.components(separatedBy:" ") })
+                let words = ranked.filter { !$0.contains(" ") && !covered.contains($0) }
+                for word in (Array(phrases)+words).prefix(3) {
                     terms[word] = max(0.05,terms[word] ?? 0)
                 }
             }
@@ -363,6 +408,9 @@ struct FlowProfile:Codable,Sendable {
     var channelScores:[String:Double] = [:]
     var impressions:[String:FlowImpression] = [:]
     var shortSeen:[String:Date] = [:]
+    var suppressedVideos,suppressedChannels:[String:Date]?
+    var rejections:[String:FlowRejection]?
+    var cooledSubjects,staleQueries:[String:Date]?
     var lastPersona:FlowPersona?
     var personaStability:Int?
     var interests:[String] {
@@ -421,6 +469,10 @@ struct FlowProfile:Codable,Sendable {
         if corpus == nil { corpus = FlowCorpus() }
         let priorEvidence = corpus?.evidence
         corpus?.learn(clip,features,event,at:date)
+        if event == .hide {
+            reject(clip,features,now:date,slot:Self.slot(date,calendar:calendar))
+            return
+        }
         if event != .search {
             let current = persona
             personaStability = current == lastPersona ? min(10,(personaStability ?? 0) + 1) : 1
@@ -438,7 +490,8 @@ struct FlowProfile:Codable,Sendable {
         let picks = preferences?.preferred ?? []
         general.update(features,event:event,amount:amount,rate:rate,capacity:300,strong:strong,protected:picks)
         if !clip.short && rate > 0 && event != .search {
-            for (key,share) in features.topics.sortedByWeight.prefix(5) {
+            for key in features.sortedTopics.prefix(5) {
+                let share = features.topics[key,default:0]
                 let topic = FlowText.base(key)
                 guard let e = priorEvidence?[topic],e.videoIds.count >= 3,
                       preferences?.blocked.contains(topic) != true else { continue }
@@ -452,7 +505,7 @@ struct FlowProfile:Codable,Sendable {
         if !clip.short && rate > 0 { timeCounts[i] += 1 }
         if !clip.channelID.isEmpty {
             let prior = channelScores[clip.channelID] ?? 0.5
-            channelScores[clip.channelID] = event == .hide ? max(0.01,prior / 2) : prior * 0.95 + (rate > 0 ? 0.05 : 0)
+            channelScores[clip.channelID] = prior * 0.95 + (rate > 0 ? 0.05 : 0)
             if channelScores.count > 500 {
                 let sorted = channelScores.sorted { $0.value < $1.value }
                 let keep = Set((Array(sorted.prefix(50)) + Array(sorted.suffix(200))).map(\.key))
@@ -485,7 +538,8 @@ struct FlowProfile:Codable,Sendable {
     }
     func rank(_ clips:[Clip],watched:Set<String>,subscribed:Set<String>,date:Date = Date(),calendar:Calendar = .current,
               shortVector:FlowWeights = FlowWeights(),progress:[String:Double] = [:],session:FlowSession? = nil,
-              subject:(String,String)->Void = { _,_ in },trace:((String,Double)->Void)? = nil) -> [Clip] {
+              relevant:Bool = false,inspect:(Clip,FlowFeatures)->Void = { _,_ in },
+              trace:((String,Double)->Void)? = nil) -> [Clip] {
         let bucket = Self.slot(date,calendar:calendar)
         let context = times[bucket]
         let contextWeight = contextWeight(bucket)
@@ -495,14 +549,41 @@ struct FlowProfile:Codable,Sendable {
         let shortsNorm = shortVector.norm
         let currentSession = session.flatMap { $0.isCurrent(at:date) ? $0 : nil }
         var seen = Set<String>()
-        var scored:[(clip:Clip,score:Double,topic:String?,index:Int,age:Double)] = []
+        var scored:[FlowCandidate] = []
+        let viewer = general.terms.filter { $0.value >= 0.03 }
+        let viewerNorm = sqrt(viewer.values.reduce(0){$0+$1*$1})
+        var tagged:[String:Double] = [:]
+        for (key,w) in viewer where key.contains(":") {
+            let base = FlowText.base(key)
+            tagged[base] = max(tagged[base,default:0],w)
+        }
+        let explorer:Double = switch persona {
+        case .explorer: 1
+        case .specialist: 0.3
+        case .initiate: 0
+        default: 0.6
+        }
         func ramp(_ value:Double) -> Double { min(1,max(0,value)) }
-        for (index,clip) in clips.enumerated() where seen.insert(clip.id).inserted {
+        for clip in clips where seen.insert(clip.id).inserted {
+            if excludes(clip,now:date) { continue }
             guard preferences?.blockedChannels.contains(clip.channelID) != true else { continue }
             let features = FlowFeatures(clip,corpus:corpus ?? FlowCorpus())
             if let prefs = preferences, !prefs.blocked.isDisjoint(with:features.topics.keys.map(FlowText.base)) { continue }
-            if let topic = features.dominant { subject(clip.id,topic) }
             let norm = sqrt(features.topics.values.reduce(0) { $0 + $1 * $1 })
+            var unrelated = false
+            if interactions >= 30 && !subscribed.contains(clip.channelID) && channelScores[clip.channelID,default:0] < 0.6 {
+                var dot = 0.0
+                for (key,value) in features.topics {
+                    let fallback = key.contains(":") ? viewer[FlowText.base(key)] : tagged[key]
+                    guard let weight = viewer[key] ?? fallback.map({ $0 * 0.3 }) else { continue }
+                    let s = FlowText.table.specificity(key)
+                    dot += weight * value * s * s
+                }
+                let similarity = dot / max(1e-12,viewerNorm*norm)
+                if relevant && similarity < 0.02 { continue }
+                unrelated = similarity < 0.002
+            }
+            inspect(clip,features)
             var fit = taste.match(features,weightNorm:tasteNorm,featureNorm:norm)
             if clip.short && !shortVector.terms.isEmpty {
                 fit = 0.4 * fit + 0.6 * shortVector.match(features,weightNorm:shortsNorm,featureNorm:norm)
@@ -512,6 +593,16 @@ struct FlowProfile:Codable,Sendable {
             let x = ramp((fit - 0.08) / 0.1)
             let explore = (1 - fit) * (interactions < 30 ? 1 : x*x*(3 - 2*x))
             var score = fit * (0.8 - contextWeight) + time * contextWeight + 0.2 * explore
+            if interactions >= 30 {
+                let top = Set(features.sortedTopics.prefix(4).map(FlowText.base))
+                let probation = top.filter { key in
+                    guard (0.015...0.2).contains(general.terms[key,default:0]),
+                          preferences?.preferred.contains(key) != true else { return false }
+                    guard let e = corpus?.evidence?[key] else { return true }
+                    return e.explicitSignals == 0 && e.watchSignals < 2 && e.videoIds.count < 2 && e.positiveScore < 1.2
+                }
+                if probation.count*2 > top.count { score *= 1 - 0.2 * Double(probation.count) / Double(top.count) }
+            }
             if let corpus,!corpus.affinities.isEmpty {
                 let keys = Set(features.topics.keys.map(FlowText.base)).sorted()
                 var affinity = 0.0
@@ -525,7 +616,8 @@ struct FlowProfile:Codable,Sendable {
             let formats = corpus?.formats ?? [:]
             score += 0.04 * (features.formats.compactMap { formats[$0] }.max() ?? 0)
             if sub {
-                let multiplier = age < 86400 ? 2.0 : age < 259200 ? 1.5 : age < 1209600 ? 1.2 : 1
+                let multiplier = age < 86400 ? 2.0 : age < 259200 ? 1.5 :
+                    (age < 1209600 && (clip.detail.contains("week") || clip.detail.isEmpty) ? 1.2 : 1)
                 score += min(0.3,(clip.short ? 0.225 : 0.15) * multiplier)
             }
             if let channel = channelScores[clip.channelID] {
@@ -542,7 +634,7 @@ struct FlowProfile:Codable,Sendable {
                     } else { score *= 1+min(rate,0.05) }
                 }
             }
-            let ageFactor = Self.ageFactor(age,live:clip.live == true)
+            let ageFactor = clip.detail.contains("day") && clip.live != true ? 1.12 : Self.ageFactor(age,live:clip.live == true)
             score *= (sub || (clip.views ?? 0) >= 5_000_000) ? (1 + ageFactor) / 2 : ageFactor
             if !sub && !preferred { score *= corpus?.categoryFactor(clip.category) ?? 1 }
             score += 0.1 * ramp((fit - 0.5)/0.3) * ramp((abs(general.traits[2] - features.traits[2]) - 0.2)/0.3)
@@ -551,19 +643,27 @@ struct FlowProfile:Codable,Sendable {
                 score *= currentSession.multiplier(for:features.dominant,fit:fit)
             }
             if preferred && interactions < 50 { score += 0.15*(1-Double(interactions)/100) }
-            score *= Self.penalty(fraction,music:clip.flowMusic)
+            score *= Self.penalty(fraction,music:fraction > 0.5 && clip.flowMusic)
+            score *= rejectionPenalty(features,now:date)
             if !sub && interactions >= 80 { score *= fit < 0.05 ? 0.15 : fit < 0.1 ? 0.4 : 1 }
             if let display = impressions[clip.id] {
                 score *= display.penalty(at:date,watched:watched.contains(clip.id),pool:clips.count)
+            }
+            if interactions >= 30,let key = features.dominant.map(FlowText.base) {
+                let e = corpus?.evidence?[key]
+                let a = 1 + Double(e?.positiveSignals ?? 0), b = 1 + Double(e?.negativeSignals ?? 0)
+                let total = a+b
+                score += min(0.08,0.28 * sqrt(a*b/(total*total*(total+1))) * explorer)
             }
             if clip.short,let last = shortSeen[clip.id] {
                 score *= 0.05 + 0.95 * ramp(date.timeIntervalSince(last)/604800)
             }
             trace?(clip.id,score)
-            scored.append((clip,score,features.dominant.map(FlowText.base),index,age))
+            scored.append(FlowCandidate(clip:clip,score:score,topic:features.dominant.map(FlowText.base) ?? "",
+                                        unrelated:unrelated,weights:features.topics))
         }
-        scored.sort { $0.score == $1.score ? $0.index < $1.index : $0.score > $1.score }
-        return FlowDiversity.order(scored.map { FlowCandidate(clip:$0.clip,score:$0.score,topic:$0.topic ?? "") })
+        scored.sort { $0.score > $1.score }
+        return FlowDiversity.order(scored,extraSlots:skips >= 5 ? 1 : 0,dropUnrelated:relevant)
     }
 
     static func ageFactor(_ seconds:Double,live:Bool) -> Double {
@@ -576,12 +676,105 @@ struct FlowProfile:Codable,Sendable {
     }
 }
 
+// NeuroScoring records a topic pair immediately, but a single word has to
+// recur before it can penalize a different video.
+struct FlowRejection:Codable,Sendable,Equatable {
+    var count:Int
+    var lastRejectedAt:Int64
+    func strength(_ now:Date) -> Double {
+        let age = max(0,now.timeIntervalSince1970 - Double(lastRejectedAt)/1000)
+        return Double(count)*pow(0.5,age/2592000)
+    }
+}
+
+extension FlowProfile {
+    private static func sized(_ word:String) -> Bool {
+        if word.utf16.count >= 3 || FlowText.table.short.contains(word) { return true }
+        return word.utf16.count == 2 && word.unicodeScalars.allSatisfy {
+            (0x0e00...0x0eff).contains($0.value) || (0x3040...0x9fff).contains($0.value)
+        }
+    }
+    private static func specific(_ term:String) -> Bool {
+        sized(term) && !FlowText.table.broad.contains(term)
+    }
+    func excludes(_ clip:Clip,now:Date) -> Bool {
+        if suppressedVideos?[clip.id] != nil { return true }
+        if let stamp = suppressedChannels?[clip.channelID] { return now.timeIntervalSince(stamp) < 14*86400 }
+        return false
+    }
+    func rejectionStrength(_ features:FlowFeatures,now:Date) -> Double {
+        guard let rejections,!rejections.isEmpty else { return 0 }
+        let top = features.sortedTopics.prefix(6).map(FlowText.base)
+        var terms = Set(top)
+        for key in top where key.contains(" ") {
+            terms.formUnion(key.components(separatedBy:" ").filter(Self.specific))
+        }
+        var peak = 0.0
+        for (key,signal) in rejections {
+            let word = key.hasPrefix("~")
+            if let bar = key.firstIndex(of:"|") {
+                guard terms.contains(String(key[..<bar])),terms.contains(String(key[key.index(after:bar)...])) else { continue }
+            } else if !terms.contains(word ? String(key.dropFirst()) : key) { continue }
+            let level = signal.strength(now)
+            if !word || level >= 1.5 { peak = max(peak,level) }
+        }
+        return peak
+    }
+    func rejectionPenalty(_ features:FlowFeatures,now:Date) -> Double {
+        let level = rejectionStrength(features,now:now)
+        return level >= 2.5 ? 0.05 : level >= 1.5 ? 0.2 : level >= 0.5 ? 0.5 : 1
+    }
+    mutating func reject(_ clip:Clip,_ f:FlowFeatures,now:Date,slot:Int) {
+        var hidden = suppressedVideos ?? [:]
+        hidden[clip.id] = now
+        suppressedVideos = hidden.strongest(5000)
+        if !clip.channelID.isEmpty {
+            var channels = suppressedChannels ?? [:]
+            channels[clip.channelID] = now
+            if channels.count > 100 { channels = channels.filter { now.timeIntervalSince($0.value) <= 14*86400 } }
+            suppressedChannels = channels
+        }
+        var unique = Set<String>()
+        let top = f.sortedTopics.prefix(4).map(FlowText.base).filter { Self.sized($0) && unique.insert($0).inserted }
+        var keys = Set(top.filter(Self.specific).prefix(2).map { "~"+$0 })
+        if top.count >= 2 { keys.insert(top.prefix(2).sorted().joined(separator:"|")) }
+        for topic in top {
+            for word in topic.components(separatedBy:" ") where Self.specific(word) { keys.insert("~"+word) }
+        }
+        var memory = rejections ?? [:]
+        for key in keys {
+            let left = memory[key]?.strength(now) ?? 0
+            memory[key] = FlowRejection(count:Int(min(1_000_000_000,max(1,left+1)).rounded()),
+                                        lastRejectedAt:Int64(now.timeIntervalSince1970*1000))
+        }
+        memory = memory.filter { $0.value.strength(now) >= 0.5 }
+        if memory.count > 200 {
+            let retained = memory.mapValues(\.lastRejectedAt).strongest(200)
+            memory = memory.filter { retained[$0.key] != nil }
+        }
+        rejections = memory
+        let strength = rejectionStrength(f,now:now)
+        let factor = strength >= 1.5 ? 0.10 : strength >= 0.5 ? 0.25 : 0.50
+        for key in f.topics.keys {
+            let long = min(0.3,general.terms[key,default:0]*factor)
+            let short = min(0.3,recent.terms[key,default:0]*factor)
+            general.terms[key] = long < 0.03 ? nil : long
+            recent.terms[key] = short < 0.03 ? nil : short
+        }
+        if !clip.channelID.isEmpty {
+            channelScores[clip.channelID] = max(0.01,channelScores[clip.channelID,default:0.5]*factor)
+        }
+        times[slot].updateShort(f,rate:-0.25,prune:0.005)
+        interactions += 1
+    }
+}
+
 struct FlowState:Codable,Sendable {
     var home = FlowProfile()
     var shorts = FlowProfile()
     var music:FlowMusic?
     mutating func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = [],date:Date = Date(),calendar:Calendar = .current) {
-        let features = FlowFeatures(clip,description:description,tags:tags,corpus:home.corpus ?? FlowCorpus())
+        let features = FlowFeatures(clip,description:description,tags:tags,corpus:home.corpus ?? FlowCorpus(),learning:true)
         record(event,clip:clip,features:features,date:date,calendar:calendar)
     }
 
@@ -704,7 +897,7 @@ final class FlowEngine {
     func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = []) {
         let now = Date(), lane = origins[clip.id]
         enqueue { state,session in
-            let features = FlowFeatures(clip,description:description,tags:tags,corpus:state.home.corpus ?? FlowCorpus())
+            let features = FlowFeatures(clip,description:description,tags:tags,corpus:state.home.corpus ?? FlowCorpus(),learning:true)
             state.record(event,clip:clip,features:features,date:now)
             if event == .open,let lane,FlowYield.lanes.contains(lane) {
                 state.home.corpus?.lanes.opened[lane,default:0] += 1
@@ -730,8 +923,17 @@ final class FlowEngine {
         if origins.count > 1200 { origins.removeAll() }
         origins.merge(result.page.sources) { _,new in new }
         let plan = result.plan, isShort = result.shorts, now = Date()
-        guard !plan.queries.isEmpty || plan.seed != nil else { return }
-        edit { $0.remember(plan,shorts:isShort,now:now) }
+        let refresh = !isShort && result.depth == 0
+        guard refresh || !plan.queries.isEmpty || plan.seed != nil else { return }
+        edit { profile in
+            profile.remember(plan,shorts:isShort,now:now)
+            if refresh && !profile.home.general.terms.isEmpty {
+                let groups = profile.home.groups()
+                let picks = profile.home.preferences?.preferred ?? []
+                if profile.home.corpus == nil { profile.home.corpus = FlowCorpus() }
+                profile.home.corpus?.refreshChips(groups,preferred:picks,now:now)
+            }
+        }
     }
     func expose(_ id:String) {
         let now = Date(), lane = origins[id]

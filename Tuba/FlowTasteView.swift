@@ -130,7 +130,7 @@ private struct FlowTopicRow:View {
         let active = library.flow.state.home.preferences?.preferred.contains(key) == true
         HStack {
             VStack(alignment:.leading,spacing:4) {
-                Text(key)
+                Text(FlowSpelling.surface(key,forms:library.flow.state.home.corpus?.displayForms ?? [:]))
                 if let share { ProgressView(value:min(1,share)) }
             }
             Spacer()
@@ -189,7 +189,9 @@ private struct FlowInterests:View {
             }
             ForEach(groups.prefix(8)) { group in
                 let labels = group.topics.filter { FlowText.table.specificity($0) >= 0.5 }
-                let name = (labels.isEmpty ? group.topics : labels).prefix(3).joined(separator:" · ")
+                let name = (labels.isEmpty ? group.topics : labels).prefix(3).map {
+                    FlowSpelling.surface($0,forms:p.corpus?.displayForms ?? [:])
+                }.joined(separator:" · ")
                 Section(name.capitalized) {
                     ForEach(group.topics,id:\.self) { FlowTopicRow(topic:$0) }
                 }
@@ -200,11 +202,25 @@ private struct FlowInterests:View {
             } header: { Text("Discovery searches") } footer: {
                 Text(discovery ? "A preview of searches Tuba may use. Their order rotates." : "Preview only. Discovery is off.")
             }
+            let cooled = FlowCooldown(p.cooledSubjects,now:Date())
+            if !cooled.active.isEmpty {
+                Section {
+                    ForEach(cooled.active.map(\.key),id:\.self) { key in
+                        HStack {
+                            Text(FlowSpelling.surface(key,forms:p.corpus?.displayForms ?? [:]))
+                            Spacer()
+                            Button("Undo") { library.flow.edit { $0.home.cooledSubjects?[key] = nil } }
+                        }
+                    }
+                } header: { Text("Marked as repetitive") } footer: {
+                    Text("Home pauses this subject for half a week, then shows at most one video per page until the week ends.")
+                }
+            }
             if !prefs.blocked.isEmpty {
                 Section("Blocked interests") {
                     ForEach(prefs.blocked.sorted(),id:\.self) { key in
                         HStack {
-                            Text(key); Spacer()
+                            Text(FlowSpelling.surface(key,forms:library.flow.state.home.corpus?.displayForms ?? [:])); Spacer()
                             Button("Unblock") { library.flow.edit { $0.home.tastes { $0.blocked.remove(key) } } }
                         }
                     }
@@ -295,6 +311,8 @@ private struct FlowChannels:View {
             Button("Clear memory",role:.destructive) {
                 library.flow.edit { state in
                     state.home.corpus?.profiles = [:]; state.home.corpus?.labels = [:]
+                    state.home.corpus?.channelMemory = [:]
+                    state.home.corpus?.memoryClearedAt = Int64(Date().timeIntervalSince1970*1000)
                     state.home.corpus?.coWatch = [:]; state.home.corpus?.lastStrong = nil
                 }
             }
@@ -309,10 +327,20 @@ private struct FlowMusicView:View {
     @State private var surface = FlowMusic.Surface.quick
     @State private var tracks = [Clip]()
     @State private var collections = [[Clip]]()
+    @State private var taste:FlowMusic.Taste?
+    private let times = ["Weekday morning","Weekday afternoon","Weekday evening","Weekday night",
+                         "Weekend morning","Weekend afternoon","Weekend evening","Weekend night"]
     var body:some View {
         let m = library.flow.state.music ?? FlowMusic()
         List {
             Section("Your listening") {
+                if let taste {
+                    LabeledContent("Profile",value:taste.maturity.replacingOccurrences(of:"_",with:" ").capitalized)
+                    LabeledContent("Artists",value:String(taste.artists.count))
+                    LabeledContent("Tracks",value:String(m.history.count))
+                    LabeledContent("On repeat",value:String(taste.onRepeat))
+                        .accessibilityIdentifier("music-on-repeat")
+                }
                 LabeledContent("Plays",value:String(m.plays))
                 ProgressView(value:m.appetite) { Text("Discovery appetite") }
                 let top = max(0.001,m.genreAffinity.values.max() ?? 1)
@@ -320,18 +348,22 @@ private struct FlowMusicView:View {
                     ProgressView(value:max(0,m.genreAffinity[genre,default:0]/top)) { Text(genre.capitalized) }
                 }
             }
-            Section("Artists") {
-                let artists = m.artists.keys.sorted { m.artists[$0]!.score > m.artists[$1]!.score }
-                ForEach(artists.filter { !m.blocked.contains($0) }.prefix(12),id:\.self) { key in
-                    Menu(m.artists[key]?.display ?? key) {
-                        Button("Less like this") { library.flow.edit { $0.music?.dislike(key,now:Date()) } }
-                        Button("Block artist",role:.destructive) { library.flow.edit { $0.music?.block(key) } }
+            if let taste {
+                Section("Listening rhythm") {
+                    let peak = Double(max(1,taste.rhythm.max() ?? 1))
+                    ForEach(times.indices,id:\.self) { i in
+                        VStack(alignment:.leading,spacing:4) {
+                            LabeledContent(times[i],value:String(taste.rhythm[i]))
+                                .accessibilityIdentifier("music-rhythm-\(i)")
+                            ProgressView(value:Double(taste.rhythm[i]),total:peak)
+                            if !taste.topGenres[i].isEmpty {
+                                Text(taste.topGenres[i].joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
-                ForEach(m.blocked.sorted(),id:\.self) { key in
-                    Button("Unblock \(m.artists[key]?.display ?? key)") { library.flow.edit { $0.music?.blocked.remove(key) } }
-                }
-            }.disabled(library.privateMode)
+                artistSection(m,taste)
+            }
             Section {
                 Picker("Mix",selection:$surface) {
                     ForEach(FlowMusic.Surface.allCases,id:\.self) { Text($0.rawValue).tag($0) }
@@ -351,7 +383,7 @@ private struct FlowMusicView:View {
             }
         }
         .task(id:"\(surface.rawValue)-\(library.flow.revision)-\(library.privateMode)") {
-            guard !library.privateMode else { tracks = []; collections = []; return }
+            guard !library.privateMode else { tracks = []; collections = []; taste = nil; return }
             let mode = surface, hidden = library.data.hidden
             let candidates = library.data.saved + library.data.liked + library.data.history
             let result = await Task.detached {
@@ -362,12 +394,38 @@ private struct FlowMusicView:View {
                 let now = Date()
                 let groups = [m.heavy(now:now),m.rediscover(now:now)] + m.daily(now:now)
                 let sets = groups.map { Array($0.filter { !hidden.contains($0.id) }.prefix(12)) }
-                return (Array(m.mix(items,surface:mode,now:now).prefix(24)),sets)
+                return (Array(m.mix(items,surface:mode,now:now).prefix(24)),sets,m.taste(now:now))
             }.value
-            if !Task.isCancelled { tracks = result.0; collections = result.1 }
+            if !Task.isCancelled { tracks = result.0; collections = result.1; taste = result.2 }
         }
         .oledList()
         .navigationTitle("Music taste")
+    }
+
+    private func artistSection(_ m:FlowMusic,_ taste:FlowMusic.Taste) -> some View {
+        Section("Artists") {
+            ForEach(taste.artists.prefix(12),id:\.self) { key in
+                let name = taste.names[key] ?? key
+                Menu {
+                    if m.artists[key]?.liked != true {
+                        Button("Add to favorites") { library.flow.edit { $0.music?.favourite(key,display:name,enabled:true) } }
+                    } else if m.artists[key]?.plays == 0 {
+                        Button("Remove from favorites") { library.flow.edit { $0.music?.favourite(key,display:name,enabled:false) } }
+                    }
+                    Button("Less like this") { library.flow.edit { $0.music?.dislike(key,now:Date()) } }
+                    Button("Block artist",role:.destructive) { library.flow.edit { $0.music?.block(key) } }
+                } label: {
+                    LabeledContent {
+                        Text("\(m.artists[key]?.plays ?? 0) plays")
+                    } label: {
+                        Label(name,systemImage:m.artists[key]?.liked == true ? "heart.fill" : "music.mic")
+                    }
+                }
+            }
+            ForEach(m.blocked.sorted(),id:\.self) { key in
+                Button("Unblock \(taste.names[key] ?? key)") { library.flow.edit { $0.music?.blocked.remove(key) } }
+            }
+        }.disabled(library.privateMode)
     }
 }
 

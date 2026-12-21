@@ -295,6 +295,161 @@
       "machine learn"
     ]
   },
+  "stems": {
+    "en": {
+      "upgrading": "upgrad",
+      "headphones": "headphon",
+      "guitars": "guitar",
+      "cuisinières": "cuisinièr",
+      "croquetas": "croqueta",
+      "fotografie": "fotografi",
+      "corações": "coraçõ",
+      "häusern": "häusern",
+      "машинами": "машин",
+      "écoles": "école",
+      "videos": "video",
+      "adventures": "adventur",
+      "racing": "race",
+      "8gb": "8gb",
+      "casero": "casero"
+    },
+    "fr": {
+      "upgrading": "upgrading",
+      "headphones": "headphon",
+      "guitars": "guitar",
+      "cuisinières": "cuisinières",
+      "croquetas": "croquet",
+      "fotografie": "fotograf",
+      "corações": "coraçõ",
+      "häusern": "häusern",
+      "машинами": "машин",
+      "écoles": "écol",
+      "videos": "video",
+      "adventures": "adventur",
+      "racing": "racing",
+      "8gb": "8gb",
+      "casero": "casero"
+    },
+    "es": {
+      "upgrading": "upgrading",
+      "headphones": "headphon",
+      "guitars": "guitars",
+      "cuisinières": "cuisinièr",
+      "croquetas": "croquet",
+      "fotografie": "fotografi",
+      "corações": "coraçõ",
+      "häusern": "häusern",
+      "машинами": "машин",
+      "écoles": "ecol",
+      "videos": "video",
+      "adventures": "adventur",
+      "racing": "racing",
+      "8gb": "8gb",
+      "casero": "casero"
+    },
+    "it": {
+      "upgrading": "upgrading",
+      "headphones": "headphones",
+      "guitars": "guitars",
+      "cuisinières": "cuisinières",
+      "croquetas": "croquetas",
+      "fotografie": "fotograf",
+      "corações": "corações",
+      "häusern": "häusern",
+      "машинами": "машин",
+      "écoles": "ècoles",
+      "videos": "video",
+      "adventures": "adventures",
+      "racing": "racing",
+      "8gb": "8gb",
+      "casero": "caser"
+    },
+    "pt": {
+      "upgrading": "upgrading",
+      "headphones": "headphon",
+      "guitars": "guitars",
+      "cuisinières": "cuisinièr",
+      "croquetas": "croquet",
+      "fotografie": "fotografie",
+      "corações": "coraçõ",
+      "häusern": "häusern",
+      "машинами": "машин",
+      "écoles": "écol",
+      "videos": "video",
+      "adventures": "adventur",
+      "racing": "racing",
+      "8gb": "8gb",
+      "casero": "casero"
+    },
+    "de": {
+      "upgrading": "upgrading",
+      "headphones": "headphon",
+      "guitars": "guitar",
+      "cuisinières": "cuisinièr",
+      "croquetas": "croquetas",
+      "fotografie": "fotografi",
+      "corações": "coraçõ",
+      "häusern": "haus",
+      "машинами": "машин",
+      "écoles": "écol",
+      "videos": "video",
+      "adventures": "adventur",
+      "racing": "racing",
+      "8gb": "8gb",
+      "casero": "casero"
+    },
+    "ru": {
+      "upgrading": "upgrad",
+      "headphones": "headphon",
+      "guitars": "guitar",
+      "cuisinières": "cuisinièr",
+      "croquetas": "croqueta",
+      "fotografie": "fotografi",
+      "corações": "coraçõ",
+      "häusern": "häusern",
+      "машинами": "машин",
+      "écoles": "école",
+      "videos": "video",
+      "adventures": "adventur",
+      "racing": "race",
+      "8gb": "8gb",
+      "casero": "casero"
+    },
+    "uk": {
+      "upgrading": "upgrad",
+      "headphones": "headphon",
+      "guitars": "guitar",
+      "cuisinières": "cuisinièr",
+      "croquetas": "croqueta",
+      "fotografie": "fotografi",
+      "corações": "coraçõ",
+      "häusern": "häusern",
+      "машинами": "машинами",
+      "écoles": "école",
+      "videos": "video",
+      "adventures": "adventur",
+      "racing": "race",
+      "8gb": "8gb",
+      "casero": "casero"
+    },
+    "tr": {
+      "upgrading": "upgrading",
+      "headphones": "headphones",
+      "guitars": "guitars",
+      "cuisinières": "cuisinières",
+      "croquetas": "croquetas",
+      "fotografie": "fotografie",
+      "corações": "corações",
+      "häusern": "häusern",
+      "машинами": "машин",
+      "écoles": "écoles",
+      "videos": "video",
+      "adventures": "adventures",
+      "racing": "racing",
+      "8gb": "8gb",
+      "casero": "casero"
+    }
+  },
   "languages": [
     [
       "How to make the best pizza at home",
@@ -1492,7 +1647,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1529,7 +1686,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1566,7 +1725,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1603,7 +1764,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1640,7 +1803,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1679,7 +1844,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1718,7 +1885,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1757,7 +1926,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {},
@@ -1793,7 +1964,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1838,7 +2011,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1876,7 +2051,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -1915,7 +2092,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       "vector": {
         "topics": {
@@ -3217,6 +3396,3409 @@
       ]
     }
   ],
+  "shortPager": [
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-0",
+          "channel": "UC1"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-1",
+          "channel": "UC4"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-2",
+          "channel": "UC7"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-3",
+          "channel": "UC10"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-4",
+          "channel": "UC13"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-5",
+          "channel": "UC16"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-6",
+          "channel": "UC19"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-7",
+          "channel": "UC22"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-8",
+          "channel": "UC25"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-9",
+          "channel": "UC28"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-10",
+          "channel": "UC31"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-11",
+          "channel": "UC34"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-12",
+          "channel": "UC37"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-0-13",
+          "channel": "UC40"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-0-0",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-0-1",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-0-2",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-1-0",
+          "channel": "UC2"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-1-1",
+          "channel": "UC2"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-1-2",
+          "channel": "UC2"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-2-0",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-2-1",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-2-2",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-3-0",
+          "channel": "UC4"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-3-1",
+          "channel": "UC4"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-3-2",
+          "channel": "UC4"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-4-0",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-4-1",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-4-2",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-5-0",
+          "channel": "UC6"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-5-1",
+          "channel": "UC6"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-5-2",
+          "channel": "UC6"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-6-0",
+          "channel": "UC7"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-6-1",
+          "channel": "UC7"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-6-2",
+          "channel": "UC7"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-7-0",
+          "channel": "UC8"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-7-1",
+          "channel": "UC8"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-rss-7-2",
+          "channel": "UC8"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-0",
+          "channel": "UC30"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-1",
+          "channel": "UC35"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-2",
+          "channel": "UC40"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-3",
+          "channel": "UC13"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-4",
+          "channel": "UC18"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-5",
+          "channel": "UC23"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-6",
+          "channel": "UC28"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-7",
+          "channel": "UC33"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-8",
+          "channel": "UC38"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-9",
+          "channel": "UC11"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-10",
+          "channel": "UC16"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-11",
+          "channel": "UC21"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-12",
+          "channel": "UC26"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-0-13",
+          "channel": "UC31"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-0",
+          "channel": "UC31"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-1",
+          "channel": "UC36"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-2",
+          "channel": "UC9"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-3",
+          "channel": "UC14"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-4",
+          "channel": "UC19"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-5",
+          "channel": "UC24"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-6",
+          "channel": "UC29"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-7",
+          "channel": "UC34"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-8",
+          "channel": "UC39"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-9",
+          "channel": "UC12"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-10",
+          "channel": "UC17"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-11",
+          "channel": "UC22"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-12",
+          "channel": "UC27"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-0-13",
+          "channel": "UC32"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-0",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-1",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-2",
+          "channel": "UC4"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-3",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-4",
+          "channel": "UC38"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-5",
+          "channel": "UC1"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-6",
+          "channel": "UC13"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-7",
+          "channel": "UC35"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-8",
+          "channel": "UC23"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-9",
+          "channel": "UC4"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-10",
+          "channel": "UC26"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-11",
+          "channel": "UC8"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-12",
+          "channel": "UC15"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-13",
+          "channel": "UC17"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-1-14",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-0",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-1",
+          "channel": "UC28"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-2",
+          "channel": "UC26"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-3",
+          "channel": "UC29"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-4",
+          "channel": "UC32"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-5",
+          "channel": "UC22"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-6",
+          "channel": "UC23"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-7",
+          "channel": "UC11"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-8",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-9",
+          "channel": "UC28"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-10",
+          "channel": "UC38"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-11",
+          "channel": "UC1"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-12",
+          "channel": "UC20"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-13",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-2-14",
+          "channel": "UC32"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-0",
+          "channel": "UC8"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-1",
+          "channel": "UC23"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-2",
+          "channel": "UC26"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-3",
+          "channel": "UC25"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-4",
+          "channel": "UC13"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-5",
+          "channel": "UC1"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-6",
+          "channel": "UC35"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-7",
+          "channel": "UC8"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-8",
+          "channel": "UC15"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-9",
+          "channel": "UC16"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-10",
+          "channel": "UC11"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-11",
+          "channel": "UC21"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-12",
+          "channel": "UC40"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-13",
+          "channel": "UC34"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-3-14",
+          "channel": "UC12"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC1-0-0",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC1-0-1",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC1-0-2",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC2-0-0",
+          "channel": "UC2"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC2-0-1",
+          "channel": "UC2"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC2-0-2",
+          "channel": "UC2"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC3-0-0",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC3-0-1",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC3-0-2",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC4-0-0",
+          "channel": "UC4"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC4-0-1",
+          "channel": "UC4"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC4-0-2",
+          "channel": "UC4"
+        }
+      ],
+      "ids": [
+        "r-seed-1-0-0",
+        "x-0-0",
+        "d-q0-1-0",
+        "s-rss-1-0",
+        "r-seed-1-0-1",
+        "x-0-1",
+        "d-q0-1-4",
+        "s-rss-2-0",
+        "r-seed-1-0-2",
+        "x-0-2",
+        "d-q0-1-6",
+        "r-seed-1-0-4",
+        "x-0-3",
+        "r-seed-1-0-5",
+        "x-0-5",
+        "x-0-6"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-0",
+          "channel": "UC8"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-1",
+          "channel": "UC11"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-2",
+          "channel": "UC14"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-3",
+          "channel": "UC17"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-4",
+          "channel": "UC20"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-5",
+          "channel": "UC23"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-6",
+          "channel": "UC26"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-7",
+          "channel": "UC29"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-8",
+          "channel": "UC32"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-9",
+          "channel": "UC35"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-10",
+          "channel": "UC38"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-11",
+          "channel": "UC1"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-12",
+          "channel": "UC4"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-1-13",
+          "channel": "UC7"
+        }
+      ],
+      "ids": [
+        "r-seed-1-0-3",
+        "x-0-7",
+        "d-q0-1-1",
+        "s-rss-0-0",
+        "r-seed-1-0-6",
+        "x-0-8",
+        "d-q0-1-2",
+        "s-rss-1-1",
+        "r-seed-1-0-7",
+        "x-0-10",
+        "d-q0-1-3",
+        "r-seed-1-0-8",
+        "x-0-11",
+        "r-seed-1-0-9",
+        "x-0-12",
+        "x-0-13"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "r-seed-1-0-10",
+        "x-0-4",
+        "d-q0-1-5",
+        "s-rss-1-2",
+        "r-seed-1-0-11",
+        "x-0-9",
+        "d-q0-1-7",
+        "s-rss-2-1",
+        "r-seed-1-0-12",
+        "x-1-0",
+        "d-q0-1-8",
+        "r-seed-1-0-13",
+        "x-1-1",
+        "r-seed-2-0-1",
+        "x-1-2",
+        "x-1-3"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-0",
+          "channel": "UC15"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-1",
+          "channel": "UC18"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-2",
+          "channel": "UC21"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-3",
+          "channel": "UC24"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-4",
+          "channel": "UC27"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-5",
+          "channel": "UC30"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-6",
+          "channel": "UC33"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-7",
+          "channel": "UC36"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-8",
+          "channel": "UC39"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-9",
+          "channel": "UC2"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-10",
+          "channel": "UC5"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-11",
+          "channel": "UC8"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-12",
+          "channel": "UC11"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-2-13",
+          "channel": "UC14"
+        }
+      ],
+      "ids": [
+        "r-seed-2-0-0",
+        "x-1-4",
+        "d-q0-1-9",
+        "s-rss-0-1",
+        "r-seed-2-0-2",
+        "x-1-5",
+        "d-q0-1-10",
+        "s-rss-2-2",
+        "r-seed-2-0-3",
+        "x-1-7",
+        "d-q0-1-11",
+        "r-seed-2-0-4",
+        "x-1-8",
+        "r-seed-2-0-5",
+        "x-1-9",
+        "x-1-10"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-0",
+          "channel": "UC31"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-1",
+          "channel": "UC36"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-2",
+          "channel": "UC9"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-3",
+          "channel": "UC14"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-4",
+          "channel": "UC19"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-5",
+          "channel": "UC24"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-6",
+          "channel": "UC29"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-7",
+          "channel": "UC34"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-8",
+          "channel": "UC39"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-9",
+          "channel": "UC12"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-10",
+          "channel": "UC17"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-11",
+          "channel": "UC22"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-12",
+          "channel": "UC27"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-1-13",
+          "channel": "UC32"
+        }
+      ],
+      "ids": [
+        "r-seed-2-0-6",
+        "x-1-6",
+        "d-q0-1-12",
+        "s-rss-0-2",
+        "r-seed-2-0-7",
+        "x-1-12",
+        "d-q0-1-13",
+        "s-rss-4-0",
+        "r-seed-2-0-8",
+        "x-1-13",
+        "d-q0-1-14",
+        "r-seed-2-0-9",
+        "x-2-1",
+        "r-seed-2-0-11",
+        "x-2-2",
+        "x-2-3"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "r-seed-2-0-10",
+        "x-1-11",
+        "d-q0-2-0",
+        "s-rss-3-0",
+        "r-seed-2-0-13",
+        "x-2-0",
+        "d-q0-2-1",
+        "s-rss-4-1",
+        "r-seed-1-1-0",
+        "x-2-5",
+        "d-q0-2-2",
+        "r-seed-1-1-1",
+        "x-2-6",
+        "r-seed-1-1-2",
+        "x-2-8",
+        "x-2-9"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-0",
+          "channel": "UC22"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-1",
+          "channel": "UC25"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-2",
+          "channel": "UC28"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-3",
+          "channel": "UC31"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-4",
+          "channel": "UC34"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-5",
+          "channel": "UC37"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-6",
+          "channel": "UC40"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-7",
+          "channel": "UC3"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-8",
+          "channel": "UC6"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-9",
+          "channel": "UC9"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-10",
+          "channel": "UC12"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-11",
+          "channel": "UC15"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-12",
+          "channel": "UC18"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-3-13",
+          "channel": "UC21"
+        }
+      ],
+      "ids": [
+        "r-seed-2-0-12",
+        "x-2-7",
+        "d-q0-2-3",
+        "s-rss-3-1",
+        "r-seed-1-1-3",
+        "x-2-10",
+        "d-q0-2-4",
+        "s-rss-5-0",
+        "r-seed-1-1-4",
+        "x-2-11",
+        "d-q0-2-5",
+        "r-seed-1-1-5",
+        "x-2-12",
+        "r-seed-1-1-7",
+        "x-3-1",
+        "x-3-2"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-0",
+          "channel": "UC32"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-1",
+          "channel": "UC37"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-2",
+          "channel": "UC10"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-3",
+          "channel": "UC15"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-4",
+          "channel": "UC20"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-5",
+          "channel": "UC25"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-6",
+          "channel": "UC30"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-7",
+          "channel": "UC35"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-8",
+          "channel": "UC40"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-9",
+          "channel": "UC13"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-10",
+          "channel": "UC18"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-11",
+          "channel": "UC23"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-12",
+          "channel": "UC28"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-1-2-13",
+          "channel": "UC33"
+        }
+      ],
+      "ids": [
+        "r-seed-1-1-6",
+        "x-2-4",
+        "d-q0-2-6",
+        "s-rss-3-2",
+        "r-seed-1-1-8",
+        "x-2-13",
+        "d-q0-2-7",
+        "s-rss-4-2",
+        "r-seed-1-1-9",
+        "x-3-0",
+        "d-q0-2-8",
+        "r-seed-1-1-10",
+        "x-3-3",
+        "r-seed-1-1-13",
+        "x-3-4",
+        "x-3-5"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-0",
+          "channel": "UC29"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-1",
+          "channel": "UC32"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-2",
+          "channel": "UC35"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-3",
+          "channel": "UC38"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-4",
+          "channel": "UC1"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-5",
+          "channel": "UC4"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-6",
+          "channel": "UC7"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-7",
+          "channel": "UC10"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-8",
+          "channel": "UC13"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-9",
+          "channel": "UC16"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-10",
+          "channel": "UC19"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-11",
+          "channel": "UC22"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-12",
+          "channel": "UC25"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-4-13",
+          "channel": "UC28"
+        }
+      ],
+      "ids": [
+        "r-seed-1-1-11",
+        "x-3-6",
+        "d-q0-2-9",
+        "s-rss-5-1",
+        "r-seed-1-1-12",
+        "x-3-7",
+        "d-q0-2-10",
+        "s-rss-6-0",
+        "r-seed-1-2-0",
+        "x-3-9",
+        "d-q0-2-11",
+        "r-seed-1-2-1",
+        "x-3-10",
+        "r-seed-1-2-2",
+        "x-3-11",
+        "x-3-12"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "x-3-8",
+        "r-seed-1-2-3",
+        "d-q0-2-12",
+        "s-rss-6-1",
+        "r-seed-1-2-5",
+        "x-3-13",
+        "d-q0-2-13",
+        "s-rss-7-0",
+        "r-seed-1-2-7",
+        "x-4-0",
+        "d-q0-2-14",
+        "r-seed-1-2-8",
+        "x-4-3",
+        "r-seed-1-2-9",
+        "x-4-4",
+        "x-4-5"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-0",
+          "channel": "UC32"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-1",
+          "channel": "UC37"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-2",
+          "channel": "UC10"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-3",
+          "channel": "UC15"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-4",
+          "channel": "UC20"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-5",
+          "channel": "UC25"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-6",
+          "channel": "UC30"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-7",
+          "channel": "UC35"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-8",
+          "channel": "UC40"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-9",
+          "channel": "UC13"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-10",
+          "channel": "UC18"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-11",
+          "channel": "UC23"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-12",
+          "channel": "UC28"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-1-13",
+          "channel": "UC33"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-0",
+          "channel": "UC36"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-1",
+          "channel": "UC39"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-2",
+          "channel": "UC2"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-3",
+          "channel": "UC5"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-4",
+          "channel": "UC8"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-5",
+          "channel": "UC11"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-6",
+          "channel": "UC14"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-7",
+          "channel": "UC17"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-8",
+          "channel": "UC20"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-9",
+          "channel": "UC23"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-10",
+          "channel": "UC26"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-11",
+          "channel": "UC29"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-12",
+          "channel": "UC32"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-5-13",
+          "channel": "UC35"
+        }
+      ],
+      "ids": [
+        "r-seed-1-2-4",
+        "x-4-1",
+        "d-q0-3-0",
+        "s-rss-5-2",
+        "r-seed-1-2-6",
+        "x-4-2",
+        "d-q0-3-1",
+        "s-rss-6-2",
+        "r-seed-1-2-10",
+        "x-4-7",
+        "d-q0-3-2",
+        "r-seed-1-2-12",
+        "x-4-8",
+        "r-seed-1-2-13",
+        "x-4-9",
+        "x-4-10"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "r-seed-1-2-11",
+        "x-4-6",
+        "d-q0-3-3",
+        "s-rss-7-1",
+        "r-seed-2-1-0",
+        "x-4-11",
+        "d-q0-3-4",
+        "s-tab-UC1-0-0",
+        "r-seed-2-1-1",
+        "x-4-13",
+        "d-q0-3-6",
+        "r-seed-2-1-2",
+        "x-5-0",
+        "r-seed-2-1-3",
+        "x-5-1",
+        "x-5-2"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "r-seed-2-1-4",
+        "x-4-12",
+        "d-q0-3-5",
+        "s-rss-7-2",
+        "r-seed-2-1-6",
+        "x-5-3",
+        "d-q0-3-8",
+        "s-tab-UC2-0-0",
+        "r-seed-2-1-7",
+        "x-5-5",
+        "d-q0-3-9",
+        "r-seed-2-1-8",
+        "x-5-6",
+        "r-seed-2-1-9",
+        "x-5-7",
+        "x-5-9"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-0",
+          "channel": "UC33"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-1",
+          "channel": "UC38"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-2",
+          "channel": "UC11"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-3",
+          "channel": "UC16"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-4",
+          "channel": "UC21"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-5",
+          "channel": "UC26"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-6",
+          "channel": "UC31"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-7",
+          "channel": "UC36"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-8",
+          "channel": "UC9"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-9",
+          "channel": "UC14"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-10",
+          "channel": "UC19"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-11",
+          "channel": "UC24"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-12",
+          "channel": "UC29"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-2-2-13",
+          "channel": "UC34"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-0",
+          "channel": "UC3"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-1",
+          "channel": "UC6"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-2",
+          "channel": "UC9"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-3",
+          "channel": "UC12"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-4",
+          "channel": "UC15"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-5",
+          "channel": "UC18"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-6",
+          "channel": "UC21"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-7",
+          "channel": "UC24"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-8",
+          "channel": "UC27"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-9",
+          "channel": "UC30"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-10",
+          "channel": "UC33"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-11",
+          "channel": "UC36"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-12",
+          "channel": "UC39"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-6-13",
+          "channel": "UC2"
+        }
+      ],
+      "ids": [
+        "r-seed-2-1-5",
+        "x-5-4",
+        "d-q0-3-10",
+        "s-tab-UC1-0-1",
+        "r-seed-2-1-10",
+        "x-5-8",
+        "d-q0-3-11",
+        "s-tab-UC2-0-1",
+        "r-seed-2-1-11",
+        "x-5-10",
+        "d-q0-3-12",
+        "r-seed-2-1-12",
+        "x-5-11",
+        "r-seed-2-1-13",
+        "x-5-12",
+        "x-5-13"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-0",
+          "channel": "UC14"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-1",
+          "channel": "UC21"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-2",
+          "channel": "UC19"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-3",
+          "channel": "UC8"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-4",
+          "channel": "UC17"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-5",
+          "channel": "UC38"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-6",
+          "channel": "UC16"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-7",
+          "channel": "UC7"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-8",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-9",
+          "channel": "UC13"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-10",
+          "channel": "UC2"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-11",
+          "channel": "UC29"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-12",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-13",
+          "channel": "UC25"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-4-14",
+          "channel": "UC28"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-0",
+          "channel": "UC39"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-1",
+          "channel": "UC32"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-2",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-3",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-4",
+          "channel": "UC37"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-5",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-6",
+          "channel": "UC12"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-7",
+          "channel": "UC2"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-8",
+          "channel": "UC23"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-9",
+          "channel": "UC32"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-10",
+          "channel": "UC19"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-11",
+          "channel": "UC16"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-12",
+          "channel": "UC35"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-13",
+          "channel": "UC28"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-5-14",
+          "channel": "UC34"
+        }
+      ],
+      "ids": [
+        "r-seed-2-2-0",
+        "x-6-0",
+        "d-q0-3-7",
+        "s-tab-UC1-0-2",
+        "r-seed-2-2-1",
+        "x-6-1",
+        "d-q0-3-13",
+        "s-tab-UC2-0-2",
+        "r-seed-2-2-2",
+        "x-6-2",
+        "d-q0-3-14",
+        "r-seed-2-2-3",
+        "x-6-4",
+        "r-seed-2-2-4",
+        "x-6-5",
+        "x-6-7"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-0",
+          "channel": "UC32"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-1",
+          "channel": "UC37"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-2",
+          "channel": "UC10"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-3",
+          "channel": "UC15"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-4",
+          "channel": "UC20"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-5",
+          "channel": "UC25"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-6",
+          "channel": "UC30"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-7",
+          "channel": "UC35"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-8",
+          "channel": "UC40"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-9",
+          "channel": "UC13"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-10",
+          "channel": "UC18"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-11",
+          "channel": "UC23"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-12",
+          "channel": "UC28"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-0-13",
+          "channel": "UC33"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-0",
+          "channel": "UC10"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-1",
+          "channel": "UC13"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-2",
+          "channel": "UC16"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-3",
+          "channel": "UC19"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-4",
+          "channel": "UC22"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-5",
+          "channel": "UC25"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-6",
+          "channel": "UC28"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-7",
+          "channel": "UC31"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-8",
+          "channel": "UC34"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-9",
+          "channel": "UC37"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-10",
+          "channel": "UC40"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-11",
+          "channel": "UC3"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-12",
+          "channel": "UC6"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-7-13",
+          "channel": "UC9"
+        }
+      ],
+      "ids": [
+        "r-seed-2-2-5",
+        "x-6-3",
+        "d-q0-4-0",
+        "s-tab-UC3-0-0",
+        "r-seed-2-2-6",
+        "x-6-6",
+        "d-q0-4-2",
+        "s-tab-UC4-0-0",
+        "r-seed-2-2-7",
+        "x-6-8",
+        "d-q0-4-3",
+        "r-seed-2-2-8",
+        "x-6-9",
+        "r-seed-2-2-11",
+        "x-6-10",
+        "x-6-12"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "r-seed-2-2-9",
+        "x-6-11",
+        "d-q0-4-1",
+        "s-tab-UC3-0-1",
+        "r-seed-2-2-10",
+        "x-6-13",
+        "d-q0-4-4",
+        "s-tab-UC4-0-1",
+        "r-seed-2-2-12",
+        "x-7-0",
+        "d-q0-4-5",
+        "r-seed-2-2-13",
+        "x-7-1",
+        "r-seed-3-0-0",
+        "x-7-2",
+        "x-7-4"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-0",
+          "channel": "UC17"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-1",
+          "channel": "UC20"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-2",
+          "channel": "UC23"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-3",
+          "channel": "UC26"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-4",
+          "channel": "UC29"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-5",
+          "channel": "UC32"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-6",
+          "channel": "UC35"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-7",
+          "channel": "UC38"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-8",
+          "channel": "UC1"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-9",
+          "channel": "UC4"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-10",
+          "channel": "UC7"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-11",
+          "channel": "UC10"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-12",
+          "channel": "UC13"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-8-13",
+          "channel": "UC16"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC5-0-0",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC5-0-1",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC5-0-2",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC6-0-0",
+          "channel": "UC6"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC6-0-1",
+          "channel": "UC6"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC6-0-2",
+          "channel": "UC6"
+        }
+      ],
+      "ids": [
+        "r-seed-3-0-1",
+        "x-7-3",
+        "d-q0-4-6",
+        "s-tab-UC3-0-2",
+        "r-seed-3-0-2",
+        "x-7-5",
+        "d-q0-4-7",
+        "s-tab-UC4-0-2",
+        "r-seed-3-0-3",
+        "x-7-6",
+        "d-q0-4-8",
+        "r-seed-3-0-4",
+        "x-7-7",
+        "r-seed-3-0-7",
+        "x-7-8",
+        "x-7-10"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-0",
+          "channel": "UC33"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-1",
+          "channel": "UC38"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-2",
+          "channel": "UC11"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-3",
+          "channel": "UC16"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-4",
+          "channel": "UC21"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-5",
+          "channel": "UC26"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-6",
+          "channel": "UC31"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-7",
+          "channel": "UC36"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-8",
+          "channel": "UC9"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-9",
+          "channel": "UC14"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-10",
+          "channel": "UC19"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-11",
+          "channel": "UC24"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-12",
+          "channel": "UC29"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-1-13",
+          "channel": "UC34"
+        }
+      ],
+      "ids": [
+        "r-seed-3-0-5",
+        "x-7-9",
+        "d-q0-4-9",
+        "s-tab-UC5-0-0",
+        "r-seed-3-0-6",
+        "x-7-11",
+        "d-q0-4-10",
+        "s-tab-UC6-0-0",
+        "r-seed-3-0-8",
+        "x-7-13",
+        "d-q0-4-11",
+        "r-seed-3-0-10",
+        "x-8-0",
+        "r-seed-3-0-11",
+        "x-8-1",
+        "x-8-3"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "r-seed-3-0-9",
+        "x-7-12",
+        "d-q0-4-12",
+        "s-tab-UC5-0-1",
+        "r-seed-3-0-12",
+        "x-8-2",
+        "d-q0-4-13",
+        "r-seed-3-0-13",
+        "x-8-4",
+        "d-q0-5-0",
+        "r-seed-3-1-1",
+        "x-8-5",
+        "r-seed-3-1-2",
+        "x-8-6",
+        "x-8-8",
+        "r-seed-3-1-3"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-0",
+          "channel": "UC24"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-1",
+          "channel": "UC27"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-2",
+          "channel": "UC30"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-3",
+          "channel": "UC33"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-4",
+          "channel": "UC36"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-5",
+          "channel": "UC39"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-6",
+          "channel": "UC2"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-7",
+          "channel": "UC5"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-8",
+          "channel": "UC8"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-9",
+          "channel": "UC11"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-10",
+          "channel": "UC14"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-11",
+          "channel": "UC17"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-12",
+          "channel": "UC20"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-9-13",
+          "channel": "UC23"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC7-0-0",
+          "channel": "UC7"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC7-0-1",
+          "channel": "UC7"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC7-0-2",
+          "channel": "UC7"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC8-0-0",
+          "channel": "UC8"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC8-0-1",
+          "channel": "UC8"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC8-0-2",
+          "channel": "UC8"
+        }
+      ],
+      "ids": [
+        "r-seed-3-1-0",
+        "x-8-7",
+        "d-q0-4-14",
+        "s-tab-UC5-0-2",
+        "r-seed-3-1-4",
+        "x-8-9",
+        "d-q0-5-1",
+        "s-tab-UC6-0-1",
+        "r-seed-3-1-5",
+        "x-8-10",
+        "d-q0-5-2",
+        "r-seed-3-1-6",
+        "x-8-11",
+        "r-seed-3-1-7",
+        "x-8-12",
+        "x-8-13"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-0",
+          "channel": "UC34"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-1",
+          "channel": "UC39"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-2",
+          "channel": "UC12"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-3",
+          "channel": "UC17"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-4",
+          "channel": "UC22"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-5",
+          "channel": "UC27"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-6",
+          "channel": "UC32"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-7",
+          "channel": "UC37"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-8",
+          "channel": "UC10"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-9",
+          "channel": "UC15"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-10",
+          "channel": "UC20"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-11",
+          "channel": "UC25"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-12",
+          "channel": "UC30"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-3-2-13",
+          "channel": "UC35"
+        }
+      ],
+      "ids": [
+        "r-seed-3-1-8",
+        "x-9-0",
+        "d-q0-5-3",
+        "s-tab-UC6-0-2",
+        "r-seed-3-1-9",
+        "x-9-2",
+        "d-q0-5-4",
+        "s-tab-UC7-0-0",
+        "r-seed-3-1-10",
+        "x-9-3",
+        "d-q0-5-6",
+        "r-seed-3-1-12",
+        "x-9-4",
+        "r-seed-3-1-13",
+        "x-9-5",
+        "x-9-6"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-0",
+          "channel": "UC31"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-1",
+          "channel": "UC34"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-2",
+          "channel": "UC37"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-3",
+          "channel": "UC40"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-4",
+          "channel": "UC3"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-5",
+          "channel": "UC6"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-6",
+          "channel": "UC9"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-7",
+          "channel": "UC12"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-8",
+          "channel": "UC15"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-9",
+          "channel": "UC18"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-10",
+          "channel": "UC21"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-11",
+          "channel": "UC24"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-12",
+          "channel": "UC27"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-10-13",
+          "channel": "UC30"
+        }
+      ],
+      "ids": [
+        "r-seed-3-1-11",
+        "x-9-1",
+        "d-q0-5-7",
+        "s-tab-UC7-0-1",
+        "r-seed-3-2-0",
+        "x-9-7",
+        "d-q0-5-8",
+        "s-tab-UC8-0-0",
+        "r-seed-3-2-1",
+        "x-9-9",
+        "d-q0-5-9",
+        "r-seed-3-2-2",
+        "x-9-10",
+        "r-seed-3-2-3",
+        "x-9-12",
+        "x-10-0"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC1-1-0",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC1-1-1",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC1-1-2",
+          "channel": "UC1"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC2-1-0",
+          "channel": "UC2"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC2-1-1",
+          "channel": "UC2"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC2-1-2",
+          "channel": "UC2"
+        }
+      ],
+      "ids": [
+        "r-seed-3-2-4",
+        "x-9-8",
+        "d-q0-5-5",
+        "s-tab-UC7-0-2",
+        "r-seed-3-2-6",
+        "x-9-11",
+        "d-q0-5-10",
+        "s-tab-UC1-1-0",
+        "r-seed-3-2-7",
+        "x-9-13",
+        "d-q0-5-11",
+        "r-seed-3-2-8",
+        "x-10-1",
+        "r-seed-3-2-9",
+        "x-10-3",
+        "x-10-4"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-0",
+          "channel": "UC33"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-1",
+          "channel": "UC38"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-2",
+          "channel": "UC11"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-3",
+          "channel": "UC16"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-4",
+          "channel": "UC21"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-5",
+          "channel": "UC26"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-6",
+          "channel": "UC31"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-7",
+          "channel": "UC36"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-8",
+          "channel": "UC9"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-9",
+          "channel": "UC14"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-10",
+          "channel": "UC19"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-11",
+          "channel": "UC24"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-12",
+          "channel": "UC29"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-0-13",
+          "channel": "UC34"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-0",
+          "channel": "UC38"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-1",
+          "channel": "UC1"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-2",
+          "channel": "UC4"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-3",
+          "channel": "UC7"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-4",
+          "channel": "UC10"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-5",
+          "channel": "UC13"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-6",
+          "channel": "UC16"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-7",
+          "channel": "UC19"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-8",
+          "channel": "UC22"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-9",
+          "channel": "UC25"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-10",
+          "channel": "UC28"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-11",
+          "channel": "UC31"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-12",
+          "channel": "UC34"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-11-13",
+          "channel": "UC37"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-0",
+          "channel": "UC17"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-1",
+          "channel": "UC12"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-2",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-3",
+          "channel": "UC4"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-4",
+          "channel": "UC31"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-5",
+          "channel": "UC21"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-6",
+          "channel": "UC9"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-7",
+          "channel": "UC15"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-8",
+          "channel": "UC2"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-9",
+          "channel": "UC17"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-10",
+          "channel": "UC9"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-11",
+          "channel": "UC16"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-12",
+          "channel": "UC29"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-13",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q0-6-14",
+          "channel": "UC20"
+        }
+      ],
+      "ids": [
+        "r-seed-3-2-5",
+        "x-10-2",
+        "d-q0-5-12",
+        "s-tab-UC8-0-1",
+        "r-seed-3-2-10",
+        "x-10-5",
+        "d-q0-5-13",
+        "s-tab-UC1-1-1",
+        "r-seed-3-2-11",
+        "x-10-6",
+        "d-q0-5-14",
+        "r-seed-3-2-12",
+        "x-10-7",
+        "r-seed-4-0-0",
+        "x-10-8",
+        "x-10-9"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "r-seed-3-2-13",
+        "x-10-10",
+        "d-q0-6-0",
+        "s-tab-UC8-0-2",
+        "r-seed-4-0-1",
+        "x-10-11",
+        "d-q0-6-1",
+        "s-tab-UC1-1-2",
+        "r-seed-4-0-2",
+        "x-10-12",
+        "d-q0-6-2",
+        "r-seed-4-0-3",
+        "x-11-2",
+        "r-seed-4-0-5",
+        "x-11-3",
+        "x-11-4"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-0",
+          "channel": "UC34"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-1",
+          "channel": "UC39"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-2",
+          "channel": "UC12"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-3",
+          "channel": "UC17"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-4",
+          "channel": "UC22"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-5",
+          "channel": "UC27"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-6",
+          "channel": "UC32"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-7",
+          "channel": "UC37"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-8",
+          "channel": "UC10"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-9",
+          "channel": "UC15"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-10",
+          "channel": "UC20"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-11",
+          "channel": "UC25"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-12",
+          "channel": "UC30"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-1-13",
+          "channel": "UC35"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC3-1-0",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC3-1-1",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC3-1-2",
+          "channel": "UC3"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC4-1-0",
+          "channel": "UC4"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC4-1-1",
+          "channel": "UC4"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC4-1-2",
+          "channel": "UC4"
+        }
+      ],
+      "ids": [
+        "r-seed-4-0-4",
+        "x-10-13",
+        "d-q0-6-3",
+        "s-tab-UC2-1-0",
+        "r-seed-4-0-6",
+        "x-11-0",
+        "d-q0-6-6",
+        "s-tab-UC3-1-0",
+        "r-seed-4-0-7",
+        "x-11-1",
+        "d-q0-6-7",
+        "r-seed-4-0-9",
+        "x-11-5",
+        "r-seed-4-0-10",
+        "x-11-6",
+        "x-11-8"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-0",
+          "channel": "UC5"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-1",
+          "channel": "UC8"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-2",
+          "channel": "UC11"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-3",
+          "channel": "UC14"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-4",
+          "channel": "UC17"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-5",
+          "channel": "UC20"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-6",
+          "channel": "UC23"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-7",
+          "channel": "UC26"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-8",
+          "channel": "UC29"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-9",
+          "channel": "UC32"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-10",
+          "channel": "UC35"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-11",
+          "channel": "UC38"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-12",
+          "channel": "UC1"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-12-13",
+          "channel": "UC4"
+        }
+      ],
+      "ids": [
+        "r-seed-4-0-8",
+        "x-11-7",
+        "d-q0-6-4",
+        "s-tab-UC2-1-1",
+        "r-seed-4-0-11",
+        "x-11-9",
+        "d-q0-6-5",
+        "s-tab-UC3-1-1",
+        "r-seed-4-0-12",
+        "x-11-10",
+        "d-q0-6-9",
+        "r-seed-4-0-13",
+        "x-11-13",
+        "r-seed-4-1-1",
+        "x-12-0",
+        "x-12-1"
+      ]
+    },
+    {
+      "offers": [],
+      "ids": [
+        "r-seed-4-1-0",
+        "x-11-11",
+        "d-q0-6-8",
+        "s-tab-UC3-1-2",
+        "r-seed-4-1-2",
+        "x-12-2",
+        "d-q0-6-10",
+        "s-tab-UC4-1-0",
+        "r-seed-4-1-3",
+        "x-12-3",
+        "d-q0-6-11",
+        "r-seed-4-1-4",
+        "x-12-5",
+        "r-seed-4-1-5",
+        "x-12-6",
+        "x-12-7"
+      ]
+    },
+    {
+      "offers": [
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-0",
+          "channel": "UC35"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-1",
+          "channel": "UC40"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-2",
+          "channel": "UC13"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-3",
+          "channel": "UC18"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-4",
+          "channel": "UC23"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-5",
+          "channel": "UC28"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-6",
+          "channel": "UC33"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-7",
+          "channel": "UC38"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-8",
+          "channel": "UC11"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-9",
+          "channel": "UC16"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-10",
+          "channel": "UC21"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-11",
+          "channel": "UC26"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-12",
+          "channel": "UC31"
+        },
+        {
+          "lane": "RELATED",
+          "id": "r-seed-4-2-13",
+          "channel": "UC36"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-0",
+          "channel": "UC12"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-1",
+          "channel": "UC15"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-2",
+          "channel": "UC18"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-3",
+          "channel": "UC21"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-4",
+          "channel": "UC24"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-5",
+          "channel": "UC27"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-6",
+          "channel": "UC30"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-7",
+          "channel": "UC33"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-8",
+          "channel": "UC36"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-9",
+          "channel": "UC39"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-10",
+          "channel": "UC2"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-11",
+          "channel": "UC5"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-12",
+          "channel": "UC8"
+        },
+        {
+          "lane": "EXPLORE",
+          "id": "x-13-13",
+          "channel": "UC11"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-0",
+          "channel": "UC3"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-1",
+          "channel": "UC31"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-2",
+          "channel": "UC28"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-3",
+          "channel": "UC2"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-4",
+          "channel": "UC21"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-5",
+          "channel": "UC15"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-6",
+          "channel": "UC12"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-7",
+          "channel": "UC13"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-8",
+          "channel": "UC5"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-9",
+          "channel": "UC34"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-10",
+          "channel": "UC5"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-11",
+          "channel": "UC17"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-12",
+          "channel": "UC11"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-13",
+          "channel": "UC2"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-1-14",
+          "channel": "UC3"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-0",
+          "channel": "UC2"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-1",
+          "channel": "UC25"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-2",
+          "channel": "UC19"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-3",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-4",
+          "channel": "UC2"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-5",
+          "channel": "UC9"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-6",
+          "channel": "UC31"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-7",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-8",
+          "channel": "UC25"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-9",
+          "channel": "UC30"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-10",
+          "channel": "UC7"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-11",
+          "channel": "UC24"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-12",
+          "channel": "UC27"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-13",
+          "channel": "UC38"
+        },
+        {
+          "lane": "DISCOVERY",
+          "id": "d-q1-2-14",
+          "channel": "UC8"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC5-1-0",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC5-1-1",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC5-1-2",
+          "channel": "UC5"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC6-1-0",
+          "channel": "UC6"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC6-1-1",
+          "channel": "UC6"
+        },
+        {
+          "lane": "SUBSCRIPTIONS",
+          "id": "s-tab-UC6-1-2",
+          "channel": "UC6"
+        }
+      ],
+      "ids": [
+        "r-seed-4-1-6",
+        "x-11-12",
+        "d-q0-6-12",
+        "s-tab-UC2-1-2",
+        "r-seed-4-1-7",
+        "x-12-4",
+        "d-q0-6-13",
+        "s-tab-UC4-1-1",
+        "r-seed-4-1-8",
+        "x-12-10",
+        "d-q0-6-14",
+        "r-seed-4-1-9",
+        "x-12-11",
+        "r-seed-4-1-11",
+        "x-12-12",
+        "x-13-0"
+      ]
+    }
+  ],
   "lanes": [
     {
       "size": 0,
@@ -3742,7 +7324,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "b",
@@ -3763,7 +7347,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "c",
@@ -3784,7 +7370,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "d",
@@ -3805,7 +7393,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "e",
@@ -3826,7 +7416,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "f",
@@ -3847,7 +7439,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "g",
@@ -3868,7 +7462,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "h",
@@ -3889,7 +7485,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "i",
@@ -3913,7 +7511,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "j",
@@ -3934,7 +7534,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "k",
@@ -3955,7 +7557,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       },
       {
         "id": "l",
@@ -3976,7 +7580,9 @@
         "isUpcoming": false,
         "channelThumbnailUrl": "",
         "channelThumbnailUrls": [],
-        "isMembersOnly": false
+        "isMembersOnly": false,
+        "isVerifiedChannel": false,
+        "badges": []
       }
     ],
     "order": [
@@ -4338,38 +7944,38 @@
   ],
   "radio": [
     [
-      "song0",
-      "song2",
-      "song4",
-      "song5",
-      "song3",
-      "song1",
-      "song6"
+      "song0000000",
+      "song0000002",
+      "song0000004",
+      "song0000005",
+      "song0000003",
+      "song0000001",
+      "song0000006"
     ],
     [
-      "song0",
-      "song4",
-      "song2",
-      "song6",
-      "song5",
-      "song3",
-      "song1"
+      "song0000000",
+      "song0000004",
+      "song0000002",
+      "song0000006",
+      "song0000005",
+      "song0000003",
+      "song0000001"
     ],
     [
-      "song4",
-      "song6",
-      "song0",
-      "song2",
-      "song3",
-      "song5",
-      "song1"
+      "song0000004",
+      "song0000006",
+      "song0000000",
+      "song0000002",
+      "song0000003",
+      "song0000005",
+      "song0000001"
     ]
   ],
   "daily": [
     [
-      "song0",
-      "song1",
-      "song3"
+      "song0000000",
+      "song0000001",
+      "song0000003"
     ]
   ],
   "graph": {
@@ -4377,11 +7983,109 @@
     "A|C": 2.0
   },
   "heavy": [
-    "song0",
-    "song3",
-    "song2",
-    "song1"
+    "song0000000",
+    "song0000003",
+    "song0000002",
+    "song0000001"
   ],
+  "musicBackup": "{\"schemaVersion\":1,\"artistAffinity\":{\"A\":{\"plays\":4,\"score\":0.6161438340260431,\"lastPlayed\":1767617850000,\"liked\":false,\"display\":\"A\"},\"B\":{\"plays\":1,\"score\":0.27718124999999993,\"lastPlayed\":1767617490000,\"liked\":false,\"display\":\"B\"},\"C\":{\"plays\":1,\"score\":0.27718124999999993,\"lastPlayed\":1767617760000,\"liked\":false,\"display\":\"C\"},\"UCNew\":{\"plays\":0,\"score\":0.8,\"lastPlayed\":0,\"liked\":true,\"display\":\"New artist\"}},\"genreAffinity\":{\"Jazz\":0.47799375,\"Soul\":0.27749999999999997},\"trackPlays\":{\"song0000000\":[1767617400000,1767617670000,1767617850000],\"song0000003\":[1767617760000],\"song0000002\":[1767617580000],\"song0000001\":[1767617490000]},\"trackMeta\":{\"song0000000\":{\"title\":\"song0000000\",\"artist\":\"A\",\"artistKey\":\"A\",\"thumbnail\":\"\"},\"song0000003\":{\"title\":\"song0000003\",\"artist\":\"C\",\"artistKey\":\"C\",\"thumbnail\":\"\"},\"song0000002\":{\"title\":\"song0000002\",\"artist\":\"A\",\"artistKey\":\"A\",\"thumbnail\":\"\"},\"song0000001\":{\"title\":\"song0000001\",\"artist\":\"B\",\"artistKey\":\"B\",\"thumbnail\":\"\"}},\"recentRotation\":{\"A\":0.8214937499999999,\"B\":0.35,\"C\":0.35},\"artistCooc\":{\"A|B\":2.0,\"A|C\":2.0},\"artistRelated\":{\"A\":[\"B\",\"D\"]},\"timeBuckets\":{\"WeekdayAfternoon\":{\"Jazz\":4.0,\"Soul\":2.0}},\"seenArtists\":[\"A\",\"B\",\"C\"],\"dislikedArtists\":{},\"blockedArtists\":[],\"discoveryAppetite\":0.3841886687039999,\"totalPlays\":6,\"lastRotationDecay\":1767617400000,\"backfilled\":true}",
+  "musicTaste": {
+    "topArtists": [
+      {
+        "key": "UCNew",
+        "name": "New artist",
+        "score": 0.8,
+        "plays": 0,
+        "liked": true,
+        "idKeyed": true
+      },
+      {
+        "key": "A",
+        "name": "A",
+        "score": 0.6161438340260431,
+        "plays": 4,
+        "liked": false,
+        "idKeyed": true
+      },
+      {
+        "key": "B",
+        "name": "B",
+        "score": 0.27718124999999993,
+        "plays": 1,
+        "liked": false,
+        "idKeyed": true
+      },
+      {
+        "key": "C",
+        "name": "C",
+        "score": 0.27718124999999993,
+        "plays": 1,
+        "liked": false,
+        "idKeyed": true
+      }
+    ],
+    "topGenres": [
+      {
+        "first": "Jazz",
+        "second": 0.47799375
+      },
+      {
+        "first": "Soul",
+        "second": 0.27749999999999997
+      }
+    ],
+    "discoveryAppetite": 0.3841886687039999,
+    "totalPlays": 6,
+    "distinctArtists": 4,
+    "trackedTracks": 4,
+    "onRepeatCount": 4,
+    "maturity": "cold_start",
+    "timeOfDay": [
+      {
+        "bucket": "WEEKDAY_MORNING",
+        "plays": 0,
+        "topGenres": []
+      },
+      {
+        "bucket": "WEEKDAY_AFTERNOON",
+        "plays": 6,
+        "topGenres": [
+          "Jazz",
+          "Soul"
+        ]
+      },
+      {
+        "bucket": "WEEKDAY_EVENING",
+        "plays": 0,
+        "topGenres": []
+      },
+      {
+        "bucket": "WEEKDAY_NIGHT",
+        "plays": 0,
+        "topGenres": []
+      },
+      {
+        "bucket": "WEEKEND_MORNING",
+        "plays": 0,
+        "topGenres": []
+      },
+      {
+        "bucket": "WEEKEND_AFTERNOON",
+        "plays": 0,
+        "topGenres": []
+      },
+      {
+        "bucket": "WEEKEND_EVENING",
+        "plays": 0,
+        "topGenres": []
+      },
+      {
+        "bucket": "WEEKEND_NIGHT",
+        "plays": 0,
+        "topGenres": []
+      }
+    ]
+  },
   "live": [
     0.9997027407516725,
     0.9672794385702583,
@@ -4441,5 +8145,289 @@
     [
       "chess"
     ]
+  ],
+  "chipTrace": [
+    {
+      "set": {
+        "masses": {
+          "theme:music": 0.7,
+          "chess": 0.2,
+          "basketball": 0.1
+        },
+        "computedAt": 1767618000000
+      },
+      "chips": [
+        {
+          "representative": "theme:music",
+          "label": "Piano",
+          "topics": [
+            "piano",
+            "piano lesson",
+            "guitar",
+            "guitar blues"
+          ],
+          "category": "music",
+          "parts": [
+            {
+              "representative": "piano",
+              "label": "Piano",
+              "topics": [
+                "piano",
+                "piano lesson"
+              ],
+              "parts": [],
+              "clusters": [
+                "piano"
+              ]
+            },
+            {
+              "representative": "guitar",
+              "label": "Guitar",
+              "topics": [
+                "guitar",
+                "guitar blues"
+              ],
+              "parts": [],
+              "clusters": [
+                "guitar"
+              ]
+            }
+          ],
+          "clusters": [
+            "piano",
+            "guitar"
+          ]
+        },
+        {
+          "representative": "chess",
+          "label": "Chess",
+          "topics": [
+            "chess",
+            "chess opening"
+          ],
+          "parts": [],
+          "clusters": [
+            "chess"
+          ]
+        },
+        {
+          "representative": "basketball",
+          "label": "Basketball",
+          "topics": [
+            "basketball",
+            "basketball drills"
+          ],
+          "parts": [],
+          "clusters": [
+            "basketball"
+          ]
+        }
+      ]
+    },
+    {
+      "set": {
+        "masses": {
+          "theme:music": 0.7,
+          "chess": 0.2,
+          "basketball": 0.1
+        },
+        "computedAt": 1767618000000
+      },
+      "chips": [
+        {
+          "representative": "theme:music",
+          "label": "Piano",
+          "topics": [
+            "piano",
+            "piano lesson",
+            "guitar",
+            "guitar blues"
+          ],
+          "category": "music",
+          "parts": [
+            {
+              "representative": "piano",
+              "label": "Piano",
+              "topics": [
+                "piano",
+                "piano lesson"
+              ],
+              "parts": [],
+              "clusters": [
+                "piano"
+              ]
+            },
+            {
+              "representative": "guitar",
+              "label": "Guitar",
+              "topics": [
+                "guitar",
+                "guitar blues"
+              ],
+              "parts": [],
+              "clusters": [
+                "guitar"
+              ]
+            }
+          ],
+          "clusters": [
+            "piano",
+            "guitar"
+          ]
+        },
+        {
+          "representative": "chess",
+          "label": "Chess",
+          "topics": [
+            "chess",
+            "chess opening"
+          ],
+          "parts": [],
+          "clusters": [
+            "chess"
+          ]
+        },
+        {
+          "representative": "basketball",
+          "label": "Basketball",
+          "topics": [
+            "basketball",
+            "basketball drills"
+          ],
+          "parts": [],
+          "clusters": [
+            "basketball"
+          ]
+        }
+      ]
+    },
+    {
+      "set": {
+        "masses": {
+          "theme:music": 1.1,
+          "chess": 0.2
+        },
+        "computedAt": 1767625200000
+      },
+      "chips": [
+        {
+          "representative": "theme:music",
+          "label": "Piano",
+          "topics": [
+            "piano",
+            "piano lesson",
+            "guitar",
+            "guitar blues"
+          ],
+          "category": "music",
+          "parts": [
+            {
+              "representative": "piano",
+              "label": "Piano",
+              "topics": [
+                "piano",
+                "piano lesson"
+              ],
+              "parts": [],
+              "clusters": [
+                "piano"
+              ]
+            },
+            {
+              "representative": "guitar",
+              "label": "Guitar",
+              "topics": [
+                "guitar",
+                "guitar blues"
+              ],
+              "parts": [],
+              "clusters": [
+                "guitar"
+              ]
+            }
+          ],
+          "clusters": [
+            "piano",
+            "guitar"
+          ]
+        },
+        {
+          "representative": "chess",
+          "label": "Chess",
+          "topics": [
+            "chess",
+            "chess opening"
+          ],
+          "parts": [],
+          "clusters": [
+            "chess"
+          ]
+        }
+      ]
+    },
+    {
+      "set": {
+        "masses": {
+          "theme:music": 1.1,
+          "chess": 0.2
+        },
+        "computedAt": 1767711600000
+      },
+      "chips": [
+        {
+          "representative": "theme:music",
+          "label": "Piano",
+          "topics": [
+            "piano",
+            "piano lesson",
+            "guitar",
+            "guitar blues"
+          ],
+          "category": "music",
+          "parts": [
+            {
+              "representative": "piano",
+              "label": "Piano",
+              "topics": [
+                "piano",
+                "piano lesson"
+              ],
+              "parts": [],
+              "clusters": [
+                "piano"
+              ]
+            },
+            {
+              "representative": "guitar",
+              "label": "Guitar",
+              "topics": [
+                "guitar",
+                "guitar blues"
+              ],
+              "parts": [],
+              "clusters": [
+                "guitar"
+              ]
+            }
+          ],
+          "clusters": [
+            "piano",
+            "guitar"
+          ]
+        },
+        {
+          "representative": "chess",
+          "label": "Chess",
+          "topics": [
+            "chess",
+            "chess opening"
+          ],
+          "parts": [],
+          "clusters": [
+            "chess"
+          ]
+        }
+      ]
+    }
   ]
 }
