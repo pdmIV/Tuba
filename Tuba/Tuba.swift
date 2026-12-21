@@ -29,7 +29,7 @@ struct TubaApp: App {
                     if account.connected && account.channel == nil && !account.busy { await account.refresh() }
                 }
                 .onChange(of: player.library.privateMode) { _, _ in player.historyModeChanged() }
-                .onChange(of: scene) { _, phase in if phase != .active { player.endBoost(); player.savePosition() } }
+                .onChange(of: scene) { _, phase in if phase != .active { player.endBoost(); player.savePosition(); player.library.flush() } }
         }
     }
 }
@@ -54,27 +54,42 @@ struct RootView: View {
     @State private var tab = 0
     @State private var homePath = NavigationPath()
     @State private var showHeader = true
+    @State private var homeReturn = 0
     @State private var search = false
     @AppStorage("directShorts") private var directShorts = false
     @State private var settings = false
     var body: some View {
         @Bindable var p = p
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get:{ tab },set:{ selected in
+            if selected == 0 && tab == 0 {
+                search = false
+                homePath = NavigationPath()
+                showHeader = true
+                homeReturn += 1
+            }
+            tab = selected
+        })) {
             Tab("Home", systemImage: "house.fill", value: 0) {
                 NavigationStack(path:$homePath) {
-                    Browsing(feed:.home,headerVisibility:{ visible in
+                    Browsing(feed:.home,homeReturn:homeReturn,headerVisibility:{ visible in
                         if visible != showHeader { withAnimation(.easeOut(duration:0.18)) { showHeader = visible } }
                     })
-                        .navigationTitle("Tuba")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar(showHeader ? .visible : .hidden,for:.navigationBar)
+                        .toolbar(.hidden,for:.navigationBar)
                         .navigationDestination(isPresented:$search) { SearchView() }
-                        .toolbar {
-                            ToolbarItem(placement:.topBarTrailing) {
-                                Button("Search",systemImage:"magnifyingglass") { search = true }
-                            }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("Settings", systemImage: "gearshape") { settings = true }
+                        // Overlay keeps the scroll view's safe area fixed as the header hides.
+                        .overlay(alignment:.top) {
+                            if showHeader {
+                                ZStack {
+                                    Text("Tuba").font(.headline)
+                                    HStack(spacing:10) {
+                                        Spacer()
+                                        Button("Search",systemImage:"magnifyingglass") { search = true }
+                                        Button("Settings",systemImage:"gearshape") { settings = true }
+                                    }.labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
+                                }
+                                .frame(height:56).padding(.horizontal)
+                                .background(.bar)
+                                .transition(.move(edge:.top).combined(with:.opacity))
                             }
                         }
                 }.modifier(LegacyMiniPlayerInset())
@@ -92,7 +107,7 @@ struct RootView: View {
             }
         }
         .phoneRotation(p)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabBarMinimizeBehavior(tab == 0 ? .never : .onScrollDown)
         .modifier(PlayerAccessory())
         .fullScreenCover(item:$p.shortSession,onDismiss:{
             if p.inShorts {

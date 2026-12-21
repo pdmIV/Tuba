@@ -77,7 +77,7 @@ struct UnwatchedBadge: View {
     @Environment(Library.self) private var library
     let clip:Clip
     var body:some View {
-        if !library.privateMode && !library.data.seen(clip.id) && !account.importedIDs.contains(clip.id) && clip != .sample {
+        if WatchIndex(library.data,imported:account.importedIDs).showsNew(clip,paused:library.privateMode) {
             Text("New").font(.system(size:11,weight:.bold))
                 .foregroundStyle(.black).padding(.horizontal,6).padding(.vertical,3)
                 .background(.white,in:.rect(cornerRadius:5))

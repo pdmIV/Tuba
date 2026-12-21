@@ -139,6 +139,7 @@ final class YouTubeAccount {
     private(set) var connected = false
     private(set) var canWrite = UserDefaults.standard.bool(forKey:"youtubeWriteGrant")
     private(set) var sessionID = UUID()
+    @ObservationIgnored var historyRestore:Task<Void,Never>?
     var imported = [WatchRecord]()
     var importedIDs = Set<String>()
     var feedID = UUID()
@@ -169,7 +170,7 @@ final class YouTubeAccount {
 
     init() {
         if !client.isEmpty { connected = (try? RefreshKey.read(client)) != nil }
-        if connected { Task { await restoreImport() } }
+        if connected { historyRestore = Task { await restoreImport() } }
     }
     private func exchange(_ fields:[String:String]) async throws {
         var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/token")!,timeoutInterval:20)

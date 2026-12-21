@@ -199,6 +199,24 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout:6))
     }
 
+    @MainActor func testReturnHomeAndRefresh() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-long-home"]
+        app.launch()
+        let first = app.buttons["Play Movie 0"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout:15))
+        app.swipeUp()
+        app.swipeUp()
+        XCTAssertFalse(first.exists && first.isHittable)
+        let home = app.buttons["Home"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout:6))
+        home.doubleTap()
+        XCTAssertTrue(first.waitForExistence(timeout:8))
+        XCTAssertTrue(first.isHittable)
+        app.swipeDown()
+        XCTAssertTrue(app.buttons["Play Refreshed 0"].firstMatch.waitForExistence(timeout:8))
+    }
+
     @MainActor func testWatchRotation() throws {
         let app = XCUIApplication()
         XCUIDevice.shared.orientation = .portrait

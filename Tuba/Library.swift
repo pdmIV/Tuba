@@ -56,7 +56,8 @@ final class Library {
     let flow:FlowEngine
     private let container: ModelContainer?
     private let shelf: Shelf
-    var data = LibraryData() { didSet { save() } }
+    @ObservationIgnored private var pendingSave:Task<Void,Never>?
+    var data = LibraryData() { didSet { scheduleSave() } }
     var warning: String?
     var privateMode = UserDefaults.standard.bool(forKey: "private") {
         didSet { UserDefaults.standard.set(privateMode, forKey: "private") }
@@ -68,7 +69,8 @@ final class Library {
             let existing = try container.mainContext.fetch(FetchDescriptor<Shelf>()).first
             let current = existing ?? Shelf()
             if existing == nil { container.mainContext.insert(current) }
-            let state = current.snapshot.isEmpty ? LibraryData() : try JSONDecoder().decode(LibraryData.self, from: current.snapshot)
+            var state = current.snapshot.isEmpty ? LibraryData() : try JSONDecoder().decode(LibraryData.self, from: current.snapshot)
+            if state.watchedIDs == nil { state.watchedIDs = Set(state.history.map(\.id)) }
             self.container = container
             self.shelf = current
             self.data = state
@@ -78,10 +80,33 @@ final class Library {
             warning = "Library unavailable. Changes are temporary until storage is restored."
         }
     }
-    func save() {
+    // Playback can update several fields in one turn. Encode a single snapshot
+    // off the UI thread, keeping SwiftData access on its main context.
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled,let self else { return }
+            let snapshot = self.data
+            let bytes = await Task.detached(priority:.utility) {
+                try? JSONEncoder().encode(snapshot)
+            }.value
+            guard !Task.isCancelled else { return }
+            self.pendingSave = nil
+            self.store(bytes)
+        }
+    }
+    func flush() {
+        guard let pendingSave else { return }
+        pendingSave.cancel()
+        self.pendingSave = nil
+        store(try? JSONEncoder().encode(data))
+    }
+    private func store(_ bytes:Data?) {
         guard let context = container?.mainContext else { return }
+        guard let bytes else { warning = "Couldn’t encode your library."; return }
         do {
-            shelf.snapshot = try JSONEncoder().encode(data)
+            shelf.snapshot = bytes
             try context.save()
         } catch { warning = "Couldn’t save your library. Check device storage." }
     }

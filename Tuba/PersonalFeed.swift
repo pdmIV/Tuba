@@ -1,6 +1,47 @@
 import Foundation
 
+// Keep the Takeout index separate. A large import should cost one lookup per
+// candidate, never a copy of the entire history for each page or badge.
+struct WatchIndex:Sendable {
+    let local:Set<String>
+    let imported:Set<String>
+
+    init(_ library:LibraryData, imported:Set<String>) {
+        self.local = library.watchedIDs ?? Set(library.history.map(\.id))
+        self.imported = imported
+    }
+
+    func seen(_ id:String) -> Bool { local.contains(id) || imported.contains(id) }
+
+    func showsNew(_ clip:Clip,paused:Bool) -> Bool {
+        !paused && clip != .sample && !seen(clip.id)
+    }
+
+    func allows(_ id:String,personal:Bool) -> Bool { !personal || !seen(id) }
+}
+
+struct FeedWindow {
+    var page = Page()
+    var channels:[FeedChannel] = []
+    var notice:String?
+
+    // Commit rows and pagination together. A failed refresh must not consume
+    // channel seeds or invalidate the previous continuation.
+    mutating func commit(_ incoming:FeedWindow,more:Bool,hasVisibleRows:Bool) -> Bool {
+        if !more && incoming.page.clips.isEmpty && hasVisibleRows { return false }
+        var next = incoming
+        if more {
+            var ids = Set(page.clips.map(\.id))
+            next.page.clips = page.clips + incoming.page.clips.filter { ids.insert($0.id).inserted }
+            if page.token == next.page.token { next.page.token = nil }
+        }
+        self = next
+        return true
+    }
+}
+
 struct FeedKey: Hashable {
+    let session:UUID
     let feed:Feed
     let account:UUID?
     var flow = false
@@ -46,15 +87,15 @@ enum PersonalFeed {
         }
     }
 
-    static func rank(_ clips:[Clip],watched:Set<String>,hidden:Set<String>) -> [Clip] {
+    static func rank(_ clips:[Clip],watched:WatchIndex,hidden:Set<String>) -> [Clip] {
         var seen = Set<String>()
         var counts = [String:Int]()
-        let unique = clips.filter { !hidden.contains($0.id) && seen.insert($0.id).inserted }
+        let unique = clips.filter { !hidden.contains($0.id) && !watched.seen($0.id) && seen.insert($0.id).inserted }
         let scored = unique.enumerated().map { i,clip -> (Clip,Int,Double,Int) in
             let n = counts[clip.channelID,default:0]
             counts[clip.channelID] = n + 1
             let age = clip.published.map { -$0.timeIntervalSinceNow } ?? Double(Following.age(clip.detail))
-            return (clip,(watched.contains(clip.id) ? 10000 : 0) + n,age,i)
+            return (clip,n,age,i)
         }
         return scored.sorted { ($0.1,$0.2,$0.3) < ($1.1,$1.2,$1.3) }.map { $0.0 }
     }

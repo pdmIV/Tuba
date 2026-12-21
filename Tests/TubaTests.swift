@@ -151,6 +151,66 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(local.seen("abcdefghijk"))
     }
 
+    func testTakeoutRoundTripBadgeAndRecommendationExclusions() throws {
+        let json = Data("""
+        [{"titleUrl":"https://www.youtube.com/watch?v=abcdefghijk&list=foo","time":"2026-04-13T20:04:03.123Z"},
+         {"titleUrl":"https://www.youtube.com/shorts/12345678901","time":"2026-04-12T20:04:03Z"},
+         {"titleUrl":"https://youtu.be/abcdefghijk","time":"2026-01-01T20:04:03Z"}]
+        """.utf8)
+        let target = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at:target) }
+        try Takeout.store(Takeout.parse(json),target:target)
+        let restored = try JSONDecoder().decode([WatchRecord].self,from:Data(contentsOf:target))
+        XCTAssertEqual(restored.map(\.id),["abcdefghijk","12345678901"])
+        var library = LibraryData()
+        library.markSeen("local")
+        let index = WatchIndex(library,imported:Set(restored.map(\.id)))
+        let clips = [Clip(id:"abcdefghijk",title:"Renamed",short:true),
+                     Clip(id:"12345678901",title:"Watch URL"),
+                     Clip(id:"local",title:"Played in Tuba"),
+                     Clip(id:"never",title:"Not watched")]
+        for clip in clips.dropLast() {
+            XCTAssertFalse(index.showsNew(clip,paused:false))
+            XCTAssertFalse(index.allows(clip.id,personal:true))
+            XCTAssertTrue(index.allows(clip.id,personal:false))
+        }
+        XCTAssertTrue(index.showsNew(clips[3],paused:false))
+        XCTAssertFalse(index.showsNew(clips[3],paused:true))
+        XCTAssertEqual(PersonalFeed.rank(clips,watched:index,hidden:[]),[clips[3]])
+        let eligible = clips.filter { index.allows($0.id,personal:true) }
+        XCTAssertEqual(FlowState().home.rank(eligible,watched:[],subscribed:[]),[clips[3]])
+        XCTAssertFalse(library.seen("abcdefghijk"))
+    }
+
+    func testRefreshKeepsRowsAndContinuationUntilReplacement() {
+        let first = Clip(id:"first",title:"Original")
+        let next = Clip(id:"next",title:"Replacement")
+        let channel = FeedChannel(id:"UC1",title:"Source")
+        var current = FeedWindow(page:Page(clips:[first],token:"cursor"),channels:[channel])
+        XCTAssertFalse(current.commit(FeedWindow(),more:false,hasVisibleRows:true))
+        XCTAssertEqual(current.page.clips,[first])
+        XCTAssertEqual(current.page.token,"cursor")
+        XCTAssertEqual(current.channels,[channel])
+        let batch = FeedWindow(page:Page(clips:[first,next],token:"cursor"))
+        XCTAssertTrue(current.commit(batch,more:true,hasVisibleRows:true))
+        XCTAssertEqual(current.page.clips,[first,next])
+        XCTAssertNil(current.page.token)
+        XCTAssertTrue(current.commit(FeedWindow(page:Page(clips:[next])),more:false,hasVisibleRows:true))
+        XCTAssertEqual(current.page.clips,[next])
+        XCTAssertTrue(current.channels.isEmpty)
+    }
+
+    func testHeaderChangesOnlyAfterDeliberateDirectionChanges() {
+        let scroll = HomeScroll()
+        XCTAssertNil(scroll.update(0))
+        XCTAssertEqual(scroll.update(45),false)
+        for y in 46...2000 { XCTAssertNil(scroll.update(CGFloat(y))) }
+        XCTAssertNil(scroll.update(1990))
+        XCTAssertEqual(scroll.update(1980),true)
+        XCTAssertNil(scroll.update(1982))
+        XCTAssertNil(scroll.update(0))
+    }
+
     func testPersonalization() {
         let a = FeedChannel(id:"UC_A",title:"A")
         let b = FeedChannel(id:"UC_B",title:"B")
@@ -159,8 +219,9 @@ final class TubaTests: XCTestCase {
         let first = Clip(id:"video1",title:"One",channelID:a.id,detail:"2 days ago")
         let second = Clip(id:"video2",title:"Two",channelID:b.id,detail:"1 day ago")
         let third = Clip(id:"video3",title:"Three",channelID:c.id,detail:"2 hours ago")
-        XCTAssertEqual(PersonalFeed.rank([first,first,second,third],watched:["video2"],hidden:["video3"]),[first,second])
-        XCTAssertEqual(PersonalFeed.rank([first,second],watched:[],hidden:[]),[second,first])
+        let watched = WatchIndex(LibraryData(),imported:["video2"])
+        XCTAssertEqual(PersonalFeed.rank([first,first,second,third],watched:watched,hidden:["video3"]),[first])
+        XCTAssertEqual(PersonalFeed.rank([first,second],watched:WatchIndex(LibraryData(),imported:[]),hidden:[]),[second,first])
         XCTAssertEqual(third.ageLabel,"2 hours ago")
     }
 

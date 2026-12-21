@@ -74,12 +74,13 @@ extension YouTubeAccount {
     func restoreImport() async {
         guard connected,let target = Self.importLocation else { return }
         let session = sessionID
-        let rows = await Task.detached(priority:.utility) {
-            try? JSONDecoder().decode([WatchRecord].self,from:Data(contentsOf:target))
+        let snapshot = await Task.detached(priority:.utility) { () -> ([WatchRecord],Set<String>)? in
+            guard let rows = try? JSONDecoder().decode([WatchRecord].self,from:Data(contentsOf:target)) else { return nil }
+            return (rows,Set(rows.map(\.id)))
         }.value
-        guard session == sessionID,target == Self.importLocation,let rows else { return }
-        importedIDs = Set(rows.map(\.id))
-        imported = rows
+        guard session == sessionID,target == Self.importLocation,let snapshot else { return }
+        importedIDs = snapshot.1
+        imported = snapshot.0
     }
     func clearImport() {
         if let target = Self.importLocation { try? FileManager.default.removeItem(at:target) }
@@ -91,17 +92,19 @@ extension YouTubeAccount {
     func importHistory(_ url:URL) async throws {
         guard connected, pending.insert("history").inserted else { throw AccountError.session }
         defer { pending.remove("history") }
+        let session = sessionID
         let uuid = UUID().uuidString
         let target = URL.applicationSupportDirectory.appending(path:uuid + ".json")
         do {
-            let rows = try await Task.detached(priority:.userInitiated) {
+            let (rows,ids) = try await Task.detached(priority:.userInitiated) {
                 let records = try Takeout.read(url)
                 try Takeout.store(records,target:target)
-                return records
+                return (records,Set(records.map(\.id)))
             }.value
+            guard connected,session == sessionID else { throw AccountError.session }
             clearImport()
             UserDefaults.standard.set(uuid,forKey:"historySnapshot")
-            importedIDs = Set(rows.map(\.id))
+            importedIDs = ids
             imported = rows
         } catch {
             try? FileManager.default.removeItem(at:target)
@@ -140,7 +143,7 @@ struct AccountHistory:View {
                         }
                     }
                 } footer: {
-                    Text("YouTube does not share live watch history with Tuba. This device saves the latest watch per video from the file you choose. The copy stays out of library exports and is removed on disconnect.")
+                    Text("YouTube does not share live watch history with Tuba. This device saves the latest watch per video from the file you choose. Matched videos lose their New badge and are excluded from For You. The copy stays out of library exports and is removed on disconnect.")
                 }
                 if !account.imported.isEmpty {
                     Section("Imported · \(account.imported.count) videos") {

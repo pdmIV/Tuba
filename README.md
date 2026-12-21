@@ -32,6 +32,8 @@ Tap the gear for playback speed, audio only, repeat, sleep timer, available capt
 
 ## Controls and appearance
 
+Tap Home again while on Home to return to the top. Pull down at the top or pull up past the end to refresh. The current feed stays visible until replacement videos arrive.
+
 In Settings, open Colors for separate accent and progress colors. Turning off Show Continue Watching hides the shelf without clearing watch history or saved positions.
 
 Rotating an iPhone to landscape expands regular video playback. Portrait restores the previous full-screen, watch or mini-player view. Shorts always fill the screen. Swipe vertically to change videos, tap the picture to pause, and tap Home at the bottom to return to Home.
@@ -55,9 +57,9 @@ Tuba requests `youtube.force-ssl` via authorization code with PKCE. Refresh toke
 
 ## Personalized views and history
 
-- Home and Shorts default to **For You** after sign-in. Tuba mixes recent uploads from subscribed channels and creators of liked videos, prioritizing unwatched items. **Explore** returns to the public catalog. The YouTube shortcut opens the official feed in the YouTube app or browser using that app’s own login. Check that the same YouTube channel is active.
+- Home and Shorts default to **For You** after sign-in. Tuba mixes recent uploads from subscribed channels and creators of liked videos, excluding videos recognized in local or imported history. This applies to FlowNeuro discovery and public fallback suggestions too. Continue Watching is a separate shelf for resuming unfinished videos. **Explore** returns to the public catalog. The YouTube shortcut opens the official feed in the YouTube app or browser using that app’s own login. Check that the same YouTube channel is active.
 - The Data API does not expose the official Home ranking, Shorts ranking or watch history. **Library → YouTube history** links to live history. For a searchable snapshot, select YouTube and YouTube Music in [Google Takeout](https://takeout.google.com/), select just History in JSON format, unzip it, and import `history/watch-history.json`. Choose the matching account’s export. Tuba cannot verify which account produced that file.
-- Imports keep the most recent watch of each video with a recognized link. They are stored separately on this device and excluded from library exports. Replacing the snapshot, disconnecting or granting access again removes the previous snapshot. Local videos you play or save can still appear in a library export.
+- Imports keep the most recent dated watch of each video with a recognized link. Matching uses the YouTube video ID across watch and Shorts URLs. Missing links and unrecognized entries cannot be matched. Import a newer snapshot to include later YouTube activity. They are stored separately on this device and excluded from library exports. Replacing the snapshot, disconnecting or granting access again removes the previous snapshot. Local videos you play or save can still appear in a library export.
 - **New** means unwatched according to Tuba’s local history and any imported snapshot. Pausing history hides badges. Publication ages appear where the source provides a date. Choose **Settings → Theme → OLED Black** for black backgrounds.
 - Comments use the public page when signed out. Reply availability depends on the page. When signed in, Tuba requests threads and replies on demand. Tap **Post** to publish under the connected YouTube identity. Subscribe and Like on the player update that account. Signed-out likes, local follows and local playlists remain separate.
 
