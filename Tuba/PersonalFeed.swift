@@ -36,6 +36,14 @@ enum PersonalFeed {
         return ordered
     }
 
+    static func localChannels(_ clips:[Clip]) -> [FeedChannel] {
+        var seen = Set<String>()
+        return clips.compactMap { clip in
+            guard clip.channelID.hasPrefix("UC"),seen.insert(clip.channelID).inserted else { return nil }
+            return FeedChannel(id:clip.channelID,title:clip.channel)
+        }
+    }
+
     static func rank(_ clips:[Clip],watched:Set<String>,hidden:Set<String>) -> [Clip] {
         var seen = Set<String>()
         var counts = [String:Int]()

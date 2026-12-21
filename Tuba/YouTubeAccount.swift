@@ -156,6 +156,17 @@ final class YouTubeAccount {
     @ObservationIgnored private var expiry = Date.distantPast
     @ObservationIgnored private let network = URLSession(configuration:.ephemeral)
 
+    #if DEBUG && targetEnvironment(simulator)
+    @ObservationIgnored private var testResponse: ((URLRequest) throws -> Data)?
+    init(testResponse:@escaping (URLRequest) throws -> Data, write:Bool = true) {
+        self.testResponse = testResponse
+        connected = true
+        canWrite = write
+        access = "fixture"
+        expiry = .distantFuture
+    }
+    #endif
+
     init() {
         if !client.isEmpty { connected = (try? RefreshKey.read(client)) != nil }
         if connected { Task { await restoreImport() } }
@@ -247,6 +258,9 @@ final class YouTubeAccount {
         request.httpBody = body
         if body != nil { request.setValue("application/json",forHTTPHeaderField:"Content-Type") }
         request.setValue("Bearer " + access,forHTTPHeaderField:"Authorization")
+        #if DEBUG && targetEnvironment(simulator)
+        if let testResponse { return try testResponse(request) }
+        #endif
         let (data,response) = try await network.data(for:request)
         guard session == sessionID, connected else { throw CancellationError() }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

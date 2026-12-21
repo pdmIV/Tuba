@@ -39,7 +39,7 @@ struct ClipActions: View {
         }
         if !clip.channelID.isEmpty {
             let following = store.data.follows.contains { $0.channelID == clip.channelID }
-            Button(following ? "Unfollow" : "Follow channel", systemImage: following ? "person.badge.minus" : "person.badge.plus") {
+            Button(following ? "Unfollow locally" : "Follow on device", systemImage: following ? "person.badge.minus" : "person.badge.plus") {
                 store.toggle(clip, in: \.follows)
             }
         }
@@ -225,7 +225,20 @@ struct Browsing: View {
         do {
             if personal && (!more || !channels.isEmpty) {
                 var seeds = channels
-                if !more { seeds = try await account.seeds() }
+                if !more {
+                    let local = library.data.follows + library.data.liked
+                    let history = library.privateMode ? [] : library.data.history + account.imported.prefix(100).map(\.clip)
+                    let fallback = PersonalFeed.localChannels(local + history)
+                    do {
+                        seeds = try await account.seeds()
+                        if seeds.isEmpty { seeds = fallback }
+                    } catch {
+                        guard !Task.isCancelled, id == requestID, session == account.sessionID else { return }
+                        notice = fallback.isEmpty ? "YouTube account unavailable. Showing Explore." :
+                            "YouTube account unavailable. Using channels from this device."
+                        seeds = fallback
+                    }
+                }
                 var batch:[Clip] = []
                 let known = Set(page.clips.map(\.id))
                 for _ in 0..<3 where batch.isEmpty && !seeds.isEmpty {
@@ -234,7 +247,7 @@ struct Browsing: View {
                     let clips = await PersonalFeed.uploads(group,shorts:request == .shorts)
                     try Task.checkCancellation()
                     let fresh = clips.filter { !known.contains($0.id) && !library.data.hidden.contains($0.id) }
-                    batch = await account.dates(fresh)
+                    batch = notice == nil && !library.privateMode ? await account.dates(fresh) : fresh
                 }
                 guard id == requestID,session == account.sessionID,!Task.isCancelled else { return }
                 channels = seeds
@@ -242,13 +255,14 @@ struct Browsing: View {
                     (library.data.watchedIDs ?? Set(library.data.history.map(\.id))).union(account.importedIDs)
                 page.clips += PersonalFeed.rank(batch,watched:watched,hidden:library.data.hidden)
                 if !page.clips.isEmpty || !channels.isEmpty {
-                    notice = page.clips.isEmpty ? "No matching uploads in this batch. Load more channels below." : nil
+                    if page.clips.isEmpty { notice = "No matching uploads in this batch. Load more channels below." }
+                    else if notice?.hasPrefix("No matching uploads") == true { notice = nil }
                     return
                 }
-                notice = "No matching uploads from subscriptions or liked channels. Showing Explore."
+                notice = notice ?? "No matching uploads from subscriptions or liked channels. Showing Explore."
             }
             var result = try await Catalog.shared.page(request, after: more ? page : nil)
-            if account.connected && !library.privateMode { result.clips = await account.dates(result.clips) }
+            if account.connected && !library.privateMode && notice == nil { result.clips = await account.dates(result.clips) }
             guard id == requestID, !Task.isCancelled, session == account.sessionID else { return }
             if let owner {
                 for index in result.clips.indices {
@@ -272,6 +286,7 @@ struct Browsing: View {
 }
 
 struct SearchView: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Library.self) var store
     @Environment(Playback.self) var p
     @State private var text = ""
@@ -281,28 +296,30 @@ struct SearchView: View {
         Group {
             if submitted.isEmpty {
                 List {
-                    Section {
-                        HStack {
-                            TextField("Search or paste a YouTube link", text: $text)
-                                .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused)
-                                .submitLabel(.search).onSubmit { submit(text) }
-                            if !text.isEmpty {
-                                Button("Go", systemImage:"arrow.up.circle.fill") { submit(text) }.labelStyle(.iconOnly)
-                            } else {
-                                PasteButton(payloadType: String.self) { values in
-                                    if let value = values.first { submit(value) }
-                                }.labelStyle(.iconOnly)
+                    Group {
+                        Section {
+                            HStack {
+                                TextField("Search or paste a YouTube link", text: $text)
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused)
+                                    .submitLabel(.search).onSubmit { submit(text) }
+                                if !text.isEmpty {
+                                    Button("Go", systemImage:"arrow.up.circle.fill") { submit(text) }.labelStyle(.iconOnly)
+                                } else {
+                                    PasteButton(payloadType: String.self) { values in
+                                        if let value = values.first { submit(value) }
+                                    }.labelStyle(.iconOnly)
+                                }
                             }
                         }
-                    }
-                    if !store.privateMode && !store.data.recent.isEmpty {
-                        Section("Recent searches") {
-                            ForEach(store.data.recent.filter { text.isEmpty || $0.localizedCaseInsensitiveContains(text) }, id:\.self) { term in
-                                Button { submit(term) } label: { Label(term, systemImage: "clock.arrow.circlepath") }
-                                    .foregroundStyle(.primary)
+                        if !store.privateMode && !store.data.recent.isEmpty {
+                            Section("Recent searches") {
+                                ForEach(store.data.recent.filter { text.isEmpty || $0.localizedCaseInsensitiveContains(text) }, id:\.self) { term in
+                                    Button { submit(term) } label: { Label(term, systemImage: "clock.arrow.circlepath") }
+                                        .foregroundStyle(.primary)
+                                }
                             }
                         }
-                    }
+                    }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
                 }.oledList().onAppear { if !TubaApp.testing { focused = true } }
             } else {
                 Browsing(feed: .search(submitted)).id(submitted)

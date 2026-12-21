@@ -163,6 +163,50 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(third.ageLabel,"2 hours ago")
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor func testAccountActionsWithoutNetwork() async throws {
+        let video = Clip(id:"abcdefghijk",title:"Example",channelID:"UC_abc")
+        var calls:[URLRequest] = []
+        let account = YouTubeAccount(testResponse:{ request in
+            calls.append(request)
+            switch request.url?.lastPathComponent {
+            case "rate": return Data()
+            case "subscriptions":
+                if request.httpMethod == "DELETE" { return Data() }
+                return Data(#"{"id":"subscription-id","snippet":{"title":"Channel","resourceId":{"channelId":"UC_abc"}}}"#.utf8)
+            case "comments":
+                return Data(#"{"id":"posted","snippet":{"authorDisplayName":"Tuba","textOriginal":"Test reply"}}"#.utf8)
+            default: throw AccountError.invalidResponse
+            }
+        })
+        try await account.rate(video,like:true)
+        XCTAssertEqual(account.ratings[video.id],true)
+        try await account.rate(video,like:false)
+        XCTAssertEqual(account.ratings[video.id],false)
+        try await account.subscribe(video,remove:false)
+        XCTAssertEqual(account.memberships[video.channelID],"subscription-id")
+        try await account.subscribe(video,remove:true)
+        XCTAssertTrue(account.subscriptions.isEmpty)
+        let reply = try await account.post(video:video.id,parent:"thread",text:"Test reply")
+        XCTAssertEqual(reply.id,"posted")
+        XCTAssertEqual(calls.map { $0.httpMethod ?? "" },["POST","POST","POST","DELETE","POST"])
+        XCTAssertTrue(calls.allSatisfy { $0.url?.host == "www.googleapis.com" })
+        XCTAssertTrue(calls[0].url?.query?.contains("rating=like") == true)
+        XCTAssertTrue(calls[1].url?.query?.contains("rating=none") == true)
+        XCTAssertTrue(calls[3].url?.query?.contains("id=subscription-id") == true)
+        let payload = try JSONSerialization.jsonObject(with:XCTUnwrap(calls[2].httpBody))
+        XCTAssertEqual(FeedParser.first("channelId",in:payload) as? String,"UC_abc")
+        let denied = YouTubeAccount(testResponse:{ _ in throw AccountError.api(403) })
+        do { try await denied.rate(video,like:true); XCTFail("Failed like saved") }
+        catch AccountError.api(403) {}
+        XCTAssertTrue(denied.pending.isEmpty)
+        XCTAssertNil(denied.ratings[video.id])
+        let readOnly = YouTubeAccount(testResponse:{ _ in XCTFail("Read-only write"); return Data() },write:false)
+        do { _ = try await readOnly.post(video:video.id,parent:nil,text:"Test"); XCTFail("Read-only post") }
+        catch AccountError.upgrade {}
+    }
+    #endif
+
     func testThreadAndReplyRequests() throws {
         XCTAssertEqual(GoogleAuthorization.scope,"https://www.googleapis.com/auth/youtube.force-ssl")
         let thread = #"{"items":[{"id":"thread","snippet":{"topLevelComment":{"id":"parent","snippet":{"authorDisplayName":"Alex","textDisplay":"Hello"}},"totalReplyCount":8}}],"nextPageToken":"page2"}"#

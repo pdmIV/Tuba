@@ -77,6 +77,10 @@ final class TubaUITests: XCTestCase {
         video.tap()
         let title = app.buttons["watch-title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout:10))
+        let pause = app.buttons["Pause"].firstMatch
+        XCTAssertTrue(pause.waitForExistence(timeout:8))
+        pause.tap()
+        XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout:5))
         XCTAssertFalse(app.navigationBars["Local movie"].exists)
         XCTAssertFalse(app.buttons["Queue 0"].exists)
         let more = app.buttons["More"].firstMatch
@@ -98,8 +102,14 @@ final class TubaUITests: XCTestCase {
         more.tap()
         let enqueue = app.buttons["Add to queue"].firstMatch
         XCTAssertTrue(enqueue.waitForExistence(timeout:5))
+        XCTAssertTrue(enqueue.wait(for:\.isHittable,toEqual:true,timeout:5))
         enqueue.tap()
-        XCTAssertTrue(app.buttons["Queue 1"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(enqueue.waitForNonExistence(timeout:5))
+        let queue = app.buttons["Queue 1"].firstMatch
+        if !queue.waitForExistence(timeout:6) {
+            XCTFail("Queue did not update. " + app.debugDescription)
+            return
+        }
         more.tap()
         app.buttons["Close player"].firstMatch.tap()
         XCTAssertTrue(video.waitForExistence(timeout:5))

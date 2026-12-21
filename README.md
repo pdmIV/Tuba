@@ -26,9 +26,9 @@ Tap the gear for playback speed, audio only, repeat, sleep timer, available capt
 | Playback | AVPlayer with lock-screen media controls, background audio, wired and wireless routes, playback queue and retry. Screen locking and external devices require physical testing. |
 | Ads | Excludes labeled promotions from native feeds and plays selected program media without scheduling separate ad entries. Ads embedded in a stream may still play. |
 | Creator sponsorships | Optional SponsorBlock integration in Settings. Only sponsor ranges are skipped. Use Undo to replay the last skipped range. |
-| Shorts, chapters and comments | Vertical paging and read-only metadata where the public service returns supported formats. |
-| YouTube account | Optional, read-only Google sign-in shows your channel, playlists and subscriptions. Links open in YouTube. The local library and player remain separate. |
-| Other tools | Cross-device sync, posting, purchases, downloads, Google Cast and uploading are unavailable. |
+| Shorts, chapters and comments | Vertical paging, timestamped chapters, expandable discussion threads and replies on regular videos and Shorts. |
+| YouTube account | Sign in to personalize Home and Shorts, like or unlike videos, subscribe or unsubscribe, post comments and reply to threads. |
+| Other tools | Full library sync, purchases, downloads, Google Cast and uploading are unavailable. |
 
 ## Controls and appearance
 
@@ -39,11 +39,19 @@ On regular videos, double-tap the center or right for ten seconds forward and th
 ## Connect a YouTube account
 
 1. Install the IPA, open **Settings → YouTube account** and copy the installed bundle ID. A signing tool may change it.
-2. In your Google Cloud project, enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com). Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview), add the read-only YouTube scope and include yourself as a test user if in testing.
+2. In your Google Cloud project, enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com). Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview), open **Data Access**, add `https://www.googleapis.com/auth/youtube.force-ssl` and include yourself as a test user if in testing.
 3. Create an **iOS** OAuth client in [Clients](https://console.cloud.google.com/auth/clients). Use the bundle ID that Tuba displayed. Leave App Store ID and Team ID empty, and leave Firebase App Check and AI-powered agent unchecked. Paste only the public client ID ending in `.apps.googleusercontent.com` into Settings. There is no client secret to enter or rebuild required.
-4. Tap **Sign in with Google**. Confirm the account in Apple's authentication session. Open the account view from Settings or Library. Disconnect removes the local token and requests Google revocation. You can also manage [your Google permissions](https://myaccount.google.com/connections).
+4. Tap **Sign in with Google**. If you already signed in with read-only access, tap **Enable YouTube actions**. Confirm the account in Apple's authentication session. Open the account view from Settings or Library. Disconnect removes the local token and requests Google revocation. You can also manage [your Google permissions](https://myaccount.google.com/connections).
 
-The account view requests `youtube.readonly` via authorization code with PKCE. The client ID is a local preference. Refresh tokens live in the device Keychain and are used only for Google authorization. Access tokens stay in memory for calls to the YouTube Data API. Account data does not enter the native playback resolver, the web fallback, exports or SponsorBlock. The client does not sync likes, viewing history or queues to Google. Google's test mode can require renewed sign-in.
+Tuba requests `youtube.force-ssl` via authorization code with PKCE. Refresh tokens live in the device Keychain. Access tokens stay in memory and only go to Google's APIs. Playback uses public streams. Google testing mode can require renewed sign-in.
+
+## Personalized views and history
+
+- Home and Shorts default to **For You** after sign-in. Tuba mixes recent uploads from subscribed channels and creators of liked videos, prioritizing unwatched items. **Explore** returns to the public catalog. The YouTube shortcut opens the official feed in the YouTube app or browser using that app’s own login. Check that the same YouTube channel is active.
+- The Data API does not expose the official Home ranking, Shorts ranking or watch history. **Library → YouTube history** links to live history. For a searchable snapshot, select YouTube and YouTube Music in [Google Takeout](https://takeout.google.com/), select just History in JSON format, unzip it, and import `history/watch-history.json`. Choose the matching account’s export. Tuba cannot verify which account produced that file.
+- Imports keep the most recent watch of each video with a recognized link. They are stored separately on this device and excluded from library exports. Replacing the snapshot, disconnecting or granting access again removes the previous snapshot. Local videos you play or save can still appear in a library export.
+- **New** means unwatched according to Tuba’s local history and any imported snapshot. Pausing history hides badges. Publication ages appear where the source provides a date. Choose **Settings → Theme → OLED Black** for black backgrounds.
+- Comments use the public page when signed out. Reply availability depends on the page. When signed in, Tuba requests threads and replies on demand. Tap **Post** to publish under the connected YouTube identity. Subscribe and Like on the player update that account. Signed-out likes, local follows and local playlists remain separate.
 
 The official [YouTube API policies](https://developers.google.com/youtube/terms/developer-policies) restrict ad blocking and background playback in API clients. Separating account data from playback does not grant a policy exception or guarantee that Google will approve the app.
 

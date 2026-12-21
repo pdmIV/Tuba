@@ -79,6 +79,7 @@ extension YouTubeAccount {
 }
 
 struct CommentsView: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     let clip:Clip
     let source:Page
     @Environment(YouTubeAccount.self) private var account
@@ -92,6 +93,7 @@ struct CommentsView: View {
     @State private var draft = ""
     @State private var posting = false
     @State private var disabled = false
+    @State private var usePublic = false
     @State private var posted:[String:[DiscussionItem]] = [:]
     @State private var postError:String?
     @FocusState private var focused:Bool
@@ -99,25 +101,30 @@ struct CommentsView: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(rows) { item in
-                    ThreadView(clip:clip,item:item,base:page ?? source,posted:posted[item.id] ?? []) {
-                        target = item
-                        focused = true
-                    }.disabled(posting)
-                }
-                if busy { ProgressView() }
-                else if let problem {
-                    Text(problem).foregroundStyle(.secondary)
-                    if !disabled { Button("Try again") { Task { await load() } } }
-                } else if cursor != nil {
-                    Button("More comments") { Task { await load() } }
-                } else if rows.isEmpty { Text("No comments yet").foregroundStyle(.secondary) }
-                Link("View conversation in YouTube",destination:clip.link)
+                Group {
+                    if usePublic {
+                        Text("Showing public comments. YouTube account actions are temporarily unavailable.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(rows) { item in
+                        ThreadView(clip:clip,item:item,base:page ?? source,usePublic:usePublic,posted:posted[item.id] ?? []) {
+                            target = item
+                            focused = true
+                        }.disabled(posting)
+                    }
+                    if busy { ProgressView() }
+                    else if let problem {
+                        Text(problem).foregroundStyle(.secondary)
+                        if !disabled { Button("Try again") { Task { await load() } } }
+                    } else if cursor != nil {
+                        Button("More comments") { Task { await load() } }
+                    } else if rows.isEmpty { Text("No comments yet").foregroundStyle(.secondary) }
+                    Link("View conversation in YouTube",destination:clip.link)
+                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
             }
             .oledList()
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge:.bottom) {
-                if account.connected && !disabled {
+                if account.connected && !disabled && !usePublic {
                     if account.canWrite { composer }
                     else { Text("Enable YouTube actions in Settings to post.").font(.footnote).padding() }
                 }
@@ -133,6 +140,7 @@ struct CommentsView: View {
 
     private var composer: some View {
         VStack(alignment:.leading,spacing:6) {
+            if let title = account.channel?.snippet.title { Text("Posting as " + title).font(.caption.bold()).lineLimit(1) }
             if let target {
                 HStack {
                     Text("Replying to \(target.author)").font(.caption).lineLimit(1)
@@ -177,7 +185,7 @@ struct CommentsView: View {
             let result:DiscussionPage
             if TubaApp.testing && !Clip.valid(clip.id) {
                 result = DiscussionPage(rows:[DiscussionItem(id:"thread",author:"Tuba",text:"First comment",replies:1,token:"fixture")])
-            } else if account.connected {
+            } else if account.connected && !usePublic {
                 result = try await account.discussion(video:clip.id,parent:nil,cursor:cursor)
             } else {
                 var base = page ?? source
@@ -194,7 +202,13 @@ struct CommentsView: View {
             disabled = true
             problem = AccountError.disabled.localizedDescription
         } catch {
-            problem = account.connected ? error.localizedDescription : "Comments unavailable. Try signing in or open YouTube."
+            if account.connected && !usePublic && rows.isEmpty && !Task.isCancelled {
+                usePublic = true
+                busy = false
+                await load()
+            } else {
+                problem = account.connected && !usePublic ? error.localizedDescription : "Comments unavailable. Try opening YouTube."
+            }
         }
     }
 }
@@ -203,6 +217,7 @@ private struct ThreadView: View {
     let clip:Clip
     let item:DiscussionItem
     let base:Page
+    let usePublic:Bool
     let posted:[DiscussionItem]
     let reply:() -> Void
     @Environment(YouTubeAccount.self) private var account
@@ -217,7 +232,7 @@ private struct ThreadView: View {
         VStack(alignment:.leading,spacing:8) {
             comment(item)
             HStack {
-                if account.connected && account.canWrite {
+                if account.connected && account.canWrite && !usePublic {
                     Button("Reply",action:reply)
                 }
                 if item.replies > 0 || item.token != nil || !posted.isEmpty {
@@ -262,7 +277,7 @@ private struct ThreadView: View {
             let result:DiscussionPage
             if TubaApp.testing && item.token == "fixture" {
                 result = DiscussionPage(rows:[DiscussionItem(id:"reply",author:"Tuba",text:"First reply")])
-            } else if account.connected {
+            } else if account.connected && !usePublic {
                 result = try await account.discussion(video:clip.id,parent:item.id,cursor:cursor)
             } else {
                 var previous = base

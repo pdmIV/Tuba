@@ -190,6 +190,7 @@ enum WatchTime {
 }
 
 private struct PlayerSettings: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Playback.self) private var p
     @Environment(\.dismiss) private var dismiss
     let captions: AVMediaSelectionGroup?
@@ -198,50 +199,52 @@ private struct PlayerSettings: View {
         @Bindable var p = p
         NavigationStack {
             Form {
-                Section {
-                    if p.adaptive {
-                        Picker("Maximum quality",selection:$p.height) {
-                            ForEach([0,360,480,720,1080,1440,2160],id:\.self) { value in
-                                Text(value == 0 ? "Automatic" : "\(value)p").tag(value)
+                Group {
+                    Section {
+                        if p.adaptive {
+                            Picker("Maximum quality",selection:$p.height) {
+                                ForEach([0,360,480,720,1080,1440,2160],id:\.self) { value in
+                                    Text(value == 0 ? "Automatic" : "\(value)p").tag(value)
+                                }
+                            }
+                        }
+                        Picker("Playback speed",selection:$p.speed) {
+                            ForEach([Float(0.5),0.75,1,1.25,1.5,1.75,2],id:\.self) { rate in
+                                Text("\(rate.formatted())×").tag(rate)
+                            }
+                        }
+                        if let captions {
+                            Picker("Captions",selection:Binding(get:{selected},set:{ option in
+                                selected = option
+                                p.player.currentItem?.select(option,in:captions)
+                            })) {
+                                Text("Off").tag(nil as AVMediaSelectionOption?)
+                                ForEach(captions.options,id:\.self) { option in
+                                    Text(option.displayName).tag(Optional(option))
+                                }
                             }
                         }
                     }
-                    Picker("Playback speed",selection:$p.speed) {
-                        ForEach([Float(0.5),0.75,1,1.25,1.5,1.75,2],id:\.self) { rate in
-                            Text("\(rate.formatted())×").tag(rate)
-                        }
-                    }
-                    if let captions {
-                        Picker("Captions",selection:Binding(get:{selected},set:{ option in
-                            selected = option
-                            p.player.currentItem?.select(option,in:captions)
-                        })) {
-                            Text("Off").tag(nil as AVMediaSelectionOption?)
-                            ForEach(captions.options,id:\.self) { option in
-                                Text(option.displayName).tag(Optional(option))
+                    Section {
+                        if let current = p.current, current != .sample {
+                            Button(p.audioOnly ? "Return to video" : "Audio only",systemImage:"headphones") {
+                                dismiss()
+                                p.audioOnly.toggle()
+                                p.play(current,at:p.elapsed,show:false)
                             }
                         }
-                    }
-                }
-                Section {
-                    if let current = p.current, current != .sample {
-                        Button(p.audioOnly ? "Return to video" : "Audio only",systemImage:"headphones") {
-                            dismiss()
-                            p.audioOnly.toggle()
-                            p.play(current,at:p.elapsed,show:false)
+                        Toggle("Repeat video",isOn:$p.repeatOne)
+                        Menu {
+                            ForEach([5,15,30,45,60],id:\.self) { minutes in
+                                Button("\(minutes) min") { p.setSleep(minutes) }
+                            }
+                            Button("Off") { p.setSleep(0) }
+                        } label: {
+                            LabeledContent("Sleep timer",value:p.sleepUntil?.formatted(date:.omitted,time:.shortened) ?? "Off")
                         }
                     }
-                    Toggle("Repeat video",isOn:$p.repeatOne)
-                    Menu {
-                        ForEach([5,15,30,45,60],id:\.self) { minutes in
-                            Button("\(minutes) min") { p.setSleep(minutes) }
-                        }
-                        Button("Off") { p.setSleep(0) }
-                    } label: {
-                        LabeledContent("Sleep timer",value:p.sleepUntil?.formatted(date:.omitted,time:.shortened) ?? "Off")
-                    }
-                }
-                DisclosureGroup("Details") { PlaybackDetails() }
+                    DisclosureGroup("Details") { PlaybackDetails() }
+                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
             }
             .oledList()
             .navigationTitle("Playback settings").navigationBarTitleDisplayMode(.inline)

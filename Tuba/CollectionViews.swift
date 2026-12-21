@@ -83,21 +83,24 @@ struct Following: View {
 }
 
 struct ClipList: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     let name: String
     @Binding var clips: [Clip]
     @Environment(Playback.self) var p
     var body: some View {
         List {
-            if !clips.isEmpty {
-                Button("Play all",systemImage:"play.fill") {
-                    guard let first = clips.first else { return }
-                    p.library.data.queue = Array(clips.dropFirst())
-                    p.play(first)
+            Group {
+                if !clips.isEmpty {
+                    Button("Play all",systemImage:"play.fill") {
+                        guard let first = clips.first else { return }
+                        p.library.data.queue = Array(clips.dropFirst())
+                        p.play(first)
+                    }
                 }
-            }
-            ForEach(clips) { clip in VideoCard(clip:clip,compact:true) }
-                .onDelete { clips.remove(atOffsets:$0) }
-                .onMove { clips.move(fromOffsets:$0,toOffset:$1) }
+                ForEach(clips) { clip in VideoCard(clip:clip,compact:true) }
+                    .onDelete { clips.remove(atOffsets:$0) }
+                    .onMove { clips.move(fromOffsets:$0,toOffset:$1) }
+            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
         }.oledList().listStyle(.plain).navigationTitle(name)
             .toolbar { EditButton() }
             .overlay { if clips.isEmpty { ContentUnavailableView("No videos",systemImage:"rectangle.stack") } }
@@ -105,6 +108,7 @@ struct ClipList: View {
 }
 
 struct LibraryView: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(YouTubeAccount.self) private var account
     @Environment(Library.self) var store
     @Binding var settings: Bool
@@ -113,37 +117,39 @@ struct LibraryView: View {
     var body: some View {
         @Bindable var store = store
         List {
-            if let warning = store.warning { Text(warning).foregroundStyle(.orange) }
-            Section {
-                NavigationLink { ClipList(name:"Queue", clips:$store.data.queue) } label: { Label("Queue",systemImage:"text.line.first.and.arrowtriangle.forward") }
-                NavigationLink { ClipList(name:"Watch Later",clips:$store.data.saved) } label: { Label("Watch Later",systemImage:"bookmark") }
-                NavigationLink { ClipList(name:"Liked",clips:$store.data.liked) } label: { Label("Liked",systemImage:"hand.thumbsup") }
-                NavigationLink {
-                    ClipList(name:"History",clips: Binding(get:{store.data.history}, set:{ items in
-                        let ids = Set(items.map(\.id))
-                        store.data.position = store.data.position.filter { ids.contains($0.key) }
-                        store.data.progress = store.data.progress.filter { ids.contains($0.key) }
-                        let removed = Set(store.data.history.map(\.id)).subtracting(ids)
-                        store.data.watchedIDs?.subtract(removed)
-                        store.data.history = items
-                    }))
-                } label: { Label("History",systemImage:"clock.arrow.circlepath") }
-            } header: { Text("On this device") }
-            Section("YouTube") {
-                AccountLink()
-                if account.connected {
-                    NavigationLink { AccountHistory() } label: { Label("YouTube history",systemImage:"clock.arrow.circlepath") }
-                }
-            }
-            Section("Playlists") {
-                Button("New playlist",systemImage:"plus") { name = ""; newList = true }
-                ForEach(store.data.lists.keys.sorted(),id:\.self) { key in
+            Group {
+                if let warning = store.warning { Text(warning).foregroundStyle(.orange) }
+                Section {
+                    NavigationLink { ClipList(name:"Queue", clips:$store.data.queue) } label: { Label("Queue",systemImage:"text.line.first.and.arrowtriangle.forward") }
+                    NavigationLink { ClipList(name:"Watch Later",clips:$store.data.saved) } label: { Label("Watch Later",systemImage:"bookmark") }
+                    NavigationLink { ClipList(name:"Liked",clips:$store.data.liked) } label: { Label("Liked",systemImage:"hand.thumbsup") }
                     NavigationLink {
-                        ClipList(name:key,clips:Binding(get:{store.data.lists[key] ?? []}, set:{store.data.lists[key] = $0}))
-                    } label: { Label(key,systemImage:"play.rectangle.on.rectangle") }
-                        .swipeActions { Button("Delete",role:.destructive) { store.data.lists[key] = nil } }
+                        ClipList(name:"History",clips: Binding(get:{store.data.history}, set:{ items in
+                            let ids = Set(items.map(\.id))
+                            store.data.position = store.data.position.filter { ids.contains($0.key) }
+                            store.data.progress = store.data.progress.filter { ids.contains($0.key) }
+                            let removed = Set(store.data.history.map(\.id)).subtracting(ids)
+                            store.data.watchedIDs?.subtract(removed)
+                            store.data.history = items
+                        }))
+                    } label: { Label("History",systemImage:"clock.arrow.circlepath") }
+                } header: { Text("On this device") }
+                Section("YouTube") {
+                    AccountLink()
+                    if account.connected {
+                        NavigationLink { AccountHistory() } label: { Label("YouTube history",systemImage:"clock.arrow.circlepath") }
+                    }
                 }
-            }
+                Section("Playlists") {
+                    Button("New playlist",systemImage:"plus") { name = ""; newList = true }
+                    ForEach(store.data.lists.keys.sorted(),id:\.self) { key in
+                        NavigationLink {
+                            ClipList(name:key,clips:Binding(get:{store.data.lists[key] ?? []}, set:{store.data.lists[key] = $0}))
+                        } label: { Label(key,systemImage:"play.rectangle.on.rectangle") }
+                            .swipeActions { Button("Delete",role:.destructive) { store.data.lists[key] = nil } }
+                    }
+                }
+            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
         }.oledList().navigationTitle("Library")
             .toolbar { Button("Settings",systemImage:"gearshape") { settings = true } }
             .alert("New playlist",isPresented:$newList) {
@@ -158,6 +164,7 @@ struct LibraryView: View {
 }
 
 struct Preferences: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Playback.self) var player
     @Environment(Library.self) var store
     @Environment(\.dismiss) var dismiss
@@ -172,53 +179,55 @@ struct Preferences: View {
         @Bindable var store = store
         NavigationStack {
             Form {
-                Section { AccountLink() }
-                Section("Appearance") {
-                    Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }
-                    NavigationLink("Colors") { ColorSettings() }
-                    Toggle("Show Continue Watching",isOn:$showContinue)
-                    Toggle("Hide Shorts tab",isOn:$hideShorts)
-                }
-                Section {
-                    Toggle("Autoplay related videos",isOn:$player.autoplay)
-                    Toggle("Skip creator sponsorships",isOn:$player.skipSponsors)
-                    LabeledContent("Promoted cards",value:"Filtered")
-                    LabeledContent("Playback",value:"Native")
-                } header: { Text("Playback") } footer: {
-                    Text("Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback. Optional SponsorBlock sends a four-character hash prefix to sponsor.ajay.app. Pausing history disables lookups.")
-                }
-                Section {
-                    Toggle("Pause history and searches",isOn:$store.privateMode)
-                    if let exportURL {
-                        ShareLink(item:exportURL) { Label("Share library export",systemImage:"square.and.arrow.up") }
-                    } else {
-                        Button("Prepare library export",systemImage:"square.and.arrow.up") {
-                            do {
-                                let file = FileManager.default.temporaryDirectory.appendingPathComponent("Tuba-Library.json")
-                                try JSONEncoder().encode(store.data).write(to:file,options:[.atomic,.completeFileProtection])
-                                exportURL = file
-                            } catch { exportError = true }
-                        }
+                Group {
+                    Section { AccountLink() }
+                    Section("Appearance") {
+                        Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }
+                        NavigationLink("Colors") { ColorSettings() }
+                        Toggle("Show Continue Watching",isOn:$showContinue)
+                        Toggle("Hide Shorts tab",isOn:$hideShorts)
                     }
-                    if exportError { Text("Couldn’t prepare export. Check available storage.").foregroundStyle(.orange) }
-                    Button("Restore hidden videos") { store.data.hidden.removeAll() }.disabled(store.data.hidden.isEmpty)
-                    Button("Clear watch and search history",role:.destructive) { confirm = true }
-                } footer: { Text("New means unwatched in Tuba. Clearing history resets these badges. Private mode hides badges and stops saving playback history. YouTube actions still update your account.") }
-                Section("Diagnostics") {
-                    Button("Play Apple test stream",systemImage:"waveform") {
-                        dismiss()
-                        Task { try? await Task.sleep(for:.milliseconds(450)); player.play(.sample) }
+                    Section {
+                        Toggle("Autoplay related videos",isOn:$player.autoplay)
+                        Toggle("Skip creator sponsorships",isOn:$player.skipSponsors)
+                        LabeledContent("Promoted cards",value:"Filtered")
+                        LabeledContent("Playback",value:"Native")
+                    } header: { Text("Playback") } footer: {
+                        Text("Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback. Optional SponsorBlock sends a four-character hash prefix to sponsor.ajay.app. Pausing history disables lookups.")
                     }
-                    NavigationLink("Open source licenses") {
-                        ScrollView {
-                            if let url = Bundle.main.url(forResource:"YouTubeKit-License",withExtension:"txt"),
-                               let notice = try? String(contentsOf:url,encoding:.utf8) {
-                                Text(notice).font(.footnote).padding()
+                    Section {
+                        Toggle("Pause history and searches",isOn:$store.privateMode)
+                        if let exportURL {
+                            ShareLink(item:exportURL) { Label("Share library export",systemImage:"square.and.arrow.up") }
+                        } else {
+                            Button("Prepare library export",systemImage:"square.and.arrow.up") {
+                                do {
+                                    let file = FileManager.default.temporaryDirectory.appendingPathComponent("Tuba-Library.json")
+                                    try JSONEncoder().encode(store.data).write(to:file,options:[.atomic,.completeFileProtection])
+                                    exportURL = file
+                                } catch { exportError = true }
                             }
-                        }.navigationTitle("YouTubeKit")
+                        }
+                        if exportError { Text("Couldn’t prepare export. Check available storage.").foregroundStyle(.orange) }
+                        Button("Restore hidden videos") { store.data.hidden.removeAll() }.disabled(store.data.hidden.isEmpty)
+                        Button("Clear watch and search history",role:.destructive) { confirm = true }
+                    } footer: { Text("New means unwatched in Tuba. Clearing history resets these badges. Private mode hides badges and stops saving playback history. YouTube actions still update your account.") }
+                    Section("Diagnostics") {
+                        Button("Play Apple test stream",systemImage:"waveform") {
+                            dismiss()
+                            Task { try? await Task.sleep(for:.milliseconds(450)); player.play(.sample) }
+                        }
+                        NavigationLink("Open source licenses") {
+                            ScrollView {
+                                if let url = Bundle.main.url(forResource:"YouTubeKit-License",withExtension:"txt"),
+                                   let notice = try? String(contentsOf:url,encoding:.utf8) {
+                                    Text(notice).font(.footnote).padding()
+                                }
+                            }.navigationTitle("YouTubeKit")
+                        }
+                        LabeledContent("Tuba",value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                     }
-                    LabeledContent("Tuba",value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-                }
+                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
             }.oledList().navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() } }
                 .onDisappear { if let exportURL { try? FileManager.default.removeItem(at:exportURL) } }

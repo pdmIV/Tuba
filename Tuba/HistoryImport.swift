@@ -111,6 +111,7 @@ extension YouTubeAccount {
 }
 
 struct AccountHistory:View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(YouTubeAccount.self) private var account
     @State private var picking = false
     @State private var confirm = false
@@ -124,32 +125,34 @@ struct AccountHistory:View {
     }
     var body:some View {
         List {
-            Section {
-                Link("Open live history on YouTube",destination:URL(string:"https://www.youtube.com/feed/history")!)
-                DisclosureGroup("Import from Google Takeout") {
-                    Text("Select YouTube and YouTube Music, choose only History and set its format to JSON. Unzip the download and select history/watch-history.json.").font(.footnote)
-                    Link("Google Takeout",destination:URL(string:"https://takeout.google.com/")!)
-                }
-                if account.pending.contains("history") { ProgressView("Importing…") }
-                else {
-                    Button(account.imported.isEmpty ? "Import watch-history.json" : "Replace imported history") { picking = true }
-                    if !account.imported.isEmpty {
-                        Button("Remove imported history",role:.destructive) { confirm = true }
+            Group {
+                Section {
+                    Link("Open live history on YouTube",destination:URL(string:"https://www.youtube.com/feed/history")!)
+                    DisclosureGroup("Import from Google Takeout") {
+                        Text("Select YouTube and YouTube Music, choose only History and set its format to JSON. Unzip the download and select history/watch-history.json.").font(.footnote)
+                        Link("Google Takeout",destination:URL(string:"https://takeout.google.com/")!)
                     }
+                    if account.pending.contains("history") { ProgressView("Importing…") }
+                    else {
+                        Button(account.imported.isEmpty ? "Import watch-history.json" : "Replace imported history") { picking = true }
+                        if !account.imported.isEmpty {
+                            Button("Remove imported history",role:.destructive) { confirm = true }
+                        }
+                    }
+                } footer: {
+                    Text("YouTube does not share live watch history with Tuba. This device saves the latest watch per video from the file you choose. The copy stays out of library exports and is removed on disconnect.")
                 }
-            } footer: {
-                Text("YouTube does not share live watch history with Tuba. This device saves the latest watch per video from the file you choose. The copy stays out of library exports and is removed on disconnect.")
-            }
-            if !account.imported.isEmpty {
-                Section("Imported · \(account.imported.count) videos") {
-                    ForEach(matches) { row in
-                        VStack(alignment:.leading,spacing:5) {
-                            Text("Watched \(row.time.formatted(date:.abbreviated,time:.shortened))").font(.caption).foregroundStyle(.secondary)
-                            VideoCard(clip:row.clip,compact:true)
+                if !account.imported.isEmpty {
+                    Section("Imported · \(account.imported.count) videos") {
+                        ForEach(matches) { row in
+                            VStack(alignment:.leading,spacing:5) {
+                                Text("Watched \(row.time.formatted(date:.abbreviated,time:.shortened))").font(.caption).foregroundStyle(.secondary)
+                                VideoCard(clip:row.clip,compact:true)
+                            }
                         }
                     }
                 }
-            }
+            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
         }
         .oledList()
         .navigationTitle("YouTube history")

@@ -25,6 +25,9 @@ struct TubaApp: App {
                 .environment(player.library)
                 .environment(account)
                 .tint(Palette.color(accent))
+                .task(id:account.sessionID) {
+                    if account.connected && account.channel == nil && !account.busy { await account.refresh() }
+                }
                 .onChange(of: player.library.privateMode) { _, _ in player.historyModeChanged() }
                 .onChange(of: scene) { _, phase in if phase != .active { player.endBoost(); player.savePosition() } }
         }

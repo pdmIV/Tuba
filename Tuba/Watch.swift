@@ -3,6 +3,7 @@ import SwiftUI
 struct WatchView: View {
     @Environment(Playback.self) private var p
     @Environment(Library.self) private var library
+    @Environment(\.openURL) private var openURL
     @State private var fullScreen = false
     @State private var web = false
     @State private var details = false
@@ -120,8 +121,8 @@ struct WatchView: View {
                 playlistButton
                 Divider()
                 Button("Web player",systemImage:"globe") { p.pause(); web = true }
-                Link(destination:clip.link.appending(queryItems:[.init(name:"t",value:String(Int(p.elapsed)))])) {
-                    Label("Open in YouTube",systemImage:"arrow.up.right")
+                Button("Open in YouTube",systemImage:"arrow.up.right") {
+                    openURL(clip.link.appending(queryItems:[.init(name:"t",value:String(Int(p.elapsed)))]))
                 }
                 Divider()
                 Button("Close player",systemImage:"xmark",role:.destructive) { p.close() }
@@ -185,35 +186,38 @@ private struct UpNext: View {
 }
 
 private struct VideoDetails: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Playback.self) private var p
     @Environment(\.dismiss) private var dismiss
     let clip: Clip
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Text(clip.title).font(.headline).textSelection(.enabled)
-                    if !clip.metadata.isEmpty { Text(clip.metadata).font(.caption).foregroundStyle(.secondary) }
-                    if !p.related.description.isEmpty {
-                        Text(p.related.description).font(.callout).textSelection(.enabled)
+                Group {
+                    Section {
+                        Text(clip.title).font(.headline).textSelection(.enabled)
+                        if !clip.metadata.isEmpty { Text(clip.metadata).font(.caption).foregroundStyle(.secondary) }
+                        if !p.related.description.isEmpty {
+                            Text(p.related.description).font(.callout).textSelection(.enabled)
+                        }
                     }
-                }
-                if !p.related.chapters.isEmpty {
-                    Section("Chapters") {
-                        ForEach(p.related.chapters) { chapter in
-                            Button {
-                                p.seek(Double(chapter.id))
-                                dismiss()
-                            } label: {
-                                HStack {
-                                    Text(WatchTime.label(Double(chapter.id))).monospacedDigit()
-                                    Text(chapter.title).foregroundStyle(.primary)
+                    if !p.related.chapters.isEmpty {
+                        Section("Chapters") {
+                            ForEach(p.related.chapters) { chapter in
+                                Button {
+                                    p.seek(Double(chapter.id))
+                                    dismiss()
+                                } label: {
+                                    HStack {
+                                        Text(WatchTime.label(Double(chapter.id))).monospacedDigit()
+                                        Text(chapter.title).foregroundStyle(.primary)
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Section("Playback") { PlaybackDetails() }
+                    Section("Playback") { PlaybackDetails() }
+                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
             }
             .oledList()
             .navigationTitle("Video details").navigationBarTitleDisplayMode(.inline)
@@ -223,6 +227,7 @@ private struct VideoDetails: View {
 }
 
 private struct PlaylistPicker: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     let clip: Clip
@@ -231,26 +236,28 @@ private struct PlaylistPicker: View {
         let key = name.trimmingCharacters(in:.whitespacesAndNewlines)
         NavigationStack {
             List {
-                HStack {
-                    TextField("New playlist",text:$name)
-                    Button("Create") {
-                        library.data.lists[key] = [clip]
-                        dismiss()
-                    }.disabled(key.isEmpty || library.data.lists[key] != nil)
-                }
-                ForEach(library.data.lists.keys.sorted(),id:\.self) { list in
-                    let included = library.data.lists[list]?.contains { $0.id == clip.id } == true
-                    Button {
-                        library.data.lists[list]?.append(clip)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(list)
-                            Spacer()
-                            if included { Image(systemName:"checkmark") }
-                        }
-                    }.disabled(included)
-                }
+                Group {
+                    HStack {
+                        TextField("New playlist",text:$name)
+                        Button("Create") {
+                            library.data.lists[key] = [clip]
+                            dismiss()
+                        }.disabled(key.isEmpty || library.data.lists[key] != nil)
+                    }
+                    ForEach(library.data.lists.keys.sorted(),id:\.self) { list in
+                        let included = library.data.lists[list]?.contains { $0.id == clip.id } == true
+                        Button {
+                            library.data.lists[list]?.append(clip)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text(list)
+                                Spacer()
+                                if included { Image(systemName:"checkmark") }
+                            }
+                        }.disabled(included)
+                    }
+                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
             }
             .oledList()
             .navigationTitle("Add to playlist").navigationBarTitleDisplayMode(.inline)

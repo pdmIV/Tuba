@@ -15,6 +15,7 @@ enum Palette {
 }
 
 struct ColorSettings: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
     @AppStorage("accentRGB") private var accent = Palette.red
     @AppStorage("progressRGB") private var progress = Palette.red
     private let choices = [Palette.red,0xFF8A32,0x3DBC73,0x16BCD6,0x427CFF,0xA472FF,0xFA5594]
@@ -25,32 +26,34 @@ struct ColorSettings: View {
     }
     var body: some View {
         Form {
-            Section {
-                HStack {
-                    Label("Now playing",systemImage:"play.fill").foregroundStyle(Palette.color(accent))
-                    Spacer()
-                    Text("1:42").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                ProgressView(value:0.62).tint(Palette.color(progress))
-            } header: { Text("Preview") }
-            Section("Choose a color") {
-                ColorPicker("Accent",selection:binding($accent),supportsOpacity:false)
-                ColorPicker("Playback progress",selection:binding($progress),supportsOpacity:false)
-            }
-            Section("Match both colors") {
-                LazyVGrid(columns:[GridItem(.adaptive(minimum:36))]) {
-                    ForEach(choices,id:\.self) { rgb in
-                        Button { accent = rgb; progress = rgb } label: {
-                            Circle().fill(Palette.color(rgb)).frame(width:34,height:34).overlay {
-                                if accent == rgb && progress == rgb {
-                                    Image(systemName:"checkmark").font(.caption.bold()).foregroundStyle(.white)
-                                }
-                            }
-                        }.buttonStyle(.plain).accessibilityLabel(String(format:"Color #%06X",rgb))
+            Group {
+                Section {
+                    HStack {
+                        Label("Now playing",systemImage:"play.fill").foregroundStyle(Palette.color(accent))
+                        Spacer()
+                        Text("1:42").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
+                    ProgressView(value:0.62).tint(Palette.color(progress))
+                } header: { Text("Preview") }
+                Section("Choose a color") {
+                    ColorPicker("Accent",selection:binding($accent),supportsOpacity:false)
+                    ColorPicker("Playback progress",selection:binding($progress),supportsOpacity:false)
                 }
-                Button("Reset colors") { accent = Palette.red; progress = Palette.red }
-            }
+                Section("Match both colors") {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:36))]) {
+                        ForEach(choices,id:\.self) { rgb in
+                            Button { accent = rgb; progress = rgb } label: {
+                                Circle().fill(Palette.color(rgb)).frame(width:34,height:34).overlay {
+                                    if accent == rgb && progress == rgb {
+                                        Image(systemName:"checkmark").font(.caption.bold()).foregroundStyle(.white)
+                                    }
+                                }
+                            }.buttonStyle(.plain).accessibilityLabel(String(format:"Color #%06X",rgb))
+                        }
+                    }
+                    Button("Reset colors") { accent = Palette.red; progress = Palette.red }
+                }
+            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
         }.oledList().navigationTitle("Colors").navigationBarTitleDisplayMode(.inline)
     }
 }
