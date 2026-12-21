@@ -5,11 +5,13 @@ import Observation
 import Security
 
 enum AccountError: LocalizedError {
-    case setup, invalidResponse, denied, session, storage, api(Int)
+    case upgrade, disabled, setup, invalidResponse, denied, session, storage, api(Int)
     var errorDescription: String? {
         switch self {
+        case .upgrade: "Open Settings → YouTube account → Enable YouTube actions to grant permission."
+        case .disabled: "YouTube has disabled comments for this video."
         case .setup: "Enter an iOS OAuth client ID from Google Cloud."
-        case .denied: "Google didn’t grant read access. Check the test users and consent screen in Google Cloud."
+        case .denied: "Google didn’t grant YouTube access. Check the test users and consent screen in Google Cloud."
         case .invalidResponse: "The response didn’t match this sign-in attempt. Start again."
         case .session: "Sign in again. Check the client ID, bundle ID and Google consent settings."
         case .storage: "iOS couldn’t access the Keychain. Check the signing profile."
@@ -20,7 +22,8 @@ enum AccountError: LocalizedError {
 }
 
 struct GoogleAuthorization {
-    static let scope = "https://www.googleapis.com/auth/youtube.readonly"
+    static let readScope = "https://www.googleapis.com/auth/youtube.readonly"
+    static let scope = "https://www.googleapis.com/auth/youtube.force-ssl"
     let client: String
     let scheme: String
     let verifier: String
@@ -134,6 +137,15 @@ final class YouTubeAccount {
     }
     private(set) var client = UserDefaults.standard.string(forKey:"iosOAuthClient") ?? ""
     private(set) var connected = false
+    private(set) var canWrite = UserDefaults.standard.bool(forKey:"youtubeWriteGrant")
+    private(set) var sessionID = UUID()
+    var imported = [WatchRecord]()
+    var importedIDs = Set<String>()
+    var feedID = UUID()
+    var ratings = [String:Bool]()
+    var memberships = [String:String]()
+    var pending = Set<String>()
+    @ObservationIgnored private var refreshing: Task<Void,Error>?
     private(set) var busy = false
     var message: String?
     var channel: ChannelPage.Entry?
@@ -146,34 +158,45 @@ final class YouTubeAccount {
 
     init() {
         if !client.isEmpty { connected = (try? RefreshKey.read(client)) != nil }
+        if connected { Task { await restoreImport() } }
     }
     private func exchange(_ fields:[String:String]) async throws {
         var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/token")!,timeoutInterval:20)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type")
         request.httpBody = GoogleAuthorization.form(fields)
+        let session = sessionID
         let (data,response) = try await network.data(for:request)
+        guard sessionID == session else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse else { throw AccountError.invalidResponse }
         guard response.statusCode == 200 else {
             if response.statusCode == 400 || response.statusCode == 401 { throw AccountError.session }
             throw AccountError.api(response.statusCode)
         }
         let token = try JSONDecoder().decode(Token.self,from:data)
-        if let scopes = token.scope, !scopes.split(separator:" ").contains(Substring(GoogleAuthorization.scope)) {
-            throw AccountError.denied
+        let newGrant = fields["grant_type"] == "authorization_code"
+        let scopes = token.scope?.split(separator:" ").map(String.init) ?? []
+        let write = scopes.contains(GoogleAuthorization.scope) || (token.scope == nil && (newGrant || canWrite))
+        if !write && !scopes.contains(GoogleAuthorization.readScope) && token.scope != nil { throw AccountError.denied }
+        if newGrant {
+            guard write,token.refresh_token != nil else { throw AccountError.denied }
         }
         if let value = token.refresh_token { try RefreshKey.write(value,client:client) }
+        if newGrant { resetSession() }
+        canWrite = write
+        UserDefaults.standard.set(write,forKey:"youtubeWriteGrant")
         access = token.access_token
         expiry = Date().addingTimeInterval(TimeInterval(token.expires_in) - 60)
         connected = true
     }
     func connect(id:String, authorize:@MainActor (URL, String) async throws -> URL) async {
-        guard !busy, !connected else { return }
+        guard !busy, pending.isEmpty else { return }
         busy = true
         defer { busy = false }
         message = nil
         do {
             let auth = try GoogleAuthorization(id.trimmingCharacters(in:.whitespacesAndNewlines))
+            guard !connected || client == auth.client else { throw AccountError.setup }
             client = auth.client
             UserDefaults.standard.set(client,forKey:"iosOAuthClient")
             let result = try await authorize(auth.startURL(),auth.scheme)
@@ -184,13 +207,56 @@ final class YouTubeAccount {
         } catch ASWebAuthenticationSessionError.canceledLogin { return }
         catch { message = error.localizedDescription }
     }
-    private func fetch(_ resource:String, page:String? = nil) async throws -> ChannelPage {
-        if access == nil || expiry <= Date() {
-            guard let refresh = try RefreshKey.read(client) else { throw AccountError.session }
+    private func resetSession() {
+        sessionID = UUID()
+        clearImport()
+        refreshing?.cancel()
+        refreshing = nil
+        ratings = [:]
+        memberships = [:]
+        subscriptions = []; playlists = []; next = [:]; channel = nil
+    }
+
+    private func ensureToken() async throws {
+        guard connected else { throw AccountError.session }
+        if let refreshing { return try await refreshing.value }
+        if access != nil && expiry > Date() { return }
+        guard let refresh = try RefreshKey.read(client) else { throw AccountError.session }
+        let session = sessionID
+        let task = Task {
+            try Task.checkCancellation()
             try await exchange(["client_id":client,"refresh_token":refresh,"grant_type":"refresh_token"])
         }
-        guard let access, ["channels","subscriptions","playlists"].contains(resource) else { throw AccountError.session }
-        var parts = URLComponents(string:"https://www.googleapis.com/youtube/v3/" + resource)!
+        refreshing = task
+        defer { if sessionID == session { refreshing = nil } }
+        try await task.value
+    }
+
+    func api(_ path:String, _ query:[String:String],method:String = "GET", body:Data? = nil) async throws -> Data {
+        let session = sessionID
+        try await ensureToken()
+        try Task.checkCancellation()
+        guard session == sessionID, let access, connected else { throw CancellationError() }
+        guard method == "GET" || canWrite else { throw AccountError.upgrade }
+        var parts = URLComponents(string:"https://www.googleapis.com/youtube/v3")!
+        parts.path += "/" + path
+        parts.queryItems = query.map { URLQueryItem(name:$0.key,value:$0.value) }
+        guard let url = parts.url else { throw AccountError.invalidResponse }
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:20)
+        request.httpMethod = method
+        request.httpBody = body
+        if body != nil { request.setValue("application/json",forHTTPHeaderField:"Content-Type") }
+        request.setValue("Bearer " + access,forHTTPHeaderField:"Authorization")
+        let (data,response) = try await network.data(for:request)
+        guard session == sessionID, connected else { throw CancellationError() }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { expiry = .distantPast; throw AccountError.session }
+        if status == 403 && String(decoding:data,as:UTF8.self).contains("commentsDisabled") { throw AccountError.disabled }
+        guard (200...299).contains(status) else { throw AccountError.api(status) }
+        return data
+    }
+
+    func fetch(_ resource:String, page:String? = nil) async throws -> ChannelPage {
         var fields = ["part":"snippet","mine":"true","maxResults":"50",
                       "fields":"nextPageToken,items(id,snippet(title))"]
         if resource == "subscriptions" {
@@ -198,14 +264,7 @@ final class YouTubeAccount {
             fields["fields"] = "nextPageToken,items(id,snippet(title,resourceId(channelId)))"
         }
         fields["pageToken"] = page
-        parts.queryItems = fields.map { URLQueryItem(name:$0.key,value:$0.value) }
-        guard let url = parts.url else { throw AccountError.invalidResponse }
-        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:20)
-        request.setValue("Bearer " + access,forHTTPHeaderField:"Authorization")
-        let (data,response) = try await network.data(for:request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 { expiry = .distantPast; throw AccountError.session }
-        guard status == 200 else { throw AccountError.api(status) }
+        let data = try await api(resource,fields)
         return try JSONDecoder().decode(ChannelPage.self,from:data)
     }
     private func load() async throws {
@@ -231,16 +290,18 @@ final class YouTubeAccount {
         } catch { if !Task.isCancelled { message = error.localizedDescription } }
     }
     func disconnect() async {
-        guard !busy else { return }
+        guard !busy, pending.isEmpty else { return }
         busy = true
         defer { busy = false }
         message = nil
         let revoke = (try? RefreshKey.read(client)) ?? access
         do { try RefreshKey.remove(client) } catch { message = error.localizedDescription }
+        resetSession()
+        canWrite = false
+        UserDefaults.standard.removeObject(forKey:"youtubeWriteGrant")
         connected = false
         access = nil
         expiry = .distantPast
-        subscriptions = []; playlists = []; next = [:]; channel = nil
         network.configuration.urlCache?.removeAllCachedResponses()
         guard let revoke else { return }
         var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/revoke")!,timeoutInterval:10)

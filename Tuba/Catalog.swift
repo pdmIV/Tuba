@@ -8,6 +8,23 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     var length = ""
     var detail = ""
     var short = false
+    var published: Date?
+    static func publication(_ raw:String) -> Date? {
+        let value = raw.count == 10 ? raw + "T00:00:00Z" : raw
+        return try? Date.ISO8601FormatStyle().parse(value)
+    }
+    var ageLabel:String {
+        if let published {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.unitsStyle = .full
+            return formatter.localizedString(for:published,relativeTo:Date())
+        }
+        return detail.components(separatedBy:" · ").first { $0.contains("ago") } ?? ""
+    }
+    var metadata:String {
+        guard published != nil else { return detail }
+        return (detail.components(separatedBy:" · ").filter { !$0.isEmpty && !$0.contains("ago") } + [ageLabel]).joined(separator:" · ")
+    }
     var thumbnail: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg") }
     var link: URL { URL(string: "https://youtu.be/\(id)")! }
     static let sample = Clip(id: "sample", title: "Bip Bop", channel: "Apple HLS test stream")
@@ -61,7 +78,7 @@ struct VideoLink {
 }
 
 enum Feed: Hashable, Sendable {
-    case home, search(String), channel(String), related(String), shorts
+    case home, search(String), channel(String), channelShorts(String), related(String), shorts
 }
 
 struct Chapter: Identifiable, Sendable {
@@ -80,7 +97,7 @@ struct Page: Sendable {
     var version = ""
     var visitor = ""
     var commentsToken: String?
-    var comments: [String] = []
+    var discussion: [DiscussionItem] = []
 }
 
 enum CatalogError: LocalizedError {
@@ -120,6 +137,7 @@ enum FeedParser {
         let root = try JSONSerialization.jsonObject(with: data)
         var result = Page()
         var seen = Set<String>()
+        var replyTokens = [String:String]()
         let types = ["videoRenderer","compactVideoRenderer","gridVideoRenderer","videoWithContextRenderer",
                      "reelItemRenderer","shortsLockupViewModel","lockupViewModel","playlistVideoRenderer"]
         func walk(_ item: Any, comments: Bool = false) {
@@ -144,11 +162,19 @@ enum FeedParser {
                     || k.hasPrefix("adslot") || k == "addisplayrenderer" || k == "adplacements"
                     || k == "infeedadlayoutrenderer"
             }) { return }
+            if let thread = d["commentThreadRenderer"] as? ObjectMap {
+                if let id = first("commentId",in:thread["commentViewModel"] ?? thread["comment"]) as? String,
+                   let command = first("continuationCommand",in:thread["replies"]) as? ObjectMap,
+                   let token = command["token"] as? String { replyTokens[id] = token }
+                // Reply cursors belong to the thread, never the main page.
+                return
+            }
             if let comment = d["commentEntityPayload"] as? ObjectMap,
                let p = comment["properties"] as? ObjectMap {
                 let body = text(p["content"])
                 let name = text((comment["author"] as? ObjectMap)?["displayName"])
-                if !body.isEmpty { result.comments.append(name + "\n" + body) }
+                let id = p["commentId"] as? String ?? comment["key"] as? String ?? UUID().uuidString
+                if !body.isEmpty { result.discussion.append(DiscussionItem(id:id,author:name,text:body)) }
                 return
             }
             if let c = d["continuationItemRenderer"], let cmd = first("continuationCommand", in: c) as? ObjectMap,
@@ -176,7 +202,10 @@ enum FeedParser {
                 let badge = first("thumbnailBadgeViewModel", in: v) as? ObjectMap
                 let length = text(v["lengthText"] ?? badge?["text"])
                 let views = [text(v["viewCountText"]), text(v["publishedTimeText"])].filter { !$0.isEmpty }
-                let detail = lines.count > 1 ? lines[1] : views.joined(separator: " · ")
+                var detail = lines.count > 1 ? lines.dropFirst().joined(separator:" · ") : views.joined(separator: " · ")
+                if !detail.contains("ago"),let age = (lines + views).first(where:{ $0.contains("ago") }) {
+                    detail = [detail,age].filter { !$0.isEmpty }.joined(separator:" · ")
+                }
                 seen.insert(id)
                 result.clips.append(Clip(id: id, title: title, channel: channel,
                     channelID: browse.hasPrefix("UC") ? browse : "", length: length, detail: detail, short: short))
@@ -189,6 +218,10 @@ enum FeedParser {
             }
         }
         walk(root)
+        for index in result.discussion.indices {
+            let id = result.discussion[index].id
+            result.discussion[index].token = replyTokens[id]
+        }
         result.chapters.sort { $0.id < $1.id }
         return result
     }
@@ -227,6 +260,7 @@ actor Catalog {
         var query = [URLQueryItem(name: "hl", value: "en")]
         switch feed {
         case .home: url.path = "/"
+        case .channelShorts(let id): url.path = "/channel/\(id)/shorts"
         case .channel(let id): url.path = "/channel/\(id)/videos"
         case .related(let id):
             url.path = "/watch"; endpoint = "next"; query.append(.init(name: "v", value: id))

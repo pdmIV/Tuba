@@ -196,6 +196,7 @@ final class Playback {
                 self?.nowPlaying()
             }
             if var result = await page.value, !Task.isCancelled, self?.current?.id == clip.id {
+                if let date = result.media?.published { self?.current?.published = date }
                 if let title = result.media?.title { self?.current?.title = title }
                 result.media = nil
                 result.clips.removeAll { $0.id == clip.id }

@@ -33,12 +33,12 @@ struct Following: View {
                     if failed > 0 { Text("Couldn’t refresh \(failed) channels. Pull down to retry.").font(.callout).foregroundStyle(.secondary) }
                     ForEach(clips.filter { item in
                         !store.data.hidden.contains(item.id) && (filter == "All" ||
-                            (filter == "Unwatched" && !store.data.history.contains { $0.id == item.id }) ||
+                            (filter == "Unwatched" && !store.data.seen(item.id)) ||
                             (filter == "Live" && item.length.uppercased() == "LIVE"))
                     }) { clip in VideoCard(clip:clip) }
                 }
             }.padding(.horizontal)
-        }.navigationTitle("Following").task(id:store.data.follows) { await refresh() }.refreshable { await refresh() }
+        }.oledCanvas().navigationTitle("Following").task(id:store.data.follows) { await refresh() }.refreshable { await refresh() }
     }
 
     func refresh() async {
@@ -71,7 +71,7 @@ struct Following: View {
         var seen = Set<String>()
         clips = latest.filter { seen.insert($0.id).inserted }.sorted { Self.age($0.detail) < Self.age($1.detail) }
     }
-    static func age(_ detail:String) -> Int {
+    nonisolated static func age(_ detail:String) -> Int {
         let words = detail.lowercased().split(separator:" ")
         for (index,word) in words.enumerated() where index > 0 {
             for (prefix,seconds) in ["second":1,"minute":60,"hour":3600,"day":86400,"week":604800,"month":2592000,"year":31536000] where word.hasPrefix(prefix) {
@@ -98,13 +98,14 @@ struct ClipList: View {
             ForEach(clips) { clip in VideoCard(clip:clip,compact:true) }
                 .onDelete { clips.remove(atOffsets:$0) }
                 .onMove { clips.move(fromOffsets:$0,toOffset:$1) }
-        }.listStyle(.plain).navigationTitle(name)
+        }.oledList().listStyle(.plain).navigationTitle(name)
             .toolbar { EditButton() }
             .overlay { if clips.isEmpty { ContentUnavailableView("No videos",systemImage:"rectangle.stack") } }
     }
 }
 
 struct LibraryView: View {
+    @Environment(YouTubeAccount.self) private var account
     @Environment(Library.self) var store
     @Binding var settings: Bool
     @State private var newList = false
@@ -122,11 +123,18 @@ struct LibraryView: View {
                         let ids = Set(items.map(\.id))
                         store.data.position = store.data.position.filter { ids.contains($0.key) }
                         store.data.progress = store.data.progress.filter { ids.contains($0.key) }
+                        let removed = Set(store.data.history.map(\.id)).subtracting(ids)
+                        store.data.watchedIDs?.subtract(removed)
                         store.data.history = items
                     }))
                 } label: { Label("History",systemImage:"clock.arrow.circlepath") }
             } header: { Text("On this device") }
-            Section { AccountLink() }
+            Section("YouTube") {
+                AccountLink()
+                if account.connected {
+                    NavigationLink { AccountHistory() } label: { Label("YouTube history",systemImage:"clock.arrow.circlepath") }
+                }
+            }
             Section("Playlists") {
                 Button("New playlist",systemImage:"plus") { name = ""; newList = true }
                 ForEach(store.data.lists.keys.sorted(),id:\.self) { key in
@@ -136,7 +144,7 @@ struct LibraryView: View {
                         .swipeActions { Button("Delete",role:.destructive) { store.data.lists[key] = nil } }
                 }
             }
-        }.navigationTitle("Library")
+        }.oledList().navigationTitle("Library")
             .toolbar { Button("Settings",systemImage:"gearshape") { settings = true } }
             .alert("New playlist",isPresented:$newList) {
                 TextField("Name",text:$name)
@@ -166,7 +174,7 @@ struct Preferences: View {
             Form {
                 Section { AccountLink() }
                 Section("Appearance") {
-                    Picker("Theme",selection:$theme) { ForEach(["System","Dark","Light"],id:\.self) { Text($0) } }
+                    Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }
                     NavigationLink("Colors") { ColorSettings() }
                     Toggle("Show Continue Watching",isOn:$showContinue)
                     Toggle("Hide Shorts tab",isOn:$hideShorts)
@@ -195,7 +203,7 @@ struct Preferences: View {
                     if exportError { Text("Couldn’t prepare export. Check available storage.").foregroundStyle(.orange) }
                     Button("Restore hidden videos") { store.data.hidden.removeAll() }.disabled(store.data.hidden.isEmpty)
                     Button("Clear watch and search history",role:.destructive) { confirm = true }
-                } footer: { Text("Follows, likes and playlists live on this device. Google sign-in applies only to the YouTube account view.") }
+                } footer: { Text("New means unwatched in Tuba. Clearing history resets these badges. Private mode hides badges and stops saving playback history. YouTube actions still update your account.") }
                 Section("Diagnostics") {
                     Button("Play Apple test stream",systemImage:"waveform") {
                         dismiss()
@@ -211,7 +219,7 @@ struct Preferences: View {
                     }
                     LabeledContent("Tuba",value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                 }
-            }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            }.oledList().navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() } }
                 .onDisappear { if let exportURL { try? FileManager.default.removeItem(at:exportURL) } }
                 .confirmationDialog("Clear history and playback positions?",isPresented:$confirm) {

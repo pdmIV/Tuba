@@ -7,6 +7,7 @@ struct PublicMedia: Sendable {
     let status: String
     let title: String?
     var description: String?
+    var published: Date?
     var manifest: URL?
     var combined: URL?
     var audio: URL?
@@ -22,6 +23,10 @@ struct PublicMedia: Sendable {
         guard status == "OK" else { return Self(id:id,status:status,title:nil) }
         guard details?["videoId"] as? String == id else { return nil }
         var result = Self(id:id,status:status,title:details?["title"] as? String)
+        if let micro = (payload["microformat"] as? ObjectMap)?["playerMicroformatRenderer"] as? ObjectMap,
+           let raw = (micro["publishDate"] ?? micro["uploadDate"]) as? String {
+            result.published = Clip.publication(raw)
+        }
         result.description = details?["shortDescription"] as? String
         guard let data = payload["streamingData"] as? ObjectMap else { return result }
         func trusted(_ value:Any?) -> URL? {

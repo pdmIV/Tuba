@@ -61,6 +61,7 @@ struct VideoCard: View {
             Button { p.play(clip) } label: {
                 Poster(clip: clip)
                     .aspectRatio(16/9, contentMode: .fit)
+                    .overlay(alignment:.topTrailing) { UnwatchedBadge(clip:clip) }
                     .overlay(alignment: .bottomTrailing) {
                         if !clip.length.isEmpty {
                             Text(clip.length).font(.caption2.bold().monospacedDigit())
@@ -86,7 +87,7 @@ struct VideoCard: View {
                             } label: { Text(clip.channel).lineLimit(1).foregroundStyle(.secondary) }
                         } else { Text(clip.channel).foregroundStyle(.secondary).lineLimit(1) }
                     }
-                    if !clip.detail.isEmpty { Text(clip.detail).foregroundStyle(.secondary).lineLimit(1) }
+                    if !clip.metadata.isEmpty { Text(clip.metadata).foregroundStyle(.secondary).lineLimit(1) }
                 }.font(.caption)
                 Spacer(minLength: 0)
                 if clip.id == "fixture" { SaveButton(clip: clip).labelStyle(.iconOnly) }
@@ -101,6 +102,10 @@ struct VideoCard: View {
 
 struct Browsing: View {
     @AppStorage("showContinue") private var showContinue = true
+    @Environment(YouTubeAccount.self) private var account
+    @State private var personalized = true
+    @State private var channels:[FeedChannel] = []
+    @State private var notice:String?
     let feed: Feed
     var owner: Clip?
     @Environment(Library.self) var library
@@ -112,14 +117,29 @@ struct Browsing: View {
     @State private var requestID = UUID()
     private let categories = ["Explore","Music","Gaming","Technology","News","Podcasts","Sports","Live"]
     var source: Feed { feed == .home && category != "Explore" ? .search(category) : feed }
+    var forYou:Bool { account.connected && personalized && (source == .home || source == .shorts) }
     var visible: [Clip] { page.clips.filter { !library.data.hidden.contains($0.id) } }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
+                if account.connected && (feed == .home || feed == .shorts) {
+                    HStack {
+                        Picker("Feed",selection:Binding(get:{personalized && category == "Explore"},set:{ value in
+                            personalized = value
+                            category = "Explore"
+                        })) {
+                            Text("For You").tag(true)
+                            Text("Explore").tag(false)
+                        }.pickerStyle(.segmented)
+                        Link(destination:URL(string:feed == .shorts ? "https://www.youtube.com/shorts/" : "https://www.youtube.com/")!) {
+                            Label("YouTube",systemImage:"arrow.up.right").font(.caption.bold())
+                        }.fixedSize()
+                    }
+                }
                 if feed == .home {
                     ScrollView(.horizontal) {
                         HStack {
-                            ForEach(categories, id: \.self) { item in
+                            ForEach(account.connected ? Array(categories.dropFirst()) : categories, id: \.self) { item in
                                 Button(item) { category = item }.font(.subheadline.weight(.medium))
                                     .padding(.horizontal,15).padding(.vertical,9)
                                     .foregroundStyle(item == category ? Color(uiColor:.systemBackground) : Color.primary)
@@ -137,12 +157,8 @@ struct Browsing: View {
                         }.scrollIndicators(.hidden)
                     }
                 }
-                if let owner {
-                    let active = library.data.follows.contains { $0.channelID == owner.channelID }
-                    Button(active ? "Following" : "Follow channel", systemImage: active ? "checkmark" : "plus") {
-                        library.toggle(owner, in: \.follows)
-                    }.buttonStyle(.glassProminent)
-                }
+                if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                if let owner { ChannelButton(clip:owner) }
                 if feed == .shorts {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 16) {
                         ForEach(visible) { clip in
@@ -150,8 +166,12 @@ struct Browsing: View {
                                 Poster(clip: clip).aspectRatio(9/16, contentMode: .fit)
                                     .overlay { LinearGradient(colors:[.clear,.black.opacity(0.86)], startPoint:.center, endPoint:.bottom) }
                                     .overlay(alignment:.bottomLeading) {
-                                        Text(clip.title).font(.subheadline.bold()).foregroundStyle(.white).multilineTextAlignment(.leading).lineLimit(3).padding(12)
-                                    }.clipShape(.rect(cornerRadius: 16))
+                                        VStack(alignment:.leading,spacing:4) {
+                                            Text(clip.title).font(.subheadline.bold()).lineLimit(3)
+                                            if !clip.ageLabel.isEmpty { Text(clip.ageLabel).font(.caption) }
+                                        }.foregroundStyle(.white).multilineTextAlignment(.leading).padding(12)
+                                    }.overlay(alignment:.topTrailing) { UnwatchedBadge(clip:clip) }
+                                    .clipShape(.rect(cornerRadius: 16))
                             }.accessibilityLabel("Play Short " + clip.title)
                         }
                     }
@@ -166,14 +186,15 @@ struct Browsing: View {
                         Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         Button("Try again") { Task { await load() } }.buttonStyle(.glass)
                     }.frame(maxWidth:.infinity)
-                } else if page.token != nil && !page.version.isEmpty {
+                } else if (forYou && !channels.isEmpty) || (page.token != nil && !page.version.isEmpty) {
                     Button("Load more") { Task { await load(more: true) } }.buttonStyle(.glass).frame(maxWidth:.infinity)
                 } else if visible.isEmpty {
                     ContentUnavailableView("No videos", systemImage:"play.rectangle", description: Text("Try a different search or refresh the feed."))
                 }
             }.padding(.horizontal).padding(.bottom,30)
         }
-        .task(id: source) { await load() }
+        .oledCanvas()
+        .task(id:FeedKey(feed:source,account:forYou ? account.feedID : nil)) { await load() }
         .refreshable { await load() }
     }
 
@@ -194,10 +215,41 @@ struct Browsing: View {
             return
         }
         let request = source
-        if !more { page = Page(clips: request == .home ? library.data.home : []) }
+        let personal = forYou
+        let session = account.sessionID
+        if !more {
+            channels = []
+            notice = nil
+            page = Page(clips: request == .home && !personal ? library.data.home : [])
+        }
         do {
+            if personal && (!more || !channels.isEmpty) {
+                var seeds = channels
+                if !more { seeds = try await account.seeds() }
+                var batch:[Clip] = []
+                let known = Set(page.clips.map(\.id))
+                for _ in 0..<3 where batch.isEmpty && !seeds.isEmpty {
+                    let group = Array(seeds.prefix(6))
+                    seeds.removeFirst(group.count)
+                    let clips = await PersonalFeed.uploads(group,shorts:request == .shorts)
+                    try Task.checkCancellation()
+                    let fresh = clips.filter { !known.contains($0.id) && !library.data.hidden.contains($0.id) }
+                    batch = await account.dates(fresh)
+                }
+                guard id == requestID,session == account.sessionID,!Task.isCancelled else { return }
+                channels = seeds
+                let watched = library.privateMode ? Set<String>() :
+                    (library.data.watchedIDs ?? Set(library.data.history.map(\.id))).union(account.importedIDs)
+                page.clips += PersonalFeed.rank(batch,watched:watched,hidden:library.data.hidden)
+                if !page.clips.isEmpty || !channels.isEmpty {
+                    notice = page.clips.isEmpty ? "No matching uploads in this batch. Load more channels below." : nil
+                    return
+                }
+                notice = "No matching uploads from subscriptions or liked channels. Showing Explore."
+            }
             var result = try await Catalog.shared.page(request, after: more ? page : nil)
-            guard id == requestID, !Task.isCancelled else { return }
+            if account.connected && !library.privateMode { result.clips = await account.dates(result.clips) }
+            guard id == requestID, !Task.isCancelled, session == account.sessionID else { return }
             if let owner {
                 for index in result.clips.indices {
                     result.clips[index].channelID = owner.channelID
@@ -210,7 +262,7 @@ struct Browsing: View {
                 if page.token == result.token { result.token = nil }
             }
             page = result
-            if request == .home && !more && !result.clips.isEmpty && !library.privateMode {
+            if request == .home && !account.connected && !more && !result.clips.isEmpty && !library.privateMode {
                 library.data.home = Array(result.clips.prefix(24))
             }
         } catch {
@@ -251,7 +303,7 @@ struct SearchView: View {
                             }
                         }
                     }
-                }.onAppear { if !TubaApp.testing { focused = true } }
+                }.oledList().onAppear { if !TubaApp.testing { focused = true } }
             } else {
                 Browsing(feed: .search(submitted)).id(submitted)
                     .toolbar {

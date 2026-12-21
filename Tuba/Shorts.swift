@@ -31,6 +31,7 @@ private struct ShortSurface: UIViewRepresentable {
 struct ShortsPlayer: View {
     let session: ShortSession
     @State private var index: Int
+    @State private var discussion: Clip?
     @State private var webClip: Clip?
     @State private var fill = true
     @State private var started = false
@@ -90,16 +91,19 @@ struct ShortsPlayer: View {
                     Spacer()
                     HStack(alignment:.bottom,spacing:16) {
                         VStack(alignment:.leading,spacing:8) {
-                            if !clip.channel.isEmpty { Text(clip.channel).font(.headline) }
+                            let current = p.current?.id == clip.id ? (p.current ?? clip) : clip
+                            if !current.channel.isEmpty { Text(current.channel).font(.headline).lineLimit(1) }
+                            if !current.channelID.isEmpty { ChannelButton(clip:current).id(current.channelID).controlSize(.small) }
+                            if !current.ageLabel.isEmpty { Text(current.ageLabel).font(.caption).foregroundStyle(.white.opacity(0.85)) }
                             Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(3)
                                 .accessibilityIdentifier("short-title")
-                        }.shadow(radius:4).allowsHitTesting(false)
+                        }.shadow(radius:4)
                         Spacer(minLength:0)
                         VStack(spacing:16) {
-                            let liked = library.data.liked.contains { $0.id == clip.id }
-                            Button(liked ? "Unlike" : "Like",systemImage:liked ? "hand.thumbsup.fill" : "hand.thumbsup") {
-                                library.toggle(clip,in:\.liked)
-                            }
+                            RatingButton(clip:clip) { liked in
+                                Label(liked ? "Unlike" : "Like",systemImage:liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            }.id(clip.id)
+                            Button("Comments",systemImage:"bubble.left") { discussion = clip }
                             SaveButton(clip:clip)
                             ShareLink(item:clip.link)
                         }
@@ -117,6 +121,7 @@ struct ShortsPlayer: View {
             p.inShorts = true
             p.play(session.clips[index],at:session.start,show:false)
         }
+        .sheet(item:$discussion) { item in CommentsView(clip:item,source:p.related) }
         .sheet(item:$webClip) { clip in WebSheet(clip:clip,seconds:0) }
     }
     private func advance(_ delta:Int) {

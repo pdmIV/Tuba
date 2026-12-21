@@ -86,7 +86,7 @@ struct RootView: View {
         }) { session in ShortsPlayer(session:session) }
         .sheet(isPresented: $settings) { Preferences() }
         .fullScreenCover(isPresented: $p.expanded) { WatchView() }
-        .preferredColorScheme(theme == "Dark" ? .dark : theme == "Light" ? .light : nil)
+        .preferredColorScheme(theme == "Dark" || theme == "OLED Black" ? .dark : theme == "Light" ? .light : nil)
         .onChange(of: hideShorts) { _, hidden in if hidden && tab == 1 { tab = 0 } }
     }
 }

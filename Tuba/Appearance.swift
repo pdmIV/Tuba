@@ -51,6 +51,35 @@ struct ColorSettings: View {
                 }
                 Button("Reset colors") { accent = Palette.red; progress = Palette.red }
             }
-        }.navigationTitle("Colors").navigationBarTitleDisplayMode(.inline)
+        }.oledList().navigationTitle("Colors").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+
+private struct OLEDCanvas: ViewModifier {
+    @AppStorage("theme") private var theme = "Dark"
+    let list:Bool
+    func body(content:Content) -> some View {
+        content.scrollContentBackground(list && theme == "OLED Black" ? .hidden : .automatic)
+            .background { if theme == "OLED Black" { Color.black.ignoresSafeArea() } }
+    }
+}
+extension View {
+    func oledList() -> some View { modifier(OLEDCanvas(list:true)) }
+    func oledCanvas() -> some View { modifier(OLEDCanvas(list:false)) }
+}
+
+struct UnwatchedBadge: View {
+    @Environment(YouTubeAccount.self) private var account
+    @Environment(Library.self) private var library
+    let clip:Clip
+    var body:some View {
+        if !library.privateMode && !library.data.seen(clip.id) && !account.importedIDs.contains(clip.id) && clip != .sample {
+            Text("New").font(.system(size:11,weight:.bold))
+                .foregroundStyle(.black).padding(.horizontal,6).padding(.vertical,3)
+                .background(.white,in:.rect(cornerRadius:5))
+                .shadow(color:.black.opacity(0.22),radius:2,y:1)
+                .padding(8).allowsHitTesting(false)
+        }
     }
 }

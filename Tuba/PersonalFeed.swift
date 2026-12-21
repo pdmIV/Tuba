@@ -1,0 +1,124 @@
+import Foundation
+
+struct FeedKey: Hashable {
+    let feed:Feed
+    let account:UUID?
+}
+
+struct FeedChannel:Sendable,Hashable {
+    let id:String
+    let title:String
+}
+
+struct VideoBatch:Decodable {
+    struct Item:Decodable {
+        struct Snippet:Decodable {
+            let channelId:String
+            let channelTitle:String
+            let publishedAt:String?
+        }
+        let id:String
+        let snippet:Snippet
+    }
+    let items:[Item]
+}
+
+enum PersonalFeed {
+    static func channels(subscriptions:[FeedChannel],liked:[FeedChannel]) -> [FeedChannel] {
+        var seen = Set<String>()
+        var ordered:[FeedChannel] = []
+        for index in 0..<max(subscriptions.count,liked.count) {
+            for source in [subscriptions,liked] where index < source.count {
+                let item = source[index]
+                if item.id.hasPrefix("UC"), seen.insert(item.id).inserted { ordered.append(item) }
+            }
+        }
+        return ordered
+    }
+
+    static func rank(_ clips:[Clip],watched:Set<String>,hidden:Set<String>) -> [Clip] {
+        var seen = Set<String>()
+        var counts = [String:Int]()
+        let unique = clips.filter { !hidden.contains($0.id) && seen.insert($0.id).inserted }
+        let scored = unique.enumerated().map { i,clip -> (Clip,Int,Double,Int) in
+            let n = counts[clip.channelID,default:0]
+            counts[clip.channelID] = n + 1
+            let age = clip.published.map { -$0.timeIntervalSinceNow } ?? Double(Following.age(clip.detail))
+            return (clip,(watched.contains(clip.id) ? 10000 : 0) + n,age,i)
+        }
+        return scored.sorted { ($0.1,$0.2,$0.3) < ($1.1,$1.2,$1.3) }.map { $0.0 }
+    }
+
+    static func uploads(_ channels:[FeedChannel],shorts:Bool) async -> [Clip] {
+        await withTaskGroup(of:(Int,[Clip]).self) { group in
+            for (index,channel) in channels.enumerated() {
+                group.addTask {
+                    guard !Task.isCancelled else { return (index,[]) }
+                    let feed:Feed = shorts ? .channelShorts(channel.id) : .channel(channel.id)
+                    guard let page = try? await Catalog.shared.page(feed) else { return (index,[]) }
+                    let clips = page.clips.filter { $0.short == shorts }.prefix(6).map { video in
+                        var clip = video
+                        clip.channelID = channel.id
+                        clip.channel = channel.title
+                        return clip
+                    }
+                    return (index,clips)
+                }
+            }
+            var batches = [(Int,[Clip])]()
+            for await batch in group { batches.append(batch) }
+            return batches.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
+        }
+    }
+}
+
+extension YouTubeAccount {
+    func seeds() async throws -> [FeedChannel] {
+        var subscriptions = [FeedChannel]()
+        var cursor:String?
+        repeat {
+            var fields = ["part":"snippet","mine":"true","maxResults":"50","order":"relevance",
+                          "fields":"nextPageToken,items(id,snippet(title,resourceId(channelId)))"]
+            fields["pageToken"] = cursor
+            let data = try await api("subscriptions",fields)
+            let page = try JSONDecoder().decode(ChannelPage.self,from:data)
+            subscriptions += page.items.compactMap { entry in
+                guard let id = entry.snippet.resourceId?.channelId else { return nil }
+                return FeedChannel(id:id,title:entry.snippet.title)
+            }
+            if cursor == page.nextPageToken { break }
+            cursor = page.nextPageToken
+        } while cursor != nil && subscriptions.count < 250
+        var liked = [FeedChannel]()
+        if let data = try? await api("videos",["part":"snippet","myRating":"like","maxResults":"50",
+                                               "fields":"items(id,snippet(channelId,channelTitle))"]),
+           let videos = try? JSONDecoder().decode(VideoBatch.self,from:data) {
+            for row in videos.items {
+                liked.append(FeedChannel(id:row.snippet.channelId,title:row.snippet.channelTitle))
+            }
+        }
+        try Task.checkCancellation()
+        return PersonalFeed.channels(subscriptions:subscriptions,liked:liked)
+    }
+
+    func dates(_ clips:[Clip]) async -> [Clip] {
+        let missing = clips.filter { $0.published == nil && Clip.valid($0.id) && $0.ageLabel.isEmpty }
+        guard !missing.isEmpty else { return clips }
+        var byID = [String:Date]()
+        for offset in stride(from:0,to:missing.count,by:50) {
+            let ids = missing.dropFirst(offset).prefix(50).map(\.id).joined(separator:",")
+            guard !Task.isCancelled,
+                  let data = try? await api("videos",["part":"snippet","id":ids,
+                        "fields":"items(id,snippet(channelId,channelTitle,publishedAt))"]),
+                  let videos = try? JSONDecoder().decode(VideoBatch.self,from:data) else { break }
+            for entry in videos.items {
+                if let date = entry.snippet.publishedAt { byID[entry.id] = Clip.publication(date) }
+            }
+        }
+        return clips.map { value in
+            var clip = value
+            if let date = byID[value.id] { clip.published = date }
+            return clip
+        }
+    }
+}

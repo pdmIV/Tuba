@@ -243,6 +243,7 @@ private struct PlayerSettings: View {
                 }
                 DisclosureGroup("Details") { PlaybackDetails() }
             }
+            .oledList()
             .navigationTitle("Playback settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }.presentationDetents([.medium,.large])

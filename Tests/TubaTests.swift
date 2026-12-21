@@ -128,6 +128,72 @@ final class TubaTests: XCTestCase {
         XCTAssertThrowsError(try PublicMedia.parse(restricted,id:id)?.source(audioOnly:false))
     }
 
+    func testHistoryImportAndBadges() throws {
+        let data = Data("""
+        [{"title":"Watched Older","titleUrl":"https://www.youtube.com/watch?v=abcdefghijk","time":"2026-01-01T12:13:00Z"},
+         {"title":"Watched Newer","titleUrl":"https://www.youtube.com/watch?v=abcdefghijk","time":"2026-02-01T12:13:00.105Z","subtitles":[{"name":"Test Channel"}]},
+         {"titleUrl":"https://www.youtube.com/shorts/aaaaaaaaaaa","time":"2026-01-10T12:13:00Z"},
+         {"titleUrl":"https://example.com/watch?v=nononononon","time":"2026-03-02T11:15:05Z"}]
+        """.utf8)
+        let rows = try Takeout.parse(data)
+        XCTAssertEqual(rows.count,2)
+        XCTAssertEqual(rows.first?.clip.title,"Newer")
+        XCTAssertEqual(rows.first?.clip.channel,"Test Channel")
+        XCTAssertEqual(rows.last?.clip.short,true)
+        XCTAssertThrowsError(try Takeout.parse(Data("[]".utf8)))
+        var local = LibraryData()
+        local.history = [rows[0].clip]
+        XCTAssertTrue(local.seen("abcdefghijk"))
+        XCTAssertFalse(local.seen("aaaaaaaaaaa"))
+        for n in 0..<410 { local.remember(Clip(id:String(n),title:"Video"),at:2,duration:30) }
+        XCTAssertEqual(local.history.count,400)
+        XCTAssertTrue(local.seen("abcdefghijk"))
+    }
+
+    func testPersonalization() {
+        let a = FeedChannel(id:"UC_A",title:"A")
+        let b = FeedChannel(id:"UC_B",title:"B")
+        let c = FeedChannel(id:"UC_C",title:"C")
+        XCTAssertEqual(PersonalFeed.channels(subscriptions:[a,c],liked:[b,a]),[a,b,c])
+        let first = Clip(id:"video1",title:"One",channelID:a.id,detail:"2 days ago")
+        let second = Clip(id:"video2",title:"Two",channelID:b.id,detail:"1 day ago")
+        let third = Clip(id:"video3",title:"Three",channelID:c.id,detail:"2 hours ago")
+        XCTAssertEqual(PersonalFeed.rank([first,first,second,third],watched:["video2"],hidden:["video3"]),[first,second])
+        XCTAssertEqual(PersonalFeed.rank([first,second],watched:[],hidden:[]),[second,first])
+        XCTAssertEqual(third.ageLabel,"2 hours ago")
+    }
+
+    func testThreadAndReplyRequests() throws {
+        XCTAssertEqual(GoogleAuthorization.scope,"https://www.googleapis.com/auth/youtube.force-ssl")
+        let thread = #"{"items":[{"id":"thread","snippet":{"topLevelComment":{"id":"parent","snippet":{"authorDisplayName":"Alex","textDisplay":"Hello"}},"totalReplyCount":8}}],"nextPageToken":"page2"}"#
+        let batch = try DiscussionPage.parse(Data(thread.utf8),replies:false)
+        XCTAssertEqual(batch.next,"page2")
+        XCTAssertEqual(batch.rows.first?.id,"parent")
+        XCTAssertEqual(batch.rows.first?.replies,8)
+        let reply = #"{"items":[{"id":"answer","snippet":{"authorDisplayName":"Joe","textDisplay":"Hello back"}}],"nextPageToken":"more"}"#
+        let answers = try DiscussionPage.parse(Data(reply.utf8),replies:true)
+        XCTAssertEqual(answers.rows.first?.text,"Hello back")
+        XCTAssertEqual(answers.next,"more")
+        let body = try DiscussionPage.payload(video:"abcdefghijk",parent:"parent",text:"Thanks!")
+        let obj = try JSONDecoder().decode([String:[String:String]].self,from:body)
+        XCTAssertEqual(obj["snippet"],["parentId":"parent","textOriginal":"Thanks!"])
+        let top = try DiscussionPage.payload(video:"abcdefghijk",parent:nil,text:"Hello")
+        let json = try JSONSerialization.jsonObject(with:top)
+        XCTAssertEqual(FeedParser.first("videoId",in:json) as? String,"abcdefghijk")
+        XCTAssertEqual(FeedParser.first("textOriginal",in:json) as? String,"Hello")
+    }
+
+    func testPublicReplyCursor() throws {
+        let data = Data("""
+        [{"commentThreadRenderer":{"commentViewModel":{"commentId":"abc"},"replies":{"continuationCommand":{"token":"replies"}}}},
+         {"commentEntityPayload":{"properties":{"commentId":"abc","content":{"content":"Hello"}}}},
+         {"continuationItemRenderer":{"continuationCommand":{"token":"next"}}}]
+        """.utf8)
+        let page = try FeedParser.parse(data)
+        XCTAssertEqual(page.discussion.first?.token,"replies")
+        XCTAssertEqual(page.token,"next")
+    }
+
     func testProgress() throws {
         let clip = Clip(id: "abcDEF-123_", title: "First")
         var data = LibraryData()

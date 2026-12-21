@@ -29,6 +29,7 @@ struct WatchView: View {
                             .clipped().accessibilityHidden(fullScreen)
                     }
                 }
+                .oledCanvas()
                 .background { if fullScreen { Color.black.ignoresSafeArea() } }
                 .statusBarHidden(fullScreen)
                 .persistentSystemOverlays(fullScreen ? .hidden : .automatic)
@@ -60,8 +61,8 @@ struct WatchView: View {
                     HStack(alignment:.top,spacing:8) {
                         VStack(alignment:.leading,spacing:4) {
                             Text(clip.title).font(.headline).lineLimit(2)
-                            if !clip.detail.isEmpty {
-                                Text(clip.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            if !clip.metadata.isEmpty {
+                                Text(clip.metadata).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }.multilineTextAlignment(.leading)
                         Spacer(minLength:0)
@@ -93,22 +94,17 @@ struct WatchView: View {
                     Text(clip.channel).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
                         .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                let followed = library.data.follows.contains { $0.channelID == clip.channelID }
-                Button(followed ? "Following" : "Follow") { library.toggle(clip,in:\.follows) }
-                    .buttonStyle(.glass).tint(followed ? Color.accentColor : Color.primary)
-                    .font(.subheadline.weight(.semibold)).layoutPriority(1)
-                    .accessibilityHint("Updates Following on this device")
+                ChannelButton(clip:clip).layoutPriority(1)
             }
         }
     }
 
     @Environment(\.dynamicTypeSize) private var typeSize
     private func actions(_ clip:Clip) -> some View {
-        let liked = library.data.liked.contains { $0.id == clip.id }
         let saved = library.data.saved.contains { $0.id == clip.id }
         let count = WatchLayout.columns(typeSize)
         return LazyVGrid(columns:Array(repeating:GridItem(.flexible(minimum:44),spacing:0),count:count),spacing:10) {
-            Button { library.toggle(clip,in:\.liked) } label: {
+            RatingButton(clip:clip) { liked in
                 action(liked ? "Liked" : "Like",liked ? "hand.thumbsup.fill" : "hand.thumbsup",active:liked)
             }
             Button { comments = true } label: { action("Comments","bubble.left") }
@@ -197,7 +193,7 @@ private struct VideoDetails: View {
             List {
                 Section {
                     Text(clip.title).font(.headline).textSelection(.enabled)
-                    if !clip.detail.isEmpty { Text(clip.detail).font(.caption).foregroundStyle(.secondary) }
+                    if !clip.metadata.isEmpty { Text(clip.metadata).font(.caption).foregroundStyle(.secondary) }
                     if !p.related.description.isEmpty {
                         Text(p.related.description).font(.callout).textSelection(.enabled)
                     }
@@ -219,6 +215,7 @@ private struct VideoDetails: View {
                 }
                 Section("Playback") { PlaybackDetails() }
             }
+            .oledList()
             .navigationTitle("Video details").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }.presentationDetents([.medium,.large])
@@ -255,49 +252,9 @@ private struct PlaylistPicker: View {
                     }.disabled(included)
                 }
             }
+            .oledList()
             .navigationTitle("Add to playlist").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Cancel") { dismiss() } }
         }.presentationDetents([.medium,.large])
-    }
-}
-
-struct CommentsView: View {
-    let clip: Clip
-    let source: Page
-    @State private var page: Page?
-    @State private var rows: [String] = []
-    @State private var busy = false
-    @State private var unavailable = false
-    @Environment(\.dismiss) var dismiss
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(rows.indices,id:\.self) { i in
-                    let parts = rows[i].split(separator:"\n",maxSplits:1,omittingEmptySubsequences:false)
-                    VStack(alignment:.leading,spacing:6) {
-                        Text(String(parts.first ?? "")).font(.caption.bold()).foregroundStyle(.secondary)
-                        Text(String(parts.last ?? "")).font(.callout).textSelection(.enabled)
-                    }.padding(.vertical,6)
-                }
-                if busy { ProgressView() }
-                else if unavailable { Text("Comments are unavailable in Tuba for this video.").foregroundStyle(.secondary) }
-                else if page?.commentsToken != nil { Button("More comments") { Task { await load() } } }
-                Link("View conversation in YouTube",destination:clip.link)
-            }.navigationTitle("Comments").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Done") { dismiss() } }
-                .task { if rows.isEmpty { await load() } }
-        }.presentationDetents([.medium,.large])
-    }
-    func load() async {
-        busy = true
-        defer { busy = false }
-        do {
-            var base = page ?? source
-            if base.commentsToken == nil { base = try await Catalog.shared.page(.related(clip.id)) }
-            let next = try await Catalog.shared.page(.related(clip.id),after:base,comments:true)
-            rows.append(contentsOf: next.comments)
-            page = next
-            unavailable = next.comments.isEmpty
-        } catch { unavailable = true }
     }
 }

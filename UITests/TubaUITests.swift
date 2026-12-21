@@ -159,6 +159,29 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout:6))
     }
 
+    @MainActor func testShortReplies() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-theme","OLED Black","-hideShorts","NO"]
+        app.launch()
+        let shorts = app.buttons["Shorts"].firstMatch
+        XCTAssertTrue(shorts.waitForExistence(timeout:15))
+        shorts.tap()
+        let first = app.buttons["Play Short First Short"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout:8))
+        first.tap()
+        let comments = app.buttons["Comments"].firstMatch
+        XCTAssertTrue(comments.waitForExistence(timeout:8))
+        comments.tap()
+        let replies = app.buttons["1 reply"].firstMatch
+        XCTAssertTrue(replies.waitForExistence(timeout:8))
+        replies.tap()
+        XCTAssertTrue(app.staticTexts["First reply"].firstMatch.waitForExistence(timeout:5))
+        app.buttons["Hide replies"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["First reply"].firstMatch.waitForNonExistence(timeout:5))
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(comments.waitForExistence(timeout:5))
+    }
+
     @MainActor func testSettings() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture", "-history"]

@@ -10,6 +10,15 @@ final class Shelf {
 
 struct LibraryData: Codable, Sendable {
     var history: [Clip] = []
+    // Retain seen IDs after the 400 detailed resume entries roll off.
+    var watchedIDs: Set<String>?
+    func seen(_ id:String) -> Bool {
+        watchedIDs?.contains(id) ?? history.contains { $0.id == id }
+    }
+    mutating func markSeen(_ id:String) {
+        if watchedIDs == nil { watchedIDs = Set(history.map(\.id)) }
+        watchedIDs?.insert(id)
+    }
     var saved: [Clip] = []
     var liked: [Clip] = []
     var follows: [Clip] = []
@@ -23,6 +32,7 @@ struct LibraryData: Codable, Sendable {
 
     mutating func remember(_ clip: Clip, at seconds: Double, duration: Double) {
         guard clip.id != Clip.sample.id, seconds.isFinite, seconds >= 0 else { return }
+        if seconds > 0 { markSeen(clip.id) }
         history.removeAll { $0.id == clip.id }
         history.insert(clip, at: 0)
         if history.count > 400 {
@@ -83,7 +93,7 @@ final class Library {
     }
     func clearHistory() {
         var d = data
-        d.history = []; d.progress = [:]; d.position = [:]; d.recent = []
+        d.watchedIDs = []; d.history = []; d.progress = [:]; d.position = [:]; d.recent = []
         data = d
     }
 }
