@@ -91,7 +91,7 @@ struct VideoLink {
 }
 
 enum Feed: Hashable, Sendable {
-    case home, search(String), channel(String), channelShorts(String), related(String), shorts, shortSearch(String), live
+    case home, explore, search(String), channel(String), channelShorts(String), related(String), shorts, shortSearch(String), live
     case channelHome(String), channelStreams(String)
 }
 
@@ -429,7 +429,7 @@ struct Catalog: Sendable {
         var endpoint = "browse"
         var query = [URLQueryItem(name: "hl", value: "en")]
         switch feed {
-        case .home: url.path = "/"
+        case .home,.explore: url.path = "/"
         case .live:
             url.path = "/results"
             endpoint = "search"
@@ -487,7 +487,9 @@ struct Catalog: Sendable {
             }
         }
         page.endpoint = previous?.endpoint ?? endpoint
-        if feed == .home && page.clips.isEmpty && previous == nil { return try await self.page(.search("popular videos this week")) }
+        if (feed == .home || feed == .explore) && page.clips.isEmpty && previous == nil {
+            return try await self.page(.search("popular videos this week"))
+        }
         switch feed {
         case .shorts,.shortSearch:
             let now = Date()

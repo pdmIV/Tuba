@@ -292,6 +292,7 @@ private struct VideoDetails: View {
                         }
                     }
                     Section("Playback") { PlaybackDetails() }
+                    if Clip.valid(clip.id) && !p.isLive { TranscriptInsightSection(clip:clip) }
                 }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
             }
             .oledList()

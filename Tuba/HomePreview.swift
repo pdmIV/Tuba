@@ -7,7 +7,7 @@ final class HomePreview {
     private(set) var player:AVPlayer?
     @ObservationIgnored private var request:Task<Void,Never>?
     @ObservationIgnored private var captions:AVMediaSelectionGroup?
-    private(set) var cues:[PreviewCue] = []
+    private(set) var cues:[CaptionCue] = []
     var muted = UserDefaults.standard.object(forKey:"muteHomePreviews") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(muted,forKey:"muteHomePreviews")
@@ -45,7 +45,7 @@ final class HomePreview {
                         self.captions = group
                         self.applySound()
                     } else if let url = await page.value?.media?.captions {
-                        let cues = await PreviewCue.load(url)
+                        let cues = (try? await CaptionCue.load(url))?.filter { ($0.tStartMs ?? Int.max) <= 18_000 } ?? []
                         if !Task.isCancelled,self.player === player { self.cues = cues }
                     }
                 } onCancel: { page.cancel() }
@@ -69,26 +69,6 @@ final class HomePreview {
         if let captions {
             player?.currentItem?.select(muted ? captions.defaultOption ?? captions.options.first : nil,in:captions)
         }
-    }
-}
-
-struct PreviewCue: Decodable, Sendable {
-    struct Segment: Decodable, Sendable { let utf8:String }
-    let tStartMs:Int?
-    let dDurationMs:Int?
-    let segs:[Segment]?
-
-    static func load(_ url:URL) async -> [Self] {
-        struct Transcript:Decodable { let events:[PreviewCue] }
-        guard let (data,_) = try? await URLSession.shared.data(from:url),
-              let transcript = try? JSONDecoder().decode(Transcript.self,from:data) else { return [] }
-        return transcript.events.filter { ($0.tStartMs ?? Int.max) <= 18_000 && $0.segs != nil }
-    }
-    func text(at seconds:Double) -> String? {
-        guard let tStartMs,let dDurationMs,seconds.isFinite,
-              seconds * 1000 >= Double(tStartMs),
-              seconds * 1000 < Double(tStartMs) + Double(dDurationMs) else { return nil }
-        return segs?.map(\.utf8).joined().trimmingCharacters(in:.whitespacesAndNewlines)
     }
 }
 

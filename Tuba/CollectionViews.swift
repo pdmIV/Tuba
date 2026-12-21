@@ -267,6 +267,9 @@ struct Preferences: View {
                         NavigationLink {
                             RecommendationSettings()
                         } label: { Label("Recommendations",systemImage:"sparkles") }
+                        NavigationLink {
+                            TranscriptInsightsSettings()
+                        } label: { Label("Transcript Insights",systemImage:"text.bubble") }
                     }
                     Section("Appearance") {
                         Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }

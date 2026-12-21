@@ -34,6 +34,8 @@ Tap the gear for playback speed, audio only, repeat, sleep timer, available capt
 
 Tap Home again while on Home to return to the top. Pull down at the top or pull up past the end for a fresh ranking. Home gives a small boost to recent uploads and varies the order of similarly ranked videos. The current feed stays visible until replacement videos arrive. Pause scrolling to preview a visible video; use its speaker button to turn on sound. Muted previews show captions when the source supplies them.
 
+Choose **Home → Explore** for the Music, Gaming, Technology, News, Podcasts, Sports and Live feeds. Tap an icon tile to open its feed. **For You** keeps your main recommendations and Continue Watching.
+
 In Settings, open Colors for separate accent and progress colors. Turning off Show Continue Watching hides the shelf without clearing watch history or saved positions.
 
 Rotating an iPhone to landscape expands regular video playback. Fullscreen uses the display behind the safe areas, preserves the video's aspect ratio and keeps the controls clear of the screen edges. Portrait restores the previous full-screen, watch or mini-player view. Swipe vertically in Shorts to change videos and tap the picture to pause. Tap **Fit video** beside Home to show the full frame with space around it, or use the small back chevron to return to the Shorts gallery.
@@ -46,7 +48,13 @@ Enable **Settings → Recommendations → FlowNeuro** to use the on-device recom
 
 **Settings → Your taste** shows your persona, maturity and overall versus current time-of-day traits. Choose interests, boost or block topics, review proposed searches and manage channel memory. **Follow recent interests** uses similarity to recently watched titles across active days. Dislikes use FlowNeuro's negative feedback for videos and Shorts. **Mark as repetitive** pauses a subject for part of a week; undo it in Your taste. The Music tab uses its own artist and listening model, even when Home and Shorts use the public ranking. The text engine includes seven [Snowball](https://snowballstem.org/) stemmers under the [Snowball license](Tuba/Snowball/Snowball-License.txt).
 
-**Discover related videos** defaults off. Enabling it adds up to four learned topics to the Home buttons and lets Tuba send selected topics, video IDs and channel IDs to YouTube on refresh and pagination, and artist and genre searches on Music. Pausing history suspends learning and personalized discovery. **Manage profiles → Use existing watch history** seeds FlowNeuro from local and imported history and shows a green checkmark after success. Manage profiles can also import, export or reset the video and music profiles independently. Backups contain personal data. Clearing local history or resetting all recommendations removes both profiles and the retained migration copy.
+**Discover related videos** defaults off. Enabling it adds learned topics to Explore and lets Tuba send selected topics, video IDs and channel IDs to YouTube on refresh and pagination, and artist and genre searches on Music. Pausing history suspends learning and personalized discovery. **Manage profiles → Use existing watch history** seeds FlowNeuro from local and imported history and shows a green checkmark after success. Manage profiles can also import, export or reset the video and music profiles independently. Backups contain personal data. Clearing local history or resetting all recommendations removes both profiles and the retained migration copy.
+
+## Transcript Insights
+
+In **Settings → Transcript Insights**, choose **Apple Intelligence** for free on-device analysis on an eligible iPhone or iPad, or **OpenAI** to use your own API key. Then open a video's title → **Video details → Transcript insights** and tap **Analyze**. Shorts have a transcript button in their action rail when a model is enabled. Tuba needs readable captions from YouTube; it doesn’t upload or transcribe video or audio. Results are generated only on request. Tuba removes overlapping caption text, samples across long transcripts, and reuses recent summaries and topic lists on this device.
+
+The OpenAI option sends the caption text to OpenAI using **GPT‑6 Luna**. The key is stored in the device-only Keychain. Tuba estimates dollar spend from the API’s reported input and output tokens and [standard prices](https://developers.openai.com/api/docs/models/gpt-6-luna). Enter your starting API credit to see estimated spend and remaining credit. The meter covers this device’s Tuba requests; it doesn’t query or limit your OpenAI balance. You can clear usage or reset starting credit separately.
 
 ## Connect a YouTube account
 

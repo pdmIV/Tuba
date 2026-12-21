@@ -38,6 +38,7 @@ struct ShortsPlayer: View {
     @State private var retry = false
     @State private var index: Int
     @State private var discussion: Clip?
+    @State private var transcriptClip: Clip?
     @State private var webClip: Clip?
     @State private var started = false
     @State private var immersive = true
@@ -112,6 +113,9 @@ struct ShortsPlayer: View {
                             Button("Comments",systemImage:"bubble.left") { discussion = clip }
                             SaveButton(clip:clip)
                             ShareLink(item:clip.link)
+                            if Clip.valid(clip.id) && library.transcriptInsights.provider != .off {
+                                Button("Transcript insights",systemImage:"text.bubble") { transcriptClip = clip }
+                            }
                         }.labelStyle(.iconOnly).buttonStyle(ShortActionStyle())
                     }.padding(.leading,14).padding(.trailing,6)
                     if index == clips.count-1 && retry {
@@ -160,6 +164,13 @@ struct ShortsPlayer: View {
             p.shortsCache.trim()
         }
         .sheet(item:$discussion) { item in CommentsView(clip:item,source:p.related) }
+        .sheet(item:$transcriptClip) { item in
+            NavigationStack {
+                List { TranscriptInsightSection(clip:item) }.oledList()
+                    .navigationTitle("Transcript Insights").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Done") { transcriptClip = nil } }
+            }.presentationDetents([.medium,.large])
+        }
         .sheet(item:$webClip) { clip in WebSheet(clip:clip,seconds:0) }
     }
     private func loadMore() async {

@@ -182,28 +182,19 @@ struct Browsing: View {
     @Environment(Playback.self) var p
     @State private var busy = false
     @State private var message: String?
-    @State private var category = "Explore"
     @State private var requestID = UUID()
     @State private var refreshSeed:UInt64 = 0
     @State private var discoveryTask:Task<[(FlowLane,[Clip])],Never>?
-    private let categories = ["Explore","Music","Gaming","Technology","News","Podcasts","Sports","Live"]
-    private var topicButtons:[String] {
-        var labels = account.connected ? [] : ["Explore"]
-        if flowNeuro,discovery,!library.privateMode,library.flow.enabled {
-            for chip in library.flow.state.home.corpus?.chips ?? [] {
-                let label = chip.category?.capitalized ?? chip.label
-                guard !label.isEmpty,label.count <= 100,label != "Live",label != "Explore",
-                      !labels.contains(label) else { continue }
-                labels.append(label)
-            }
+    private var suggestedTopics:[String] {
+        guard flowNeuro,discovery,!library.privateMode,library.flow.enabled else { return [] }
+        var seen = Set(ExploreCategory.allCases.map(\.rawValue) + ["Explore"])
+        return (library.flow.state.home.corpus?.chips ?? []).compactMap { chip in
+            let label = chip.category?.capitalized ?? chip.label
+            return !label.isEmpty && label.count <= 100 && seen.insert(label).inserted ? label : nil
         }
-        for item in categories.dropFirst() where !labels.contains(item) { labels.append(item) }
-        return labels
     }
     var source: Feed {
-        guard feed == .home, category != "Explore" else { return feed }
-        if !categories.contains(category) && !topicButtons.contains(category) { return .home }
-        return category == "Live" ? .live : .search(category)
+        feed == .home && !personalized ? .explore : feed
     }
     var flowActive:Bool { flowNeuro && !library.privateMode && (source == .home || source == .shorts) }
     var forYou:Bool { account.connected && personalized && (source == .home || source == .shorts) }
@@ -233,29 +224,17 @@ struct Browsing: View {
         let rows = visible
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                if account.connected && (feed == .home || feed == .shorts) {
-                    Picker("Feed",selection:Binding(get:{personalized && category == "Explore"},set:{ value in
-                        personalized = value
-                        category = "Explore"
-                    })) {
+                if feed == .home || (feed == .shorts && account.connected) {
+                    Picker("Feed",selection:$personalized) {
                         Text("For You").tag(true)
                         Text("Explore").tag(false)
                     }.pickerStyle(.segmented)
                 }
                 if feed == .home {
-                    ScrollView(.horizontal) {
-                        HStack {
-                            ForEach(topicButtons, id: \.self) { item in
-                                Button(item) { category = item }.font(.subheadline.weight(.medium))
-                                    .padding(.horizontal,15).padding(.vertical,9)
-                                    .foregroundStyle(item == category ? Color(uiColor:.systemBackground) : Color.primary)
-                                    .background(item == category ? Color.primary : Color.secondary.opacity(0.13), in: Capsule())
-                            }
-                        }
-                    }.scrollIndicators(.hidden)
+                    if !personalized { ExploreGrid(suggested:suggestedTopics) }
                     let positions = library.data.position
                     let ongoing = library.data.history.lazy.filter { !$0.short && (positions[$0.id] ?? 0) > 0 }.prefix(8)
-                    if showContinue && category == "Explore" && !ongoing.isEmpty && !library.privateMode {
+                    if showContinue && !ongoing.isEmpty && !library.privateMode {
                         Text("Continue watching").font(.title3.bold())
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 12) {
@@ -328,8 +307,12 @@ struct Browsing: View {
         .oledCanvas()
         .contentMargins(.top,feed == .home ? 60 : 0,for:.scrollContent)
         .scrollPosition($position)
-        .onChange(of:topicButtons) { _,labels in
-            if !categories.contains(category) && !labels.contains(category) { category = "Explore" }
+        .onChange(of:personalized) { _,_ in
+            if feed == .home {
+                scroll = HomeScroll()
+                headerVisibility?(true)
+                position.scrollTo(edge:.top)
+            }
         }
         .onChange(of:homeReturn) { _,_ in
             scroll = HomeScroll()
@@ -415,10 +398,6 @@ struct Browsing: View {
         }
         guard flowActive && library.flow.enabled else {
             let items = input.filter(eligible)
-            if feed == .home,category == "Music",library.flow.enabled,let music = library.flow.state.music {
-                let mixed = await Task.detached { music.mix(items,surface:.quick,now:now) }.value
-                return FlowResult(page:FlowPage(clips:mixed))
-            }
             return FlowResult(page:FlowPage(clips:homeRanking?.order(items,now:now) ?? items))
         }
         let request = key

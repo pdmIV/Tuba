@@ -356,6 +356,41 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(ranking.order([topical,old,recent,soon],now:now).first?.id,"topic")
     }
 
+    func testTranscriptDeduplicatesRollingCaptionsAndSamplesAcrossVideo() throws {
+        let cues = [
+            CaptionCue(tStartMs:0,dDurationMs:2_000,segs:[.init(utf8:"Intro to the topic")]),
+            CaptionCue(tStartMs:1_000,dDurationMs:2_000,segs:[.init(utf8:"the topic begins here")]),
+            CaptionCue(tStartMs:8_000,dDurationMs:2_000,segs:[.init(utf8:String(repeating:" 猫と犬",count:120))]),
+            CaptionCue(tStartMs:15_000,dDurationMs:2_000,segs:[.init(utf8:"Closing remarks")])
+        ]
+        let value = try XCTUnwrap(VideoTranscript(cues:cues))
+        XCTAssertTrue(value.text.hasPrefix("Intro to the topic begins here"))
+        XCTAssertFalse(value.excerpts(byteLimit:3_000).sampled)
+        let sample = value.excerpts(byteLimit:240)
+        XCTAssertTrue(sample.sampled)
+        XCTAssertLessThanOrEqual(sample.text.utf8.count,240)
+        XCTAssertTrue(sample.text.hasPrefix("Intro"))
+        XCTAssertTrue(sample.text.hasSuffix("Closing remarks"))
+        XCTAssertFalse(sample.text.contains("\u{fffd}"))
+    }
+
+    func testTranscriptMeterUsesReportedTokensAndCachedRates() throws {
+        let data = Data(#"{"status":"incomplete","usage":{"input_tokens":1000,"output_tokens":300,"input_tokens_details":{"cached_tokens":200,"cache_write_tokens":100}}}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let result = try decoder.decode(OpenAITranscript.Response.self,from:data)
+        XCTAssertThrowsError(try result.summary())
+        let usage = try XCTUnwrap(result.usage)
+        var meter = TranscriptUsageMeter()
+        meter.record(usage)
+        XCTAssertEqual(meter.totalTokens,1300)
+        XCTAssertEqual(meter.costNanodollars,234_500)
+        let credit = TranscriptCredit(starting:10,recordedSpend:meter.costNanodollars)
+        XCTAssertEqual(credit.used(meter),0)
+        meter.record(usage)
+        XCTAssertEqual(credit.used(meter),0.0002345,accuracy:0.000000001)
+    }
+
     @MainActor func testRotationRestoresMode() {
         let p = Playback(library:Library(ephemeral:true))
         p.current = Clip(id:"a",title:"Movie")
@@ -390,13 +425,15 @@ final class TubaTests: XCTestCase {
         cache.move(clips,at:0)
         let first = try XCTUnwrap(cache.current(clips[0]))
         let source = try await first.source.value
-        let asset = first.prepared(source)
+        let firstItem = first.takeItem(source)
         cache.move(clips,at:1)
         _ = cache.current(clips[1])
         cache.move(clips,at:0)
         let reused = try XCTUnwrap(cache.current(clips[0]))
         XCTAssertTrue(reused === first)
-        XCTAssertTrue(reused.prepared(source) === asset)
+        let replayItem = reused.takeItem(source)
+        XCTAssertTrue(replayItem.asset === firstItem.asset)
+        XCTAssertFalse(replayItem === firstItem)
         cache.trim()
         XCTAssertEqual(cache.cachedIDs,["shortA"])
         cache.clear()

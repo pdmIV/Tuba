@@ -323,6 +323,9 @@ final class Playback {
         if related.commentsToken != nil { return related }
         return await watchPage?.value ?? related
     }
+    func transcriptSource(for id:String) -> Task<Page?,Never>? {
+        current?.id == id ? watchPage : nil
+    }
     func retryUpNext(_ clip:Clip) {
         suggestions?.cancel()
         loadingUpNext = true

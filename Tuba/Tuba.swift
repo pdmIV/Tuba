@@ -90,6 +90,12 @@ struct RootView: View {
                     },allowPreviews:tab == 0 && !search && !settings && homePath.isEmpty && p.shortSession == nil)
                         .toolbar(.hidden,for:.navigationBar)
                         .navigationDestination(isPresented:$search) { SearchView() }
+                        .navigationDestination(for:ExploreDestination.self) { destination in
+                            Group {
+                                if destination.feed == ExploreCategory.music.feed { MusicFeed() }
+                                else { Browsing(feed:destination.feed).navigationTitle(destination.title) }
+                            }.toolbar(.visible,for:.navigationBar)
+                        }
                         // Overlay keeps the scroll view's safe area fixed as the header hides.
                         .overlay(alignment:.top) {
                             if showHeader {

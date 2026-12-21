@@ -61,6 +61,7 @@ struct LibraryData: Codable, Sendable {
 final class Library {
     let flow:FlowEngine
     let downloads:VideoDownloads
+    let transcriptInsights:TranscriptInsights
     private let container: ModelContainer?
     private let shelf: Shelf
     @ObservationIgnored private var pendingSave:Task<Void,Never>?
@@ -72,6 +73,7 @@ final class Library {
     init(ephemeral: Bool = false) {
         flow = FlowEngine(ephemeral:ephemeral)
         downloads = VideoDownloads(ephemeral:ephemeral)
+        transcriptInsights = TranscriptInsights(ephemeral:ephemeral)
         do {
             let container = try ModelContainer(for:Shelf.self,configurations:ModelConfiguration(
                 isStoredInMemoryOnly:ephemeral,cloudKitDatabase:.none))
@@ -142,6 +144,7 @@ final class Library {
     }
     func clearHistory() {
         flow.reset()
+        transcriptInsights.clearSummaries()
         var d = data
         d.watchedIDs = []; d.history = []; d.progress = [:]; d.position = [:]; d.recent = []
         data = d

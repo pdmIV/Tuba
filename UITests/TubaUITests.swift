@@ -204,6 +204,20 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout:6))
     }
 
+    @MainActor func testExploreGridAndTopicNavigation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture"]
+        app.launch()
+        let explore = app.segmentedControls.buttons["Explore"].firstMatch
+        XCTAssertTrue(explore.waitForExistence(timeout:10))
+        let gaming = app.descendants(matching:.any)["explore-gaming"].firstMatch
+        XCTAssertFalse(gaming.exists)
+        explore.tap()
+        XCTAssertTrue(gaming.waitForExistence(timeout:6))
+        gaming.tap()
+        XCTAssertTrue(app.navigationBars["Gaming"].waitForExistence(timeout:6))
+    }
+
     @MainActor func testReturnHomeAndRefresh() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture","-long-home"]
