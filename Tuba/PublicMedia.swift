@@ -7,11 +7,14 @@ struct PublicMedia: Sendable {
     let status: String
     let title: String?
     var description: String?
+    var category:String?
+    var views:Int?
     var tags:[String] = []
     var published: Date?
     var manifest: URL?
     var combined: URL?
     var audio: URL?
+    var live:Bool?
 
     static func parse(_ html:String, id:String) -> Self? {
         guard Clip.valid(id), let start = html.range(of:"ytInitialPlayerResponse = ")?.upperBound,
@@ -24,10 +27,18 @@ struct PublicMedia: Sendable {
         guard status == "OK" else { return Self(id:id,status:status,title:nil) }
         guard details?["videoId"] as? String == id else { return nil }
         var result = Self(id:id,status:status,title:details?["title"] as? String)
-        if let micro = (payload["microformat"] as? ObjectMap)?["playerMicroformatRenderer"] as? ObjectMap,
-           let raw = (micro["publishDate"] ?? micro["uploadDate"]) as? String {
+        let micro = (payload["microformat"] as? ObjectMap)?["playerMicroformatRenderer"] as? ObjectMap
+        if let raw = (micro?["publishDate"] ?? micro?["uploadDate"]) as? String {
             result.published = Clip.publication(raw)
         }
+        let broadcast = micro?["liveBroadcastDetails"] as? ObjectMap
+        if let live = (broadcast?["isLiveNow"] ?? details?["isLive"]) as? Bool {
+            result.live = live
+        } else if broadcast?["endTimestamp"] != nil || details?["isLiveContent"] as? Bool == false {
+            result.live = false
+        }
+        result.category = micro?["category"] as? String
+        result.views = (details?["viewCount"] as? String).flatMap(Int.init)
         result.tags = details?["keywords"] as? [String] ?? []
         result.description = details?["shortDescription"] as? String
         guard let data = payload["streamingData"] as? ObjectMap else { return result }
@@ -51,9 +62,13 @@ struct PublicMedia: Sendable {
     }
     func source(audioOnly:Bool) throws -> MediaSource {
         guard status == "OK" else { throw PlaybackError.unavailable(status) }
+        if live == true {
+            guard let manifest else { throw PlaybackError.unsupported }
+            return MediaSource(url:manifest,title:title,label:"Live HLS",adaptive:true,live:true)
+        }
         if audioOnly, let audio { return MediaSource(url:audio,title:title,label:"Audio",adaptive:false) }
-        if let manifest { return MediaSource(url:manifest,title:title,label:"Adaptive HLS",adaptive:true) }
-        if let combined { return MediaSource(url:combined,title:title,label:"MP4",adaptive:false) }
+        if let manifest { return MediaSource(url:manifest,title:title,label:"Adaptive HLS",adaptive:true,live:live) }
+        if let combined { return MediaSource(url:combined,title:title,label:"MP4",adaptive:false,live:live) }
         throw PlaybackError.unsupported
     }
 }

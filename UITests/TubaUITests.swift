@@ -236,6 +236,24 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Full screen"].firstMatch.waitForExistence(timeout:15))
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(title.waitForNonExistence(timeout:8))
+        let exit = app.buttons["Exit full screen"].firstMatch
+        XCTAssertTrue(exit.waitForNonExistence(timeout:8))
+        let frame = app.screenshot().image
+        if frame.size.width / frame.size.height > 16.0 / 9.0 {
+            // The local landscape fixture fills the display height on wide phones.
+            // Sample away from the home indicator and the letterboxing at the sides.
+            let image = try XCTUnwrap(frame.cgImage)
+            let sample = try XCTUnwrap(image.cropping(to:CGRect(x:CGFloat(image.width) * 0.35,
+                y:CGFloat(image.height) * 0.99,width:4,height:4)))
+            var pixel:UInt8 = 0
+            try withUnsafeMutableBytes(of:&pixel) { buffer in
+                let context = try XCTUnwrap(CGContext(data:buffer.baseAddress,width:1,height:1,
+                    bitsPerComponent:8,bytesPerRow:1,space:CGColorSpaceCreateDeviceGray(),
+                    bitmapInfo:CGImageAlphaInfo.none.rawValue))
+                context.draw(sample,in:CGRect(x:0,y:0,width:1,height:1))
+            }
+            XCTAssertGreaterThan(pixel,15,"Landscape video should extend through the bottom safe area")
+        }
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(title.waitForExistence(timeout:8))
     }
@@ -261,6 +279,25 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["First reply"].firstMatch.waitForNonExistence(timeout:5))
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(comments.waitForExistence(timeout:5))
+    }
+
+    @MainActor func testFlowTasteNavigation() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-flowNeuro","YES","-private","NO"]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout:15))
+        settings.tap()
+        let taste = app.buttons["flow-taste"].firstMatch
+        XCTAssertTrue(taste.waitForExistence(timeout:8))
+        taste.tap()
+        XCTAssertTrue(app.navigationBars["Your taste"].waitForExistence(timeout:8))
+        let interests = app.buttons["Interests and searches"].firstMatch
+        XCTAssertTrue(interests.waitForExistence(timeout:8))
+        if !interests.isHittable { app.swipeUp() }
+        interests.tap()
+        XCTAssertTrue(app.buttons["Choose starting interests"].firstMatch.waitForExistence(timeout:8))
+        XCTAssertTrue(app.switches["Follow recent interests"].firstMatch.exists)
     }
 
     @MainActor func testSettings() throws {

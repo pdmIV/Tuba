@@ -129,7 +129,7 @@ struct ChannelIdentity:View {
         let count = info?.count ?? clip.creator?.count
         let size:CGFloat = compact ? 26 : 38
         HStack(spacing:compact ? 7 : 10) {
-            AsyncImage(url:photo) { image in image.resizable().scaledToFill() } placeholder: {
+            CachedArtwork(url:photo) {
                 Circle().fill(.secondary.opacity(0.2)).overlay {
                     Text(String(clip.channel.prefix(1)).uppercased()).font(.caption.bold())
                 }

@@ -40,6 +40,11 @@ struct LibraryData: Codable, Sendable {
             position[old.id] = nil
             progress[old.id] = nil
         }
+        if clip.live == true {
+            position[clip.id] = nil
+            progress[clip.id] = nil
+            return
+        }
         position[clip.id] = seconds
         if duration.isFinite && duration > 0 {
             progress[clip.id] = min(1, seconds / duration)
@@ -60,7 +65,7 @@ final class Library {
     var data = LibraryData() { didSet { scheduleSave() } }
     var warning: String?
     var privateMode = UserDefaults.standard.bool(forKey: "private") {
-        didSet { UserDefaults.standard.set(privateMode, forKey: "private") }
+        didSet { flow.pause(privateMode); UserDefaults.standard.set(privateMode, forKey: "private") }
     }
     init(ephemeral: Bool = false) {
         flow = FlowEngine(ephemeral:ephemeral)

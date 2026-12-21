@@ -29,7 +29,7 @@ struct TubaApp: App {
                     if account.connected && account.channel == nil && !account.busy { await account.refresh() }
                 }
                 .onChange(of: player.library.privateMode) { _, _ in player.historyModeChanged() }
-                .onChange(of: scene) { _, phase in if phase != .active { player.endBoost(); player.savePosition(); player.library.flush() } }
+                .onChange(of: scene) { _, phase in if phase != .active { player.endBoost(); player.savePosition(); player.library.flush(); Task { await player.library.flow.flush() } } }
         }
     }
 }
@@ -79,16 +79,12 @@ struct RootView: View {
                         // Overlay keeps the scroll view's safe area fixed as the header hides.
                         .overlay(alignment:.top) {
                             if showHeader {
-                                ZStack {
-                                    Text("Tuba").font(.headline)
-                                    HStack(spacing:10) {
-                                        Spacer()
-                                        Button("Search",systemImage:"magnifyingglass") { search = true }
-                                        Button("Settings",systemImage:"gearshape") { settings = true }
-                                    }.labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-                                }
+                                HStack(spacing:10) {
+                                    Spacer()
+                                    Button("Search",systemImage:"magnifyingglass") { search = true }
+                                    Button("Settings",systemImage:"gearshape") { settings = true }
+                                }.labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
                                 .frame(height:56).padding(.horizontal)
-                                .background(.bar)
                                 .transition(.move(edge:.top).combined(with:.opacity))
                             }
                         }

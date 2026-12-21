@@ -10,6 +10,10 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     var short = false
     var published: Date?
     var creator:ChannelInfo?
+    var live:Bool?
+    var category:String?
+    var views:Int?
+    var likes:Int?
     static func publication(_ raw:String) -> Date? {
         let value = raw.count == 10 ? raw + "T00:00:00Z" : raw
         return try? Date.ISO8601FormatStyle().parse(value)
@@ -30,7 +34,12 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     var link: URL { URL(string: "https://youtu.be/\(id)")! }
     static let sample = Clip(id: "sample", title: "Bip Bop", channel: "Apple HLS test stream")
     static func valid(_ id: String) -> Bool {
-        id.utf8.count == 11 && id.range(of: "^[a-zA-Z0-9_-]{11}$", options: .regularExpression) != nil
+        id.utf8.count == 11 && id.utf8.allSatisfy {
+            switch $0 {
+            case 45, 48...57, 65...90, 95, 97...122: true
+            default: false
+            }
+        }
     }
 }
 
@@ -79,7 +88,7 @@ struct VideoLink {
 }
 
 enum Feed: Hashable, Sendable {
-    case home, search(String), channel(String), channelShorts(String), related(String), shorts
+    case home, search(String), channel(String), channelShorts(String), related(String), shorts, live
 }
 
 struct Chapter: Identifiable, Sendable {
@@ -205,6 +214,14 @@ enum FeedParser {
                 guard !title.isEmpty else { return }
                 let badge = first("thumbnailBadgeViewModel", in: v) as? ObjectMap
                 let length = text(v["lengthText"] ?? badge?["text"])
+                let badges = v["badges"] as? [ObjectMap] ?? []
+                let overlays = v["thumbnailOverlays"] as? [ObjectMap] ?? []
+                let live = badges.contains {
+                    ($0["metadataBadgeRenderer"] as? ObjectMap)?["style"] as? String == "BADGE_STYLE_TYPE_LIVE_NOW"
+                } || overlays.contains {
+                    ($0["thumbnailOverlayTimeStatusRenderer"] as? ObjectMap)?["style"] as? String == "LIVE"
+                } || badge?["badgeStyle"] as? String == "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE"
+                    || length.caseInsensitiveCompare("live") == .orderedSame
                 let views = [text(v["viewCountText"]), text(v["publishedTimeText"])].filter { !$0.isEmpty }
                 var detail = lines.count > 1 ? lines.dropFirst().joined(separator:" · ") : views.joined(separator: " · ")
                 if !detail.contains("ago"),let age = (lines + views).first(where:{ $0.contains("ago") }) {
@@ -214,7 +231,8 @@ enum FeedParser {
                 let creator = avatar.map { ChannelInfo.parse($0) }
                 seen.insert(id)
                 result.clips.append(Clip(id: id, title: title, channel: channel,
-                    channelID: browse.hasPrefix("UC") ? browse : "", length: length, detail: detail, short: short, creator:creator))
+                    channelID: browse.hasPrefix("UC") ? browse : "", length:length,detail:detail,
+                    short:short && !live,creator:creator,live:live ? true : nil))
                 return
             }
             let isComments = comments || (d["targetId"] as? String)?.contains("comment") == true
@@ -255,7 +273,7 @@ enum FeedParser {
     }
 }
 
-actor Catalog {
+struct Catalog: Sendable {
     static let shared = Catalog()
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -270,6 +288,10 @@ actor Catalog {
         var query = [URLQueryItem(name: "hl", value: "en")]
         switch feed {
         case .home: url.path = "/"
+        case .live:
+            url.path = "/results"
+            endpoint = "search"
+            query += [.init(name:"search_query",value:"live"),.init(name:"sp",value:"EgJAAQ==")]
         case .channelShorts(let id): url.path = "/channel/\(id)/shorts"
         case .channel(let id): url.path = "/channel/\(id)/videos"
         case .related(let id):
@@ -312,6 +334,7 @@ actor Catalog {
         }
         if feed == .home && page.clips.isEmpty { return try await self.page(.search("popular videos this week")) }
         if feed == .shorts { page.clips = page.clips.filter(\.short) }
+        if feed == .live { page.clips = page.clips.filter { $0.live == true } }
         return page
     }
 }

@@ -23,7 +23,7 @@ Tap the gear for playback speed, audio only, repeat, sleep timer, available capt
 | --- | --- |
 | Home and Search | Public results, topical searches, local Continue Watching, channel pages and pagination. A public search supplies the default feed when YouTube returns an empty signed-out home page. |
 | Following and Library | Device-only follows, likes, queue, playlists, Watch Later, watch and search history, progress, JSON export. |
-| Playback | AVPlayer with lock-screen media controls, background audio, wired and wireless routes, playback queue and retry. Screen locking and external devices require physical testing. |
+| Playback | AVPlayer with lock-screen media controls, background audio, wired and wireless routes, playback queue and retry. **Home → Live** lists broadcasts; the **Live** control returns a compatible HLS stream to its live edge. |
 | Ads | Excludes labeled promotions from native feeds and plays selected program media without scheduling separate ad entries. Ads embedded in a stream may still play. |
 | Creator sponsorships | Optional SponsorBlock integration in Settings. Only sponsor ranges are skipped. Use Undo to replay the last skipped range. |
 | Shorts, chapters and comments | Vertical paging, timestamped chapters, expandable discussion threads and replies on regular videos and Shorts. |
@@ -36,15 +36,17 @@ Tap Home again while on Home to return to the top. Pull down at the top or pull 
 
 In Settings, open Colors for separate accent and progress colors. Turning off Show Continue Watching hides the shelf without clearing watch history or saved positions.
 
-Rotating an iPhone to landscape expands regular video playback. Portrait restores the previous full-screen, watch or mini-player view. Shorts always fill the screen. Swipe vertically to change videos, tap the picture to pause, and tap Home at the bottom to return to Home.
+Rotating an iPhone to landscape expands regular video playback. Fullscreen uses the display behind the safe areas, preserves the video's aspect ratio and keeps the controls clear of the screen edges. Portrait restores the previous full-screen, watch or mini-player view. Shorts always fill the screen. Swipe vertically to change videos, tap the picture to pause, and tap Home at the bottom to return to Home.
 
 **Settings → Open Shorts full screen** skips the gallery when you select Shorts. **Preload nearby Shorts** is on by default. Tuba prepares up to two upcoming stream sources and assets and keeps the two most recent nearby items for quick backtracking. The cache lives in memory for the session. Preloading uses network data, pauses in Low Power Mode and can be turned off. It does not download entire videos for offline playback.
 
 ## Recommendations
 
-Enable **Settings → Recommendations → FlowNeuro** for Tuba’s independent Swift adaptation of [FlowNeuro](https://flow-tube.org/how-it-works), checked against [Flow’s Android implementation](https://github.com/Flow-Tube/Flow/tree/a1e067b06548c23d0bec569b56c79db8705e15f6/app/src/main/java/io/github/aedev/flow/data/recommendation). Tuba learns on the device using viewing progress, skips, likes, searches and hidden videos. The ranker combines recent and long-term interests, eight time slots, and a separate Shorts vector. Shorts influence the main topic model at one percent strength. Ranking uses a fixed 20% novelty term and adapts the time-of-day influence as positive examples accumulate. A Short watched to 60% counts as watched. Leaving before 30% and before 15 seconds counts as a skip. Partial watches in between stay neutral.
+Enable **Settings → Recommendations → FlowNeuro** to use the on-device recommender on Home and Shorts. This private Swift port uses code and model data from the [Flow Android Client](https://github.com/Flow-Tube/Flow), copyright © 2025–2026 Flow | A-EDev, under [GPLv3](Tuba/Flow-License.txt). The [pinned reference](https://github.com/Flow-Tube/Flow/tree/a1e067b06548c23d0bec569b56c79db8705e15f6) and [replay guide](Replay/README.md) describe what has been compared and where results can differ.
 
-Tuba uses its own candidate sources, token handling and metadata. Flow’s full topic graph, language processing, onboarding, discovery and engagement data are unavailable here. The rankings will differ from Flow. Refresh Home or Shorts to use updated weights. **Discover related videos** optionally adds a YouTube search and related-video lookup using a learned term and video ID. It defaults off. Pausing history disables both training and ranking. Reset the two profiles from Recommendations or clear local history to erase them.
+**Settings → Your taste** shows your persona, maturity and overall versus current time-of-day traits. Choose interests, boost or block topics, review proposed searches and manage channel memory. **Follow recent interests** uses similarity to recently watched titles across active days. The Live tab and livestream player work independently. Music has its own artist, listening and mix history.
+
+**Discover related videos** defaults off. Enabling it lets Tuba send selected topics, video IDs and channel IDs to YouTube on refresh and pagination. Pausing history suspends learning, ranking and discovery. **Manage profiles** lets you seed interests from existing history and import, export or reset the video and music profiles independently. Backups contain personal data. Clearing local history or resetting all recommendations removes both profiles and the retained migration copy.
 
 ## Connect a YouTube account
 
@@ -57,7 +59,7 @@ Tuba requests `youtube.force-ssl` via authorization code with PKCE. Refresh toke
 
 ## Personalized views and history
 
-- Home and Shorts default to **For You** after sign-in. Tuba mixes recent uploads from subscribed channels and creators of liked videos, excluding videos recognized in local or imported history. This applies to FlowNeuro discovery and public fallback suggestions too. Continue Watching is a separate shelf for resuming unfinished videos. **Explore** returns to the public catalog. The YouTube shortcut opens the official feed in the YouTube app or browser using that app’s own login. Check that the same YouTube channel is active.
+- Home and Shorts default to **For You** after sign-in. Tuba mixes recent uploads from subscribed channels and creators of liked videos, excluding videos recognized in local or imported history. This applies to FlowNeuro discovery and public fallback suggestions too. Continue Watching is a separate shelf for resuming unfinished videos. **Explore** returns to the public catalog.
 - The Data API does not expose the official Home ranking, Shorts ranking or watch history. **Library → YouTube history** links to live history. For a searchable snapshot, select YouTube and YouTube Music in [Google Takeout](https://takeout.google.com/), select just History in JSON format, unzip it, and import `history/watch-history.json`. Choose the matching account’s export. Tuba cannot verify which account produced that file.
 - Imports keep the most recent dated watch of each video with a recognized link. Matching uses the YouTube video ID across watch and Shorts URLs. Missing links and unrecognized entries cannot be matched. Import a newer snapshot to include later YouTube activity. They are stored separately on this device and excluded from library exports. Replacing the snapshot, disconnecting or granting access again removes the previous snapshot. Local videos you play or save can still appear in a library export.
 - **New** means unwatched according to Tuba’s local history and any imported snapshot. Pausing history hides badges. Publication ages appear where the source provides a date. Choose **Settings → Theme → OLED Black** for black backgrounds.

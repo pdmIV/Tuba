@@ -9,6 +9,7 @@ struct MediaSource: Sendable {
     let title: String?
     let label: String
     let adaptive: Bool
+    var live:Bool?
     static func resolve(_ clip: Clip, audio: Bool, alternate: Bool, page: Task<Page?, Never>? = nil) async throws -> Self {
         do { return try await primary(clip, audio:audio, alternate:alternate) }
         catch {
@@ -38,9 +39,10 @@ struct MediaSource: Sendable {
         let hls = try? await video.livestreams.first(where: { $0.streamType == .hls })
         try Task.checkCancellation()
         let title = clip.channel.isEmpty ? (try? await video.metadata)?.title : nil
-        if !audio && !alternate, let hls {
-            return Self(url: hls.url, title: title, label: "Adaptive HLS", adaptive: true)
+        if let hls,clip.live == true || (!audio && !alternate) {
+            return Self(url:hls.url,title:title,label:clip.live == true ? "Live HLS" : "Adaptive HLS",adaptive:true)
         }
+        if clip.live == true { throw PlaybackError.unsupported }
         let streams = try await video.streams.filter { $0.isNativelyPlayable }
         let chosen = audio ? streams.filterAudioOnly().highestAudioBitrateStream() :
             streams.filterVideoAndAudio().highestResolutionStream()
@@ -61,6 +63,7 @@ enum PlaybackError: LocalizedError {
         switch self {
         case .unsupported: "No compatible stream is available for this video."
         case .unavailable("LOGIN_REQUIRED"): "YouTube requires sign-in for this request."
+        case .unavailable("LIVE_STREAM_OFFLINE"): "This livestream hasn’t started or is offline."
         case .unavailable: "YouTube marked this video unavailable."
         }
     }
@@ -106,6 +109,8 @@ final class Playback {
     var error: String?
     var elapsed = 0.0
     var duration = 0.0
+    private var liveTimeline = false
+    var isLive:Bool { current?.live ?? liveTimeline }
     var format = ""
     var adaptive = false
     var audioOnly = false
@@ -118,7 +123,7 @@ final class Playback {
     }
     var related = Page()
     var speed: Float = 1 {
-        didSet { player.defaultRate = speed; if playing { player.rate = speed } }
+        didSet { player.defaultRate = isLive ? 1 : speed; if playing { player.rate = player.defaultRate } }
     }
     var height = 0 { didSet { applyQuality() } }
     var skipSponsors = UserDefaults.standard.bool(forKey:"sponsors") {
@@ -193,9 +198,10 @@ final class Playback {
         error = nil
         format = ""
         adaptive = false
+        liveTimeline = false
         loading = true
         duration = 0
-        let start = offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0
+        let start = clip.live == true ? 0 : (offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0)
         elapsed = start
         lastSave = start
         if show {
@@ -228,6 +234,7 @@ final class Playback {
                 }
                 guard token == generation, !Task.isCancelled else { return }
                 if let title = media.title { current?.title = title }
+                if let live = media.live { current?.live = live }
                 format = media.label
                 adaptive = media.adaptive
                 let item = AVPlayerItem(asset:prepared ?? AVURLAsset(url:media.url))
@@ -235,7 +242,7 @@ final class Playback {
                 observeItem(item, token: token)
                 player.replaceCurrentItem(with: item)
                 applyQuality()
-                if start > 0 { item.seek(to: CMTime(seconds: start, preferredTimescale: 600), completionHandler: nil) }
+                if !isLive && start > 0 { item.seek(to: CMTime(seconds: start, preferredTimescale: 600), completionHandler: nil) }
                 resume()
             } catch {
                 guard token == generation, !Task.isCancelled else { return }
@@ -252,16 +259,19 @@ final class Playback {
         watchPage = page
         artworkRequest?.cancel()
         artworkRequest = Task { [weak self] in
-            if let url = clip.thumbnail, let (data, _) = try? await URLSession.shared.data(from: url),
-               let image = UIImage(data: data), !Task.isCancelled, self?.current?.id == clip.id {
+            if let url = clip.thumbnail,let image = await ArtworkCache.shared.image(for:url),
+               !Task.isCancelled,self?.current?.id == clip.id {
                 self?.artwork = Self.makeArtwork(image)
                 self?.nowPlaying()
             }
         }
         details = Task { [weak self] in
             if var result = await page.value, !Task.isCancelled, self?.current?.id == clip.id {
+                if let category = result.media?.category { self?.current?.category = category }
+                if let views = result.media?.views { self?.current?.views = views }
                 if let date = result.media?.published { self?.current?.published = date }
                 if let title = result.media?.title { self?.current?.title = title }
+                if let live = result.media?.live { self?.current?.live = live }
                 result.media = nil
                 result.clips.removeAll { $0.id == clip.id }
                 if !result.owner.isEmpty && result.ownerID.hasPrefix("UC") {
@@ -280,14 +290,14 @@ final class Playback {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback)
             try session.setActive(true)
-            if duration > 0 && elapsed >= duration - 0.25 { seek(0) }
-            player.defaultRate = speed
+            if !isLive && duration > 0 && elapsed >= duration - 0.25 { seek(0) }
+            player.defaultRate = isLive ? 1 : speed
             player.play()
         } catch { loading = false; self.error = "Couldn’t activate audio output." }
     }
     func beginBoost() -> Bool {
         guard boostRestoreRate == nil, player.currentItem?.status == .readyToPlay,
-              player.rate > 0, !inShorts else { return false }
+              player.rate > 0, !inShorts, !isLive else { return false }
         boostRestoreRate = player.rate
         player.rate = 2
         nowPlaying()
@@ -309,10 +319,15 @@ final class Playback {
         if player.timeControlStatus == .paused { resume() } else { pause() }
     }
     func seek(_ seconds: Double) {
-        guard seconds.isFinite else { return }
+        guard seconds.isFinite, !isLive else { return }
         elapsed = max(0, duration > 0 ? min(seconds, duration) : seconds)
         player.seek(to: CMTime(seconds: elapsed, preferredTimescale: 600))
         nowPlaying()
+    }
+    func goLive() {
+        guard isLive,let item = player.currentItem,item.status == .readyToPlay else { return }
+        player.seek(to:.positiveInfinity)
+        if player.timeControlStatus == .paused { resume() }
     }
     func enqueue(_ clip: Clip, first: Bool = false) {
         var list = library.data.queue.filter { $0.id != clip.id }
@@ -326,13 +341,21 @@ final class Playback {
         library.data.queue.removeAll { $0.id == clip.id }
         play(clip, at: 0, show: false)
     }
+    private func completeShortIfNeeded() {
+        guard let current,current.short,!isLive,let event = lesson.completeShort(duration:duration) else { return }
+        library.flow.record(event,clip:current,description:related.description,tags:related.tags)
+    }
+
     private func finishLesson() {
         defer { lesson = FlowWatch() }
         guard let current, current != .sample, library.flow.enabled, !library.privateMode else { return }
         if player.currentItem?.status == .readyToPlay {
             lesson.sample(player.currentTime().seconds)
         }
-        if let event = lesson.signal(duration:duration,short:current.short,interrupted:error != nil || loading) {
+        if !isLive,duration > 0 {
+            library.flow.listen(current,fraction:lesson.peak/duration,tags:related.tags)
+        }
+        if !isLive,let event = lesson.signal(duration:duration,short:current.short,interrupted:error != nil || loading) {
             library.flow.record(event,clip:current,description:related.description,tags:related.tags)
         }
     }
@@ -368,7 +391,7 @@ final class Playback {
     }
     func historyModeChanged() { lesson = FlowWatch(); loadSegments(current?.id) }
     private func checkSponsors() {
-        guard playing, skipSponsors, !library.privateMode, duration > 0,
+        guard playing, skipSponsors, !library.privateMode, !isLive, duration > 0,
               let index = ranges.firstIndex(where: { $0.contains(elapsed, duration:duration) }) else { return }
         let range = ranges.remove(at:index)
         undoTime = range.segment[0]
@@ -395,7 +418,12 @@ final class Playback {
     func savePosition() {
         guard let current, !library.privateMode, player.currentItem?.status == .readyToPlay, elapsed > 0 else { return }
         lastSave = elapsed
-        library.data.remember(current, at: elapsed, duration: duration)
+        var entry = current
+        if isLive {
+            entry.live = true
+            if library.data.history.first == entry { return }
+        }
+        library.data.remember(entry, at: elapsed, duration: duration)
     }
     private func failed() {
         guard let current else { return }
@@ -418,8 +446,7 @@ final class Playback {
                 case .readyToPlay:
                     self.loading = false
                     if self.inShorts { self.shortsCache.warmNeighbors() }
-                    let seconds = item.duration.seconds
-                    self.duration = seconds.isFinite && seconds > 0 ? seconds : 0
+                    self.updateTimeline(item)
                     self.nowPlaying()
                 default: break
                 }
@@ -427,12 +454,28 @@ final class Playback {
         }
     }
 
+    private func updateTimeline(_ item:AVPlayerItem) {
+        let time = item.duration
+        let seconds = time.seconds
+        let rolling = adaptive && current?.id != Clip.sample.id && time.isIndefinite && !item.seekableTimeRanges.isEmpty
+        if liveTimeline != rolling { liveTimeline = rolling }
+        if isLive && player.defaultRate != 1 {
+            endBoost()
+            player.defaultRate = 1
+            if player.rate > 0 { player.rate = 1 }
+        }
+        let updated = !isLive && seconds.isFinite && seconds > 0 ? seconds : 0
+        if duration != updated { duration = updated }
+    }
+
     private func observe() {
         observations.append(player.observe(\.timeControlStatus, options: [.new]) { @Sendable [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.playing = self.player.timeControlStatus == .playing
-                if self.player.timeControlStatus == .paused { self.endBoost() }
+                let status = self.player.timeControlStatus
+                let playing = status == .playing
+                if self.playing != playing { self.playing = playing }
+                if status == .paused { self.endBoost() }
                 if self.playing { self.loading = false }
                 if !self.playing { self.savePosition() }
                 self.nowPlaying()
@@ -447,6 +490,7 @@ final class Playback {
                         if t > 0 && !self.library.data.seen(clip.id) { self.library.data.markSeen(clip.id) }
                         if self.library.flow.enabled {
                             self.lesson.sample(t)
+                        self.completeShortIfNeeded()
                             if !self.lesson.opened && !clip.short {
                                 self.lesson.opened = true
                                 self.library.flow.record(.open,clip:clip,description:self.related.description,tags:self.related.tags)
@@ -455,7 +499,7 @@ final class Playback {
                     }
                     self.elapsed = max(0,t)
                 }
-                if item.duration.seconds.isFinite { self.duration = item.duration.seconds }
+                self.updateTimeline(item)
                 self.checkSponsors()
                 if abs(self.elapsed - self.lastSave) >= 10 { self.savePosition(); self.nowPlaying() }
             }
@@ -469,11 +513,11 @@ final class Playback {
                     if name == AVPlayerItem.failedToPlayToEndTimeNotification { self.failed(); return }
                     if self.duration > 0 {
                         self.elapsed = self.duration
-                        if self.library.flow.enabled && !self.library.privateMode { self.lesson.sample(self.duration) }
+                        if self.library.flow.enabled && !self.library.privateMode { self.lesson.sample(self.duration); self.completeShortIfNeeded() }
                     }
                     self.savePosition()
                     self.endBoost()
-                    if self.inShorts || self.repeatOne { self.seek(0); self.resume() }
+                     if (self.inShorts || self.repeatOne) && !self.isLive { self.seek(0); self.resume() }
                     else if self.nextClip != nil { self.next() }
                     else { self.pause() }
                 }
@@ -485,6 +529,7 @@ final class Playback {
             Task { @MainActor in
                 guard let self else { return }
                 if type == AVAudioSession.InterruptionType.began.rawValue {
+                    self.lesson.stop()
                     self.endBoost()
                     self.wantsResume = self.playing
                     self.player.pause()
@@ -525,10 +570,18 @@ final class Playback {
     private func nowPlaying() {
         guard let current else { return }
         var info: [String:Any] = [MPMediaItemPropertyTitle:current.title, MPMediaItemPropertyArtist:current.channel,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime:elapsed, MPNowPlayingInfoPropertyPlaybackRate:player.rate]
-        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+            MPNowPlayingInfoPropertyPlaybackRate:player.rate]
+        if isLive { info[MPNowPlayingInfoPropertyIsLiveStream] = true }
+        else {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+            if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        }
         info[MPMediaItemPropertyArtwork] = artwork
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = nextClip != nil
+        let remote = MPRemoteCommandCenter.shared()
+        remote.nextTrackCommand.isEnabled = nextClip != nil
+        remote.skipBackwardCommand.isEnabled = !isLive
+        remote.skipForwardCommand.isEnabled = !isLive
+        remote.changePlaybackPositionCommand.isEnabled = !isLive
     }
 }

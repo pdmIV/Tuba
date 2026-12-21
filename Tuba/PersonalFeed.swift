@@ -24,6 +24,7 @@ struct FeedWindow {
     var page = Page()
     var channels:[FeedChannel] = []
     var notice:String?
+    var recommendation:FlowResult?
 
     // Commit rows and pagination together. A failed refresh must not consume
     // channel seeds or invalidate the previous continuation.
@@ -154,7 +155,7 @@ extension YouTubeAccount {
     }
 
     func dates(_ clips:[Clip]) async -> [Clip] {
-        let missing = clips.filter { $0.published == nil && Clip.valid($0.id) && $0.ageLabel.isEmpty }
+        let missing = clips.filter { $0.published == nil && $0.live != true && Clip.valid($0.id) && $0.ageLabel.isEmpty }
         guard !missing.isEmpty else { return clips }
         var byID = [String:Date]()
         for offset in stride(from:0,to:missing.count,by:50) {

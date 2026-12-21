@@ -26,7 +26,8 @@ struct WebPlayer: UIViewRepresentable {
         view.navigationDelegate = nil
     }
     static func address(_ clip:Clip,seconds:Int) -> URL {
-        URL(string:"https://m.youtube.com/watch?v=\(clip.id)&t=\(max(0,seconds))s")!
+        let timestamp = seconds > 0 && clip.live != true ? "&t=\(seconds)s" : ""
+        return URL(string:"https://m.youtube.com/watch?v=\(clip.id)\(timestamp)")!
     }
     final class Coordinator: NSObject, WKNavigationDelegate {
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

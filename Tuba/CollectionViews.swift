@@ -69,7 +69,10 @@ struct Following: View {
         guard !Task.isCancelled else { return }
         failed = errors
         var seen = Set<String>()
-        clips = latest.filter { seen.insert($0.id).inserted }.sorted { Self.age($0.detail) < Self.age($1.detail) }
+        clips = latest.compactMap { clip -> (clip:Clip,age:Int)? in
+            guard seen.insert(clip.id).inserted else { return nil }
+            return (clip,Self.age(clip.detail))
+        }.sorted { $0.age < $1.age }.map(\.clip)
     }
     nonisolated static func age(_ detail:String) -> Int {
         let words = detail.lowercased().split(separator:" ")
@@ -173,6 +176,7 @@ struct Preferences: View {
     @AppStorage("directShorts") private var directShorts = false
     @AppStorage("preloadShorts") private var preloadShorts = true
     @AppStorage("theme") var theme = "Dark"
+    @AppStorage("flowNeuro") private var flowNeuro = false
     @State private var confirm = false
     @State private var exportURL: URL?
     @State private var exportError = false
@@ -184,6 +188,17 @@ struct Preferences: View {
                 Group {
                     Section {
                         AccountLink()
+                        if flowNeuro {
+                            NavigationLink { FlowTasteView() } label: {
+                                let persona = store.flow.state.home.persona
+                                Label {
+                                    VStack(alignment:.leading,spacing:2) {
+                                        Text("Your taste")
+                                        Text(persona.title).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                } icon: { Image(systemName:persona.symbol) }
+                            }.accessibilityIdentifier("flow-taste")
+                        }
                         NavigationLink {
                             RecommendationSettings()
                         } label: { Label("Recommendations",systemImage:"sparkles") }
@@ -269,19 +284,20 @@ private struct RecommendationSettings:View {
                 Section {
                     Toggle("Discover related videos",isOn:$discovery)
                 } footer: {
-                    Text("Also request related videos and search YouTube for a learned topic on refresh. This sends the topic and a video ID to YouTube. Your profile stays on this device.")
+                    Text("On refresh and when loading more, send selected search terms, video IDs and channel IDs to YouTube for recommendations. Your profile stays on this device.")
                 }
                 profile("Home",library.flow.state.home)
                 profile("Shorts",library.flow.state.shorts)
             }
             Section {
                 Button("Reset recommendation profile",role:.destructive) { confirm = true }
-                Link("How FlowNeuro works",destination:URL(string:"https://flow-tube.org/how-it-works")!)
+                Link("Flow Android Client",destination:URL(string:"https://github.com/Flow-Tube/Flow")!)
+            Link("How FlowNeuro works",destination:URL(string:"https://flow-tube.org/how-it-works")!)
             }
         }
         .oledList()
         .navigationTitle("Recommendations")
-        .confirmationDialog("Reset both profiles?",isPresented:$confirm) {
+        .confirmationDialog("Reset video, Shorts and music profiles?",isPresented:$confirm) {
             Button("Reset",role:.destructive) { library.flow.reset() }
         }
     }

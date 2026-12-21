@@ -6,6 +6,7 @@ struct ShortSession: Identifiable {
     let clips: [Clip]
     let initial: String
     var start: Double = 0
+    var more:(@MainActor () async -> [Clip])? = nil
 }
 
 private struct ShortSurface: UIViewRepresentable {
@@ -29,6 +30,9 @@ private struct ShortSurface: UIViewRepresentable {
 
 struct ShortsPlayer: View {
     let session: ShortSession
+    @State private var clips:[Clip]
+    @State private var fetching = false
+    @State private var retry = false
     @State private var index: Int
     @State private var discussion: Clip?
     @State private var webClip: Clip?
@@ -40,13 +44,14 @@ struct ShortsPlayer: View {
 
     init(session: ShortSession) {
         self.session = session
+        _clips = State(initialValue:session.clips)
         _index = State(initialValue:session.clips.firstIndex { $0.id == session.initial } ?? 0)
     }
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if session.clips.indices.contains(index) {
-                let clip = session.clips[index]
+            if clips.indices.contains(index) {
+                let clip = clips[index]
                 // One clipped layer spans the entire display. No neighboring player
                 // or poster is rendered, including during bounce and rotation.
                 ShortSurface(player:p.player)
@@ -100,6 +105,9 @@ struct ShortsPlayer: View {
                             ShareLink(item:clip.link)
                         }.labelStyle(.iconOnly).buttonStyle(ShortActionStyle())
                     }.padding(.leading,14).padding(.trailing,6)
+                    if index == clips.count-1 && retry {
+                        Button("Try loading more") { Task { await loadMore() } }.buttonStyle(.glass)
+                    }
                     ShortProgress().padding(.horizontal,14)
                     Button { dismiss() } label: {
                         Label("Home",systemImage:"house.fill").font(.subheadline.weight(.semibold))
@@ -110,12 +118,15 @@ struct ShortsPlayer: View {
         }
         .foregroundStyle(.white).preferredColorScheme(.dark).statusBarHidden(true)
         .onAppear {
-            guard !started, session.clips.indices.contains(index) else { return }
+            guard !started, clips.indices.contains(index) else { return }
             started = true
             p.inShorts = true
-            if !library.privateMode { library.flow.expose(session.clips[index].id) }
-            p.shortsCache.move(session.clips,at:index)
-            p.play(session.clips[index],at:session.start,show:false)
+            if !library.privateMode { library.flow.expose(clips[index].id) }
+            p.shortsCache.move(clips,at:index)
+            p.play(clips[index],at:session.start,show:false)
+        }
+        .task(id:index >= clips.count-4) {
+            if index >= clips.count-4 { await loadMore() }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
             p.shortsCache.trim()
@@ -126,13 +137,34 @@ struct ShortsPlayer: View {
         .sheet(item:$discussion) { item in CommentsView(clip:item,source:p.related) }
         .sheet(item:$webClip) { clip in WebSheet(clip:clip,seconds:0) }
     }
+    private func loadMore() async {
+        guard !fetching,let more = session.more else { return }
+        fetching = true
+        defer { fetching = false }
+        let items = await more()
+        guard !Task.isCancelled else { return }
+        var ids = Set(clips.map(\.id))
+        let fresh = items.filter { ids.insert($0.id).inserted }
+        clips += fresh
+        retry = fresh.isEmpty
+        if !fresh.isEmpty { p.shortsCache.move(clips,at:index) }
+    }
+
     private func advance(_ delta:Int) {
         let next = index + delta
-        guard session.clips.indices.contains(next) else { return }
+        guard clips.indices.contains(next) else {
+            if next == clips.count && !fetching {
+                Task {
+                    await loadMore()
+                    if index + 1 == next && clips.indices.contains(next) { advance(1) }
+                }
+            }
+            return
+        }
         withAnimation(reduceMotion ? nil : .easeOut(duration:0.15)) { index = next }
-        if !library.privateMode { library.flow.expose(session.clips[next].id) }
-        p.shortsCache.move(session.clips,at:next)
-        p.play(session.clips[next],at:0,show:false)
+        if !library.privateMode { library.flow.expose(clips[next].id) }
+        p.shortsCache.move(clips,at:next)
+        p.play(clips[next],at:0,show:false)
     }
 }
 

@@ -8,9 +8,7 @@ struct Poster: View {
                 if !Clip.valid(clip.id) {
                     Image(systemName: "play.fill").foregroundStyle(.tint).font(.largeTitle)
                 } else {
-                    AsyncImage(url: clip.thumbnail) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
+                    CachedArtwork(url:clip.thumbnail) {
                         Image(systemName: "play.rectangle.fill").foregroundStyle(.tertiary)
                     }
                 }
@@ -65,13 +63,14 @@ struct VideoCard: View {
                     .aspectRatio(16/9, contentMode: .fit)
                     .overlay(alignment:.topTrailing) { UnwatchedBadge(clip:clip) }
                     .overlay(alignment: .bottomTrailing) {
-                        if !clip.length.isEmpty {
-                            Text(clip.length).font(.caption2.bold().monospacedDigit())
-                                .foregroundStyle(.white).padding(4).background(.black.opacity(0.78), in: .rect(cornerRadius: 5)).padding(7)
+                        if clip.live == true || !clip.length.isEmpty {
+                            Text(clip.live == true ? "LIVE" : clip.length).font(.caption2.bold().monospacedDigit())
+                                .foregroundStyle(.white).padding(4)
+                                .background(clip.live == true ? Color.red : .black.opacity(0.78), in: .rect(cornerRadius: 5)).padding(7)
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        if let progress = store.data.progress[clip.id], !store.privateMode {
+                        if clip.live != true,let progress = store.data.progress[clip.id], !store.privateMode {
                             ProgressView(value: progress).tint(Palette.color(progressRGB))
                         }
                     }.clipShape(.rect(cornerRadius: compact ? 10 : 16))
@@ -150,8 +149,12 @@ struct Browsing: View {
     @State private var message: String?
     @State private var category = "Explore"
     @State private var requestID = UUID()
+    @State private var discoveryTask:Task<[(FlowLane,[Clip])],Never>?
     private let categories = ["Explore","Music","Gaming","Technology","News","Podcasts","Sports","Live"]
-    var source: Feed { feed == .home && category != "Explore" ? .search(category) : feed }
+    var source: Feed {
+        guard feed == .home, category != "Explore" else { return feed }
+        return category == "Live" ? .live : .search(category)
+    }
     var flowActive:Bool { flowNeuro && !library.privateMode && (source == .home || source == .shorts) }
     var forYou:Bool { account.connected && personalized && (source == .home || source == .shorts) }
     private var key:FeedKey {
@@ -160,27 +163,24 @@ struct Browsing: View {
     private var history:WatchIndex { WatchIndex(library.data,imported:account.importedIDs) }
     var visible:[Clip] {
         let hidden = library.data.hidden
-        let personal = forYou
+        guard forYou else {
+            return hidden.isEmpty ? page.clips : page.clips.filter { !hidden.contains($0.id) }
+        }
         let watched = history
-        return page.clips.filter { !hidden.contains($0.id) && watched.allows($0.id,personal:personal) }
+        return page.clips.filter { !hidden.contains($0.id) && !watched.seen($0.id) }
     }
     var body: some View {
         let rows = visible
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 if account.connected && (feed == .home || feed == .shorts) {
-                    HStack {
-                        Picker("Feed",selection:Binding(get:{personalized && category == "Explore"},set:{ value in
-                            personalized = value
-                            category = "Explore"
-                        })) {
-                            Text("For You").tag(true)
-                            Text("Explore").tag(false)
-                        }.pickerStyle(.segmented)
-                        Link(destination:URL(string:feed == .shorts ? "https://www.youtube.com/shorts/" : "https://www.youtube.com/")!) {
-                            Label("YouTube",systemImage:"arrow.up.right").font(.caption.bold())
-                        }.fixedSize()
-                    }
+                    Picker("Feed",selection:Binding(get:{personalized && category == "Explore"},set:{ value in
+                        personalized = value
+                        category = "Explore"
+                    })) {
+                        Text("For You").tag(true)
+                        Text("Explore").tag(false)
+                    }.pickerStyle(.segmented)
                 }
                 if feed == .home {
                     ScrollView(.horizontal) {
@@ -215,7 +215,7 @@ struct Browsing: View {
                 if feed == .shorts {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 16) {
                         ForEach(rows) { clip in
-                            Button { p.shortSession = ShortSession(clips:rows,initial:clip.id) } label: {
+                            Button { p.shortSession = shortSession(rows,initial:clip.id) } label: {
                                 Poster(clip: clip).aspectRatio(9/16, contentMode: .fit)
                                     .overlay { LinearGradient(colors:[.clear,.black.opacity(0.86)], startPoint:.center, endPoint:.bottom) }
                                     .overlay(alignment:.bottomLeading) {
@@ -293,6 +293,8 @@ struct Browsing: View {
                 ZStack { Color.black.ignoresSafeArea(); ProgressView().tint(.white) }
             }
         }
+        .onChange(of:key) { _,_ in discoveryTask?.cancel() }
+        .onDisappear { discoveryTask?.cancel() }
         .task(id:key) {
             if loadedKey != key || visible.isEmpty { await load() }
         }
@@ -308,35 +310,82 @@ struct Browsing: View {
         guard autoPlayShorts, !launched, p.shortSession == nil, !p.inShorts,
               let first = visible.first else { return }
         launched = true
-        p.shortSession = ShortSession(clips:visible,initial:first.id)
+        p.shortSession = shortSession(visible,initial:first.id)
     }
 
-    private func ranked(_ input:[Clip],more:Bool) async -> [Clip] {
-        let active = flowActive
-        let personal = forYou
-        let shorts = source == .shorts
-        let snapshot = active ? library.flow.state : nil
+    private func shortSession(_ clips:[Clip],initial:String) -> ShortSession {
+        let origin = key
+        return ShortSession(clips:clips,initial:initial,more:{
+            guard key == origin,!busy,(!window.channels.isEmpty || (page.token != nil && !page.version.isEmpty)) else { return [] }
+            let before = page.clips.count
+            await load(more:true)
+            guard key == origin,!Task.isCancelled else { return [] }
+            let ids = Set(page.clips.dropFirst(before).map(\.id))
+            return visible.filter { ids.contains($0.id) }
+        })
+    }
+
+    private func ranked(_ input:[Clip],more:Bool) async -> FlowResult {
+        let personal = forYou, shorts = source == .shorts
         let known = more ? Set(page.clips.map(\.id)) : []
-        var candidates = input
-        if let snapshot,!more && discovery && !TubaApp.testing {
-            let profile = shorts ? snapshot.shorts : snapshot.home
-            let seed = profile.finished.first ?? library.data.liked.first(where:{ $0.short == shorts })?.id
-            let topic = profile.interests.prefix(4).randomElement()
-            candidates += await FlowDiscovery.candidates(topic:topic,seed:seed,shorts:shorts)
+        let now = Date()
+        let watched = history, hidden = library.data.hidden
+        func eligible(_ clip:Clip) -> Bool {
+            !hidden.contains(clip.id) && !known.contains(clip.id) && watched.allows(clip.id,personal:personal)
         }
-        let hidden = library.data.hidden
-        let watched = history
-        let eligible = candidates.filter {
-            !hidden.contains($0.id) && !known.contains($0.id) && watched.allows($0.id,personal:personal)
+        guard flowActive && library.flow.enabled else {
+            let items = input.filter(eligible)
+            if feed == .home,category == "Music",library.flow.enabled,let music = library.flow.state.music {
+                let mixed = await Task.detached { music.mix(items,surface:.quick,now:now) }.value
+                return FlowResult(page:FlowPage(clips:mixed))
+            }
+            return FlowResult(page:FlowPage(clips:items))
         }
-        guard let snapshot else { return eligible }
-        let progress = library.data.progress
-        var subscribed = Set(library.data.follows.map(\.channelID))
-        subscribed.formUnion(account.subscriptions.compactMap { $0.snippet.resourceId?.channelId })
-        return await Task.detached(priority:.userInitiated) { [subscribed] in
-            let seen = Set(eligible.lazy.map(\.id).filter { watched.seen($0) })
-            return snapshot.home.rank(eligible,watched:seen,subscribed:subscribed,shortVector:snapshot.shorts.general,progress:progress)
+        let request = key
+        let snapshot = library.flow.state, session = library.flow.session
+        let continuing = showContinue && !shorts ? Set(library.data.position.filter { $0.value > 0 }.keys) : []
+        let previous = page.clips, depth = more ? (window.recommendation?.depth ?? 0)+1 : 0
+        let subscribed = Set(library.data.follows.map(\.channelID))
+            .union(account.subscriptions.compactMap { $0.snippet.resourceId?.channelId })
+        var plan = FlowPlan()
+        var candidates = input.filter(eligible)
+        var origins:[String:FlowLane] = [:]
+        var subjects:[String:Set<String>] = [:]
+        if discovery && !TubaApp.testing && !Task.isCancelled {
+            plan = await Task.detached {
+                FlowPlan(snapshot,shorts:shorts,now:now,depth:depth,random:Int.random(in:0...2147483647),subscribed:subscribed)
+            }.value
+            guard key == request,library.flow.enabled,!Task.isCancelled else { return FlowResult(page:FlowPage()) }
+            var included = Set(candidates.map(\.id))
+            let task = Task { [plan] in
+                await FlowDiscovery.candidates(plan,shorts:shorts) { feed in
+                    try await Catalog.shared.page(feed).clips
+                }
+            }
+            discoveryTask?.cancel()
+            discoveryTask = task
+            let batches = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+            guard !task.isCancelled,key == request else { return FlowResult(page:FlowPage()) }
+            var searches = plan.queries.makeIterator()
+            for (lane,clips) in batches {
+                let topic = lane == .discovery ? searches.next().map { "search:"+$0 } :
+                    (lane == .related ? plan.seed.map { "seed:"+$0 } : nil)
+                for clip in clips where eligible(clip) && included.insert(clip.id).inserted {
+                    origins[clip.id] = lane
+                    if let topic { subjects[clip.id] = [topic] }
+                    candidates.append(clip)
+                }
+            }
+        }
+        guard !Task.isCancelled else { return FlowResult(page:FlowPage()) }
+        // Account and Takeout exclusions stay above this boundary. Only the engine's own
+        // observations affect its watch penalties and exclusions.
+        let ranked = await Task.detached(priority:.userInitiated) { [candidates,origins,subjects] in
+            snapshot.assemble(candidates,origins:origins,isShort:shorts,subscribed:subscribed,
+                progress:snapshot.home.progress ?? [:],session:session,previous:previous,more:more,now:now,
+                continuing:continuing,subjects:subjects)
         }.value
+        return FlowResult(page:ranked,plan:plan,shorts:shorts,depth:depth)
     }
 
     func load(more:Bool = false,returnToTop:Bool = false) async {
@@ -345,6 +394,11 @@ struct Browsing: View {
         let request = requested.feed
         let personal = requested.account != nil
         if more && (busy || loadedKey != requested) { return }
+        #if DEBUG
+        let started = ContinuousClock.now
+        let stage = more ? "next page" : (loadedKey == requested ? "refresh" : "initial")
+        #endif
+        discoveryTask?.cancel()
         requestID = id
         message = nil
         busy = true
@@ -372,7 +426,13 @@ struct Browsing: View {
                 message = "No new videos found. Your current feed is still available."
                 return
             }
+            if flowActive,let recommendation = result.recommendation { library.flow.commit(recommendation) }
             loadedKey = requested
+            #if DEBUG
+            if request == .home && !result.page.clips.isEmpty && !library.privateMode {
+                print("Home \(stage) data ready after \(started.duration(to:.now))")
+            }
+            #endif
             if returnToTop && !result.page.clips.isEmpty { position.scrollTo(edge:.top) }
             if request == .home && !flowActive && !account.connected && !more && !result.page.clips.isEmpty && !library.privateMode && !TubaApp.testing {
                 library.data.home = Array(result.page.clips.prefix(24))
@@ -397,6 +457,7 @@ struct Browsing: View {
                 Clip(id:"fixture",title:"The art of sound",channel:"Tuba",length:"3:12")]))
         }
 
+        let pagingHome = more && request == .home && flowActive && library.flow.enabled
         var notice = more ? window.notice : nil
         if personal && (!more || !window.channels.isEmpty) {
             var seeds = window.channels
@@ -416,7 +477,8 @@ struct Browsing: View {
             }
             let known = more ? Set(page.clips.map(\.id)) : []
             var batch:[Clip] = []
-            for _ in 0..<3 where batch.isEmpty && !seeds.isEmpty {
+            for attempt in 1...FlowPagination.attempts {
+                guard !seeds.isEmpty else { break }
                 let group = Array(seeds.prefix(6))
                 seeds.removeFirst(group.count)
                 let clips = await PersonalFeed.uploads(group,shorts:request == .shorts)
@@ -424,29 +486,52 @@ struct Browsing: View {
                 let watched = history
                 let hidden = library.data.hidden
                 let fresh = clips.filter { !known.contains($0.id) && !hidden.contains($0.id) && !watched.seen($0.id) }
-                batch = notice == nil && !library.privateMode ? await account.dates(fresh) : fresh
+                batch += notice == nil && !library.privateMode ? await account.dates(fresh) : fresh
+                if pagingHome {
+                    if FlowPagination(cards:batch.count,attempt:attempt,failed:false).step != .retry { break }
+                } else if !batch.isEmpty { break }
             }
             try Task.checkCancellation()
             let ordered = PersonalFeed.rank(batch,watched:history,hidden:library.data.hidden)
-            let rankedBatch = await ranked(ordered,more:more)
+            let recommendation = await ranked(ordered,more:more)
+            let rankedBatch = recommendation.page.clips
             if !rankedBatch.isEmpty || more || !seeds.isEmpty {
                 if rankedBatch.isEmpty && !seeds.isEmpty { notice = "No unseen uploads here. Load more channels below." }
                 else if notice?.hasPrefix("No unseen uploads") == true { notice = nil }
-                return FeedWindow(page:Page(clips:rankedBatch),channels:seeds,notice:notice)
+                return FeedWindow(page:Page(clips:rankedBatch),channels:seeds,notice:notice,recommendation:recommendation)
             }
             notice = notice ?? "No unseen uploads from subscriptions or liked channels. Showing Explore."
         }
         var result = try await Catalog.shared.page(request,after:more ? page : nil)
+        if pagingHome {
+            // Keep small, answered batches together. Commit the cursor only with the rows.
+            var known = Set(page.clips.map(\.id))
+            var tokens = Set([page.token].compactMap { $0 })
+            var held:[Clip] = []
+            for attempt in 1...FlowPagination.attempts {
+                try Task.checkCancellation()
+                let index = history, hidden = library.data.hidden
+                for c in result.clips where !c.short && !hidden.contains(c.id) &&
+                    index.allows(c.id,personal:personal) && known.insert(c.id).inserted { held.append(c) }
+                if let token = result.token,!tokens.insert(token).inserted { result.token = nil }
+                let policy = FlowPagination(cards:held.count,attempt:attempt,failed:false)
+                if policy.step == .end { result.token = nil }
+                guard policy.step == .retry,result.token != nil,!result.version.isEmpty else { break }
+                result = try await Catalog.shared.page(request,after:result)
+            }
+            result.clips = held
+        }
         if account.connected && !library.privateMode && notice == nil { result.clips = await account.dates(result.clips) }
         try Task.checkCancellation()
-        result.clips = await ranked(result.clips,more:more)
+        let recommendation = await ranked(result.clips,more:more)
+        result.clips = recommendation.page.clips
         if let owner {
             for index in result.clips.indices {
                 result.clips[index].channelID = owner.channelID
                 result.clips[index].channel = owner.channel
             }
         }
-        return FeedWindow(page:result,notice:notice)
+        return FeedWindow(page:result,notice:notice,recommendation:recommendation)
     }
 }
 

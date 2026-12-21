@@ -129,6 +129,30 @@ final class TubaTests: XCTestCase {
         XCTAssertThrowsError(try PublicMedia.parse(restricted,id:id)?.source(audioOnly:false))
     }
 
+    func testLiveBroadcastAndReplay() throws {
+        let feed = #"{"items":[{"videoRenderer":{"videoId":"abcdefghijk","title":"On air","badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_LIVE_NOW"}}]}},{"lockupViewModel":{"contentId":"12345678901","metadata":{"lockupMetadataViewModel":{"title":"Also live"}},"image":{"thumbnailBadgeViewModel":{"text":"LIVE"}}}},{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"Replay","lengthText":"5:00"}}]}"#
+        let clips = try FeedParser.parse(Data(feed.utf8)).clips
+        XCTAssertEqual(clips.map(\.live),[true,true,nil])
+        XCTAssertEqual(clips.map(\.short),[false,false,false])
+
+        let page = #"""
+        <script>ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","title":"On air","isLiveContent":true},"playabilityStatus":{"status":"OK"},"microformat":{"playerMicroformatRenderer":{"liveBroadcastDetails":{"isLiveNow":true}}},"streamingData":{"hlsManifestUrl":"https://live.googlevideo.com/live.m3u8"}};</script>
+        """#
+        let live = try XCTUnwrap(PublicMedia.parse(page,id:"abcdefghijk"))
+        let source = try live.source(audioOnly:false)
+        XCTAssertEqual(source.live,true)
+        XCTAssertTrue(source.adaptive)
+        let replay = try XCTUnwrap(PublicMedia.parse(page.replacingOccurrences(of:"\"isLiveNow\":true",with:"\"isLiveNow\":false"),id:"abcdefghijk"))
+        XCTAssertEqual(try replay.source(audioOnly:false).live,false)
+
+        var library = LibraryData()
+        let broadcast = try XCTUnwrap(clips.first)
+        library.remember(broadcast,at:120,duration:0)
+        XCTAssertTrue(library.seen(broadcast.id))
+        XCTAssertNil(library.position[broadcast.id])
+        XCTAssertNil(library.progress[broadcast.id])
+    }
+
     func testHistoryImportAndBadges() throws {
         let data = Data("""
         [{"title":"Watched Older","titleUrl":"https://www.youtube.com/watch?v=abcdefghijk","time":"2026-01-01T12:13:00Z"},
@@ -391,7 +415,33 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(FlowAction.watch(0.6,0.2).shortWeight,0.06,accuracy:1e-10)
     }
 
+    func testFlowPersonaAndOlderProfiles() throws {
+        var profile = FlowProfile()
+        XCTAssertEqual(profile.persona,.initiate)
+        profile.interactions = 15
+        profile.general.terms = ["music":0.5,"rock":0.2,"folk":0.2]
+        XCTAssertEqual(profile.persona,.audiophile)
+        profile.general.terms = ["rock":0.5,"folk":0.2]
+        profile.general.liveAffinity = 0.7
+        XCTAssertEqual(profile.persona,.livewire)
+        profile.lastPersona = .audiophile
+        profile.personaStability = 2
+        XCTAssertEqual(profile.persona,.audiophile)
+        profile.personaStability = 3
+        XCTAssertEqual(profile.persona,.livewire)
+
+        let stored = #"{"terms":{"space":0.25},"traits":[0.5,0.5,0.5]}"#
+        let olderVector = try JSONDecoder().decode(FlowWeights.self,from:Data(stored.utf8))
+        XCTAssertEqual(olderVector.terms["space"],0.25)
+        XCTAssertNil(olderVector.liveAffinity)
+        XCTAssertEqual(FlowProfile.ageFactor(200,live:false),1.15)
+        XCTAssertEqual(FlowProfile.ageFactor(86_400,live:false),1.12)
+        XCTAssertEqual(FlowProfile.ageFactor(Double(Int.max),live:false),0.85)
+    }
+
     func testFlowVectorReferenceValues() {
+        XCTAssertEqual(FlowFeatures.terms("The QUICK-release 4321 RC300"),["quick","release","rc300"])
+        XCTAssertEqual(FlowFeatures.terms("The café 日本語 ４３２１"),["café","日本語"])
         let clip = Clip(id:"a",title:"Orbital")
         let v = FlowFeatures(clip)
         var state = FlowState()

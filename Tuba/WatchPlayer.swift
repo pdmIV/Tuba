@@ -9,6 +9,7 @@ struct WatchPlayer: View {
     let clip: Clip
     @Binding var expanded: Bool
     @Binding var web: Bool
+    let controlInsets: EdgeInsets
     @State private var visible = true
     @State private var options = false
     @State private var seeking = false
@@ -87,8 +88,12 @@ struct WatchPlayer: View {
                         .background(.black.opacity(0.56),in:.circle)
                 }
                 .accessibilityLabel(p.playing ? "Pause" : "Play")
-                .accessibilityAction(named:"Back 10 seconds") { p.skip(-10) }
-                .accessibilityAction(named:"Forward 10 seconds") { p.skip(10) }
+                .accessibilityActions {
+                    if !p.isLive {
+                        Button("Back 10 seconds") { p.skip(-10) }
+                        Button("Forward 10 seconds") { p.skip(10) }
+                    }
+                }
             }
             VStack(spacing:0) {
                 HStack(spacing:0) {
@@ -117,7 +122,7 @@ struct WatchPlayer: View {
                 } else if expanded {
                     HStack { Spacer(); tool("Exit full screen","arrow.down.right.and.arrow.up.left",resize) }
                 }
-            }.padding(.horizontal,6)
+            }.padding(.horizontal,6).padding(controlInsets)
         }
         .buttonStyle(.plain)
     }
@@ -154,9 +159,13 @@ private struct TimelineControl: View {
 
     var body: some View {
         let duration = max(0,p.duration)
-        let time = min(max(0,preview ?? p.elapsed),duration)
         Group {
-            if duration > 0 {
+            if p.isLive {
+                Button("Live",systemImage:"dot.radiowaves.left.and.right") { p.goLive() }
+                    .foregroundStyle(.red).accessibilityLabel("Go live")
+                Spacer(minLength:0)
+            } else if duration > 0 {
+                let time = min(max(0,preview ?? p.elapsed),duration)
                 Text(WatchTime.label(time))
                 Slider(value:Binding(get:{time},set:{preview = $0}),in:0...duration) { editing in
                     seeking = editing
@@ -208,9 +217,11 @@ private struct PlayerSettings: View {
                                 }
                             }
                         }
-                        Picker("Playback speed",selection:$p.speed) {
-                            ForEach([Float(0.5),0.75,1,1.25,1.5,1.75,2],id:\.self) { rate in
-                                Text("\(rate.formatted())×").tag(rate)
+                        if !p.isLive {
+                            Picker("Playback speed",selection:$p.speed) {
+                                ForEach([Float(0.5),0.75,1,1.25,1.5,1.75,2],id:\.self) { rate in
+                                    Text("\(rate.formatted())×").tag(rate)
+                                }
                             }
                         }
                         if let captions {
@@ -226,14 +237,16 @@ private struct PlayerSettings: View {
                         }
                     }
                     Section {
-                        if let current = p.current, current != .sample {
-                            Button(p.audioOnly ? "Return to video" : "Audio only",systemImage:"headphones") {
-                                dismiss()
-                                p.audioOnly.toggle()
-                                p.play(current,at:p.elapsed,show:false)
+                        if !p.isLive {
+                            if let current = p.current, current != .sample {
+                                Button(p.audioOnly ? "Return to video" : "Audio only",systemImage:"headphones") {
+                                    dismiss()
+                                    p.audioOnly.toggle()
+                                    p.play(current,at:p.elapsed,show:false)
+                                }
                             }
+                            Toggle("Repeat video",isOn:$p.repeatOne)
                         }
-                        Toggle("Repeat video",isOn:$p.repeatOne)
                         Menu {
                             ForEach([5,15,30,45,60],id:\.self) { minutes in
                                 Button("\(minutes) min") { p.setSleep(minutes) }
@@ -263,6 +276,6 @@ struct PlaybackDetails: View {
                 .accessibilityIdentifier("playback-format")
         }
         if p.duration > 0 { LabeledContent("Duration",value:WatchTime.label(p.duration)) }
-        LabeledContent("Speed",value:p.speed.formatted() + "×")
+        LabeledContent("Speed",value:(p.isLive ? 1 : p.speed).formatted() + "×")
     }
 }

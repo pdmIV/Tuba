@@ -1,0 +1,4445 @@
+{
+  "environment": {
+    "pin": "a1e067b06548c23d0bec569b56c79db8705e15f6",
+    "clock": 1767618000000,
+    "zone": "UTC",
+    "locale": "en-US",
+    "seed": 7,
+    "slot": 1
+  },
+  "buckets": {
+    "UTC": [
+      5,
+      5,
+      5,
+      5,
+      5,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      7,
+      7,
+      7,
+      7,
+      7,
+      7,
+      4,
+      4,
+      4,
+      4,
+      4,
+      4,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      3,
+      3
+    ],
+    "America/Chicago": [
+      4,
+      4,
+      4,
+      4,
+      4,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      7,
+      7,
+      7,
+      7,
+      7,
+      7,
+      4,
+      4,
+      4,
+      4,
+      4,
+      4,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2
+    ],
+    "Asia/Kathmandu": [
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      7,
+      7,
+      7,
+      7,
+      7,
+      7,
+      4,
+      4,
+      4,
+      4,
+      4,
+      4,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      0
+    ],
+    "Asia/Tokyo": [
+      6,
+      6,
+      7,
+      7,
+      7,
+      7,
+      7,
+      7,
+      4,
+      4,
+      4,
+      4,
+      4,
+      4,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "pickKeys": {
+    "Guitar": [
+      "guitar"
+    ],
+    "Linux": [
+      "linux"
+    ],
+    "Jazz": [
+      "jazz"
+    ],
+    "Chess": [
+      "chess"
+    ],
+    "Black holes": [
+      "black hole"
+    ],
+    "Guitar and jazz": [
+      "guitar",
+      "jazz"
+    ],
+    "Rock | Linux": [
+      "rock",
+      "linux"
+    ],
+    "AI": [
+      "ai"
+    ],
+    "Cooking": [
+      "cook"
+    ],
+    "Machine learning": [
+      "machine learn"
+    ]
+  },
+  "languages": [
+    [
+      "How to make the best pizza at home",
+      "en"
+    ],
+    [
+      "Why you should never buy a used car from a dealer",
+      "en"
+    ],
+    [
+      "I tried the world's hottest chili and this is what happened",
+      "en"
+    ],
+    [
+      "The truth about intermittent fasting",
+      ""
+    ],
+    [
+      "What nobody tells you about moving to Japan",
+      "en"
+    ],
+    [
+      "How I built a gaming PC for under $500",
+      "en"
+    ],
+    [
+      "This is why your sourdough is not rising",
+      "en"
+    ],
+    [
+      "10 things I wish I knew before learning guitar",
+      ""
+    ],
+    [
+      "We spent 24 hours in an abandoned mall",
+      "en"
+    ],
+    [
+      "Is the iPhone 17 worth it? My honest review",
+      "en"
+    ],
+    [
+      "How does encryption work",
+      ""
+    ],
+    [
+      "The rise and fall of the Roman Empire explained",
+      "en"
+    ],
+    [
+      "Why big tech's privacy promises are lies",
+      "en"
+    ],
+    [
+      "My morning routine as a nurse on night shift",
+      ""
+    ],
+    [
+      "How to fix a leaking tap in 5 minutes",
+      "en"
+    ],
+    [
+      "What happens to your body when you stop drinking coffee",
+      "en"
+    ],
+    [
+      "Don't make these beginner mistakes in Elden Ring",
+      "en"
+    ],
+    [
+      "The best budget headphones you can buy right now",
+      "en"
+    ],
+    [
+      "I'm quitting my job to travel the world",
+      "en"
+    ],
+    [
+      "Building a tiny house from scratch in the woods",
+      "en"
+    ],
+    [
+      "Cómo hacer pan casero en 5 minutos",
+      "es"
+    ],
+    [
+      "Los mejores trucos para limpiar la cocina",
+      "es"
+    ],
+    [
+      "Por qué el cielo es azul",
+      "es"
+    ],
+    [
+      "Mi rutina de mañana para ser más productivo",
+      "es"
+    ],
+    [
+      "Probé la comida más picante del mundo",
+      "es"
+    ],
+    [
+      "La historia de los incas que no te contaron",
+      ""
+    ],
+    [
+      "Qué pasa si dejas de comer azúcar por un mes",
+      ""
+    ],
+    [
+      "Cómo aprender inglés sin pagar un curso",
+      "es"
+    ],
+    [
+      "Reaccionando a los peores coches de la historia",
+      "es"
+    ],
+    [
+      "Así es la vida en un pueblo de Galicia",
+      ""
+    ],
+    [
+      "Receta fácil de tortilla de patatas con cebolla",
+      ""
+    ],
+    [
+      "El secreto de los arquitectos para una casa fresca",
+      "es"
+    ],
+    [
+      "Viajamos a México sin dinero y esto pasó",
+      ""
+    ],
+    [
+      "Las 10 películas más esperadas del año",
+      "es"
+    ],
+    [
+      "Cómo invertir en bolsa si eres principiante",
+      ""
+    ],
+    [
+      "Hay que ver lo que encontramos en el desván",
+      "es"
+    ],
+    [
+      "Por qué los gatos odian el agua",
+      "es"
+    ],
+    [
+      "Mi primer maratón: lo que nadie te cuenta",
+      ""
+    ],
+    [
+      "Construyendo una cabaña con mis propias manos",
+      "es"
+    ],
+    [
+      "Este truco de Excel te va a ahorrar horas",
+      "es"
+    ],
+    [
+      "Como fazer pão de queijo em casa",
+      "pt"
+    ],
+    [
+      "O que acontece com o seu corpo quando você para de comer açúcar",
+      "pt"
+    ],
+    [
+      "Os melhores celulares para comprar em 2026",
+      "pt"
+    ],
+    [
+      "Por que o Brasil não tem terremotos",
+      "pt"
+    ],
+    [
+      "Minha rotina de estudos para o vestibular",
+      "pt"
+    ],
+    [
+      "Testei a comida mais apimentada do mundo",
+      "pt"
+    ],
+    [
+      "A verdade sobre os carros elétricos",
+      ""
+    ],
+    [
+      "Isso mudou a minha vida para sempre",
+      "pt"
+    ],
+    [
+      "Como aprender inglês sozinho em casa",
+      "pt"
+    ],
+    [
+      "Reagindo aos piores vídeos da internet",
+      ""
+    ],
+    [
+      "Viajei de carro pelo nordeste com pouco dinheiro",
+      "pt"
+    ],
+    [
+      "Receita fácil de bolo de cenoura com cobertura",
+      "pt"
+    ],
+    [
+      "Você está usando o celular do jeito errado",
+      "pt"
+    ],
+    [
+      "Essa é a maior ponte do mundo",
+      "pt"
+    ],
+    [
+      "O segredo dos chefs para um arroz soltinho",
+      "pt"
+    ],
+    [
+      "Construí uma casa na árvore para os meus filhos",
+      "pt"
+    ],
+    [
+      "Meu primeiro dia trabalhando em Portugal",
+      "pt"
+    ],
+    [
+      "Como economizar dinheiro ganhando pouco",
+      ""
+    ],
+    [
+      "Os erros que todo iniciante comete na academia",
+      "pt"
+    ],
+    [
+      "São Paulo vista de cima ao pôr do sol",
+      "pt"
+    ],
+    [
+      "Comment faire une pâte à crêpes parfaite",
+      "fr"
+    ],
+    [
+      "Pourquoi le ciel est bleu",
+      "fr"
+    ],
+    [
+      "Les meilleurs films de l'année 2026",
+      "fr"
+    ],
+    [
+      "J'ai testé la nourriture la plus épicée du monde",
+      "fr"
+    ],
+    [
+      "La vérité sur le jeûne intermittent",
+      "fr"
+    ],
+    [
+      "Ma routine du matin pour être plus productif",
+      "fr"
+    ],
+    [
+      "Ce que personne ne vous dit sur la vie au Canada",
+      "fr"
+    ],
+    [
+      "Comment apprendre l'anglais tout seul",
+      "fr"
+    ],
+    [
+      "On a passé 24 heures dans un centre commercial abandonné",
+      "fr"
+    ],
+    [
+      "L'histoire des Vikings que vous ne connaissez pas",
+      "fr"
+    ],
+    [
+      "C'est la pire voiture que j'ai jamais conduite",
+      "fr"
+    ],
+    [
+      "Recette facile de quiche lorraine avec des lardons",
+      "fr"
+    ],
+    [
+      "Les erreurs à éviter quand on débute la guitare",
+      "fr"
+    ],
+    [
+      "Je quitte mon travail pour voyager",
+      "fr"
+    ],
+    [
+      "Une journée dans la vie d'un boulanger à Paris",
+      "fr"
+    ],
+    [
+      "Pourquoi les chats détestent l'eau",
+      "fr"
+    ],
+    [
+      "Comment investir en bourse quand on est débutant",
+      "fr"
+    ],
+    [
+      "Nous avons construit une cabane dans les bois",
+      "fr"
+    ],
+    [
+      "Il a traversé l'Atlantique à la rame",
+      ""
+    ],
+    [
+      "Le secret des chefs pour une sauce réussie",
+      "fr"
+    ],
+    [
+      "Wie man das perfekte Brot backt",
+      "de"
+    ],
+    [
+      "Warum der Himmel blau ist",
+      "de"
+    ],
+    [
+      "Die besten Filme des Jahres",
+      ""
+    ],
+    [
+      "Ich habe das schärfste Essen der Welt probiert",
+      "de"
+    ],
+    [
+      "Die Wahrheit über Intervallfasten",
+      ""
+    ],
+    [
+      "Meine Morgenroutine für mehr Produktivität",
+      "de"
+    ],
+    [
+      "Was dir niemand über das Leben in Kanada erzählt",
+      ""
+    ],
+    [
+      "Wie du Englisch alleine lernen kannst",
+      "de"
+    ],
+    [
+      "Wir haben 24 Stunden in einem verlassenen Einkaufszentrum verbracht",
+      ""
+    ],
+    [
+      "Die Geschichte der Wikinger, die du nicht kennst",
+      "de"
+    ],
+    [
+      "Das ist das schlechteste Auto, das ich je gefahren bin",
+      "de"
+    ],
+    [
+      "Einfaches Rezept für Kartoffelsalat mit Gurke",
+      "de"
+    ],
+    [
+      "Diese Fehler machen Anfänger auf der Gitarre",
+      "de"
+    ],
+    [
+      "Ich kündige meinen Job und reise um die Welt",
+      "de"
+    ],
+    [
+      "Ein Tag im Leben eines Bäckers in Berlin",
+      "de"
+    ],
+    [
+      "Warum Katzen Wasser hassen",
+      ""
+    ],
+    [
+      "So investierst du als Anfänger in Aktien",
+      ""
+    ],
+    [
+      "Wir bauen eine Hütte im Wald",
+      "de"
+    ],
+    [
+      "Er ist mit dem Fahrrad nach China gefahren",
+      "de"
+    ],
+    [
+      "Das Geheimnis der Köche für eine perfekte Soße",
+      "de"
+    ],
+    [
+      "Come fare la pizza napoletana in casa",
+      ""
+    ],
+    [
+      "Perché il cielo è blu",
+      "it"
+    ],
+    [
+      "I migliori film dell'anno",
+      ""
+    ],
+    [
+      "Ho provato il cibo più piccante del mondo",
+      "it"
+    ],
+    [
+      "La verità sul digiuno intermittente",
+      ""
+    ],
+    [
+      "La mia routine del mattino per essere più produttivo",
+      "it"
+    ],
+    [
+      "Quello che nessuno ti dice sulla vita in Canada",
+      "it"
+    ],
+    [
+      "Come imparare l'inglese da solo",
+      "it"
+    ],
+    [
+      "Abbiamo passato 24 ore in un centro commerciale abbandonato",
+      ""
+    ],
+    [
+      "La storia dei Vichinghi che non conosci",
+      "it"
+    ],
+    [
+      "Questa è la peggior macchina che abbia mai guidato",
+      "it"
+    ],
+    [
+      "Ricetta facile della carbonara con il guanciale",
+      "it"
+    ],
+    [
+      "Gli errori da evitare quando si inizia con la chitarra",
+      "it"
+    ],
+    [
+      "Lascio il lavoro per viaggiare",
+      "it"
+    ],
+    [
+      "Una giornata nella vita di un panettiere a Roma",
+      "it"
+    ],
+    [
+      "Perché i gatti odiano l'acqua",
+      "it"
+    ],
+    [
+      "Come investire in borsa se sei alle prime armi",
+      ""
+    ],
+    [
+      "Abbiamo costruito una casa sull'albero per i bambini",
+      "it"
+    ],
+    [
+      "Ha attraversato l'Atlantico in barca a remi",
+      ""
+    ],
+    [
+      "Il segreto dei cuochi per un sugo perfetto",
+      "it"
+    ],
+    [
+      "Cara membuat nasi goreng yang enak di rumah",
+      "id"
+    ],
+    [
+      "Kenapa langit berwarna biru",
+      ""
+    ],
+    [
+      "Film terbaik tahun ini yang wajib ditonton",
+      "id"
+    ],
+    [
+      "Saya mencoba makanan paling pedas di dunia",
+      "id"
+    ],
+    [
+      "Kebenaran tentang puasa intermiten",
+      ""
+    ],
+    [
+      "Rutinitas pagi saya untuk lebih produktif",
+      "id"
+    ],
+    [
+      "Hal yang tidak ada yang bilang tentang tinggal di Jepang",
+      "id"
+    ],
+    [
+      "Cara belajar bahasa Inggris sendiri di rumah",
+      "id"
+    ],
+    [
+      "Kami menghabiskan 24 jam di mall yang terbengkalai",
+      "id"
+    ],
+    [
+      "Sejarah kerajaan Majapahit yang jarang diketahui",
+      ""
+    ],
+    [
+      "Ini mobil terburuk yang pernah saya kendarai",
+      "id"
+    ],
+    [
+      "Resep mudah rendang daging untuk pemula",
+      ""
+    ],
+    [
+      "Kesalahan yang sering dilakukan pemula saat belajar gitar",
+      ""
+    ],
+    [
+      "Aku berhenti kerja untuk keliling dunia",
+      "id"
+    ],
+    [
+      "Sehari dalam hidup seorang tukang roti di Jakarta",
+      "id"
+    ],
+    [
+      "Kenapa kucing tidak suka air",
+      ""
+    ],
+    [
+      "Cara investasi saham untuk pemula dengan modal kecil",
+      "id"
+    ],
+    [
+      "Kita membangun rumah pohon di hutan",
+      "id"
+    ],
+    [
+      "Dia bersepeda dari Aceh ke Papua",
+      "id"
+    ],
+    [
+      "Rahasia chef untuk sambal yang pas",
+      "id"
+    ],
+    [
+      "Evde kolay ekmek nasıl yapılır",
+      "tr"
+    ],
+    [
+      "Gökyüzü neden mavi",
+      ""
+    ],
+    [
+      "Bu yılın en iyi filmleri",
+      "tr"
+    ],
+    [
+      "Dünyanın en acı yemeğini denedim",
+      "tr"
+    ],
+    [
+      "Aralıklı oruç hakkında gerçekler",
+      "tr"
+    ],
+    [
+      "Daha verimli olmak için sabah rutinim",
+      "tr"
+    ],
+    [
+      "Kanada'da yaşamak hakkında kimsenin söylemediği şeyler",
+      "tr"
+    ],
+    [
+      "Evde tek başına İngilizce nasıl öğrenilir",
+      "tr"
+    ],
+    [
+      "Terk edilmiş bir alışveriş merkezinde 24 saat geçirdik",
+      "tr"
+    ],
+    [
+      "Osmanlı tarihinin bilinmeyen bir yüzü",
+      "tr"
+    ],
+    [
+      "Bu kullandığım en kötü araba",
+      "tr"
+    ],
+    [
+      "Kolay mercimek çorbası tarifi ve püf noktaları",
+      "tr"
+    ],
+    [
+      "Gitara yeni başlayanların yaptığı hatalar",
+      "tr"
+    ],
+    [
+      "İşimi bırakıp dünyayı geziyorum",
+      "tr"
+    ],
+    [
+      "İstanbul'da bir fırıncının bir günü",
+      "tr"
+    ],
+    [
+      "Kediler neden sudan nefret eder",
+      ""
+    ],
+    [
+      "Yeni başlayanlar için borsa yatırımı nasıl yapılır",
+      "tr"
+    ],
+    [
+      "Ormanda bir kulübe inşa ettik",
+      ""
+    ],
+    [
+      "Bisikletle Türkiye turu ve çok güzel anlar",
+      "tr"
+    ],
+    [
+      "Şefin mükemmel pilav için sırrı",
+      "tr"
+    ],
+    [
+      "Jak zrobić idealną pizzę w domu",
+      "pl"
+    ],
+    [
+      "Dlaczego niebo jest niebieskie",
+      ""
+    ],
+    [
+      "Najlepsze filmy tego roku",
+      ""
+    ],
+    [
+      "Spróbowałem najostrzejszego jedzenia na świecie",
+      "pl"
+    ],
+    [
+      "Prawda o poście przerywanym",
+      "pl"
+    ],
+    [
+      "Moja poranna rutyna, żeby być bardziej produktywnym",
+      "pl"
+    ],
+    [
+      "Czego nikt ci nie powie o życiu w Kanadzie",
+      "pl"
+    ],
+    [
+      "Jak nauczyć się angielskiego samemu",
+      "pl"
+    ],
+    [
+      "Spędziliśmy 24 godziny w opuszczonym centrum handlowym",
+      "pl"
+    ],
+    [
+      "Historia Wikingów, której nie znasz",
+      ""
+    ],
+    [
+      "To jest najgorszy samochód, jakim jeździłem",
+      "pl"
+    ],
+    [
+      "Prosty przepis na pierogi ruskie dla początkujących",
+      "pl"
+    ],
+    [
+      "Błędy, które popełniają początkujący gitarzyści",
+      "pl"
+    ],
+    [
+      "Rzucam pracę i jadę w podróż dookoła świata",
+      "pl"
+    ],
+    [
+      "Jeden dzień z życia piekarza w Krakowie",
+      "pl"
+    ],
+    [
+      "Dlaczego koty nie lubią wody",
+      "pl"
+    ],
+    [
+      "Jak inwestować na giełdzie, gdy jesteś początkujący",
+      "pl"
+    ],
+    [
+      "Zbudowaliśmy domek na drzewie dla dzieci",
+      "pl"
+    ],
+    [
+      "Przejechał rowerem przez całą Polskę",
+      "pl"
+    ],
+    [
+      "Sekret kucharzy na idealny sos",
+      ""
+    ],
+    [
+      "Jak udělat dokonalou pizzu doma",
+      "cs"
+    ],
+    [
+      "Proč je nebe modré",
+      ""
+    ],
+    [
+      "Nejlepší filmy tohoto roku",
+      ""
+    ],
+    [
+      "Ochutnal jsem nejpálivější jídlo na světě",
+      "cs"
+    ],
+    [
+      "Pravda o přerušovaném půstu",
+      "cs"
+    ],
+    [
+      "Moje ranní rutina, abych byl produktivnější",
+      "cs"
+    ],
+    [
+      "Co vám nikdo neřekne o životě v Kanadě",
+      "cs"
+    ],
+    [
+      "Jak se naučit anglicky sám doma",
+      ""
+    ],
+    [
+      "Strávili jsme 24 hodin v opuštěném obchodním centru",
+      "cs"
+    ],
+    [
+      "Historie Vikingů, kterou neznáte",
+      ""
+    ],
+    [
+      "To je to nejhorší auto, které jsem kdy řídil",
+      "cs"
+    ],
+    [
+      "Jednoduchý recept na svíčkovou pro začátečníky",
+      ""
+    ],
+    [
+      "Chyby, které dělají začátečníci na kytaru",
+      "cs"
+    ],
+    [
+      "Dávám výpověď a jedu cestovat kolem světa",
+      "cs"
+    ],
+    [
+      "Jeden den v životě pekaře v Praze",
+      "cs"
+    ],
+    [
+      "Proč kočky nemají rády vodu",
+      ""
+    ],
+    [
+      "Jak investovat na burze, když jste začátečník",
+      ""
+    ],
+    [
+      "Postavili jsme domek na stromě pro děti",
+      "cs"
+    ],
+    [
+      "Projel na kole celou republiku",
+      ""
+    ],
+    [
+      "Tajemství kuchařů pro dokonalou omáčku",
+      ""
+    ],
+    [
+      "Как приготовить идеальную пиццу дома",
+      "ru"
+    ],
+    [
+      "Почему небо голубое",
+      "ru"
+    ],
+    [
+      "Лучшие фильмы этого года",
+      "ru"
+    ],
+    [
+      "Я попробовал самую острую еду в мире",
+      "ru"
+    ],
+    [
+      "Правда об интервальном голодании",
+      "ru"
+    ],
+    [
+      "Как выучить английский самостоятельно",
+      "ru"
+    ],
+    [
+      "Мы провели 24 часа в заброшенном торговом центре",
+      "ru"
+    ],
+    [
+      "История викингов, которую вы не знаете",
+      "ru"
+    ],
+    [
+      "Обзор нового iPhone 17: стоит ли покупать",
+      "ru"
+    ],
+    [
+      "Один день из жизни пекаря в Москве",
+      "ru"
+    ],
+    [
+      "Як приготувати ідеальну піцу вдома",
+      "uk"
+    ],
+    [
+      "Чому небо блакитне",
+      "uk"
+    ],
+    [
+      "Найкращі фільми цього року",
+      "uk"
+    ],
+    [
+      "Я спробував найгострішу їжу у світі",
+      "uk"
+    ],
+    [
+      "Правда про інтервальне голодування",
+      "uk"
+    ],
+    [
+      "Як вивчити англійську самостійно",
+      "uk"
+    ],
+    [
+      "Ми провели 24 години в покинутому торговому центрі",
+      "uk"
+    ],
+    [
+      "Історія вікінгів, яку ви не знаєте",
+      "uk"
+    ],
+    [
+      "Огляд нового iPhone 17: чи варто купувати",
+      "uk"
+    ],
+    [
+      "Один день з життя пекаря у Києві",
+      "uk"
+    ],
+    [
+      "كيف تصنع البيتزا المثالية في المنزل",
+      "ar"
+    ],
+    [
+      "لماذا السماء زرقاء",
+      "ar"
+    ],
+    [
+      "أفضل أفلام هذا العام",
+      "ar"
+    ],
+    [
+      "جربت أكثر طعام حار في العالم",
+      "ar"
+    ],
+    [
+      "الحقيقة عن الصيام المتقطع",
+      "ar"
+    ],
+    [
+      "كيف تتعلم اللغة الإنجليزية بنفسك",
+      "ar"
+    ],
+    [
+      "قضينا 24 ساعة في مركز تسوق مهجور",
+      "ar"
+    ],
+    [
+      "تاريخ الفايكنج الذي لا تعرفه",
+      "ar"
+    ],
+    [
+      "مراجعة آيفون 17 الجديد هل يستحق الشراء",
+      "ar"
+    ],
+    [
+      "يوم في حياة خباز في القاهرة",
+      "ar"
+    ],
+    [
+      "چطور پیتزای کامل در خانه درست کنیم",
+      "fa"
+    ],
+    [
+      "چرا آسمان آبی است",
+      "fa"
+    ],
+    [
+      "بهترین فیلم‌های امسال",
+      "fa"
+    ],
+    [
+      "تندترین غذای دنیا را امتحان کردم",
+      "fa"
+    ],
+    [
+      "حقیقت درباره روزه‌داری متناوب",
+      "fa"
+    ],
+    [
+      "چگونه انگلیسی را به تنهایی یاد بگیریم",
+      "fa"
+    ],
+    [
+      "۲۴ ساعت در یک مرکز خرید متروکه",
+      "fa"
+    ],
+    [
+      "تاریخ وایکینگ‌ها که نمی‌دانید",
+      "fa"
+    ],
+    [
+      "بررسی آیفون ۱۷ آیا ارزش خرید دارد",
+      "fa"
+    ],
+    [
+      "یک روز از زندگی یک نانوا در تهران",
+      "fa"
+    ],
+    [
+      "घर पर परफेक्ट पिज़्ज़ा कैसे बनाएं",
+      "hi"
+    ],
+    [
+      "आसमान नीला क्यों होता है",
+      "hi"
+    ],
+    [
+      "इस साल की सबसे अच्छी फिल्में",
+      "hi"
+    ],
+    [
+      "मैंने दुनिया का सबसे तीखा खाना खाया",
+      "hi"
+    ],
+    [
+      "इंटरमिटेंट फास्टिंग का सच",
+      "hi"
+    ],
+    [
+      "अंग्रेज़ी खुद से कैसे सीखें",
+      "hi"
+    ],
+    [
+      "हमने 24 घंटे एक खाली मॉल में बिताए",
+      "hi"
+    ],
+    [
+      "वाइकिंग्स का इतिहास जो आप नहीं जानते",
+      "hi"
+    ],
+    [
+      "नए आईफोन 17 का रिव्यू क्या खरीदना चाहिए",
+      "hi"
+    ],
+    [
+      "दिल्ली में एक बेकर की ज़िंदगी का एक दिन",
+      "hi"
+    ],
+    [
+      "家で完璧なピザを作る方法",
+      "ja"
+    ],
+    [
+      "空はなぜ青いのか",
+      "ja"
+    ],
+    [
+      "今年のベスト映画",
+      "ja"
+    ],
+    [
+      "世界一辛い料理を食べてみた",
+      "ja"
+    ],
+    [
+      "断続的断食の真実",
+      "ja"
+    ],
+    [
+      "独学で英語を勉強する方法",
+      "ja"
+    ],
+    [
+      "廃墟のショッピングモールで24時間過ごしてみた",
+      "ja"
+    ],
+    [
+      "知られざるヴァイキングの歴史",
+      "ja"
+    ],
+    [
+      "新型iPhone 17レビュー 買うべきか",
+      "ja"
+    ],
+    [
+      "東京のパン屋さんの一日",
+      "ja"
+    ],
+    [
+      "집에서 완벽한 피자 만드는 법",
+      "ko"
+    ],
+    [
+      "하늘은 왜 파란색일까",
+      "ko"
+    ],
+    [
+      "올해 최고의 영화",
+      "ko"
+    ],
+    [
+      "세계에서 가장 매운 음식을 먹어봤다",
+      "ko"
+    ],
+    [
+      "간헐적 단식의 진실",
+      "ko"
+    ],
+    [
+      "혼자서 영어 공부하는 방법",
+      "ko"
+    ],
+    [
+      "버려진 쇼핑몰에서 24시간 보내기",
+      "ko"
+    ],
+    [
+      "당신이 몰랐던 바이킹의 역사",
+      "ko"
+    ],
+    [
+      "아이폰 17 리뷰 살 만한가",
+      "ko"
+    ],
+    [
+      "서울 빵집 사장님의 하루",
+      "ko"
+    ],
+    [
+      "如何在家做出完美的披萨",
+      "zh"
+    ],
+    [
+      "天空为什么是蓝色的",
+      "zh"
+    ],
+    [
+      "今年最好看的电影",
+      "zh"
+    ],
+    [
+      "我吃了世界上最辣的食物",
+      "zh"
+    ],
+    [
+      "间歇性断食的真相",
+      "zh"
+    ],
+    [
+      "如何自学英语",
+      "zh"
+    ],
+    [
+      "我们在废弃商场里待了24小时",
+      "zh"
+    ],
+    [
+      "你不知道的维京人历史",
+      "zh"
+    ],
+    [
+      "新款iPhone 17评测 值得买吗",
+      "zh"
+    ],
+    [
+      "北京面包师的一天",
+      "zh"
+    ],
+    [
+      "Cách làm bánh pizza hoàn hảo tại nhà",
+      "vi"
+    ],
+    [
+      "Tại sao bầu trời lại có màu xanh",
+      "vi"
+    ],
+    [
+      "Những bộ phim hay nhất năm nay",
+      "vi"
+    ],
+    [
+      "Tôi đã thử món ăn cay nhất thế giới",
+      "vi"
+    ],
+    [
+      "Sự thật về nhịn ăn gián đoạn",
+      "vi"
+    ],
+    [
+      "Cách tự học tiếng Anh tại nhà",
+      "vi"
+    ],
+    [
+      "Chúng tôi đã ở 24 giờ trong trung tâm thương mại bỏ hoang",
+      "vi"
+    ],
+    [
+      "Lịch sử người Viking mà bạn chưa biết",
+      "vi"
+    ],
+    [
+      "Đánh giá iPhone 17 mới có đáng mua không",
+      "vi"
+    ],
+    [
+      "Một ngày của người thợ làm bánh ở Hà Nội",
+      "vi"
+    ]
+  ],
+  "embedding": [
+    "Bu8ADADi7foA8AD7Bhvx3wDy7Ar29vcKCgUR6e4O9wkTFwUTDADzBAQEAPz0AAQM/BP4APQECPn0CPgLBO3qBPwA/PEACwQEFgsHCwsYCw8PAPz57wfyAATvCgMK8wsABPkDAPn2AP0KAP0HAwcR8/0HAwD6+QMDA/kDAw3zAAA",
+    "Dfn4HgkA+OwWBuwAIQAA+e3vAAwAAAAG9AYFC/D6CwD69fAAAPHrBegPAAAJBfEFAAkTDvcAD/MJ+w7u8QD8Ce/3/A0JBAn8/A0S+AAE/An87wD4AADr8AkM5/wA+PwN/BAAAPjwCPgEDPwRAPD8CxD8BAwA+BD0/AgE+Aj4/Ag",
+    "+N8JAAAL9hESCAjo8PAA+AD5Bw4AAPkPBwcADvkO+vkHB/P5Eu7z+gAADPrpDPQAGPQAHO/0DO8ABgYAAAsAEQX1BRD79fX77/v18PsKAPv6+wAA9gUABRUABfsFCgUAFQD28fEA8RT29goAAAUAAPEA+/YAFAD7AOz2BfYYDvs",
+    "Bu8ADADi7foA8AD7Bhvx3wDy7Ar29vcKCgUR6e4O9wkTFwUTDADzBAQEAPz0AAQM/BP4APQECPn0CPgLBO3qBPwA/PEACwQEFgsHCwsYCw8PAPz57wfyAATvCgMK8wsABPkDAPn2AP0KAP0HAwcR8/0HAwD6+QMDA/kDAw3zAAA",
+    "IgvrCA/x6gsA8gD5/ATUCw4K9hoK+vcUAPQd8AMMAAwADA8fA/L9/QP9BgsADQAOCwj4/Qj1A/0N/Qr7CPsFA/4F8QX7CgLvCAD+CgcOAvEFBRUF/v75+wUA+fkAB/n7/vcH+fn1DPzyBP7mBAkJCwv++f7+CQAHBwX+BAD3/u4",
+    "Fg3xJ+/09g0A+AkdBAD4/ADt9AsQ+QQnEA4A+QASAwMAAA4S+voU7BwREPAJAPoN8AP3/RIA9wz39wMPA/f9EgMJ9e8ABgMDBvgDAAD9+gsABQYD+PgAAO/98BD4/QUABv0DAO0D+/v4Bfv4AP34Ag39AAMFA/34BfDzDfj7/gU",
+    "HwPwCe4W9gD9IAPwIfX0CwPvB/7u7fL0/gz++/f5CeEJ9eX3+BQEGg4C9u/+AgD47PT+/vz+7gQaDu/2+AoEEQn1/gv8AP4L/v4EBP4J6f4CBAD+AAn5AAD2AwcICv4D9QIA+QwDCfT9AwYF+woF/vQCCP39+wcCCAX++wD1+v4",
+    "",
+    "8t8VCvoM8BMKBA7pBQUh4AngEfTzABQRBPQA+PwTCwT8BPz4B/YE9QP8APn5A/n5BwP58/ns/QYD8AD68vYD/fr9AAn37gD6BgYA9A8D9AP6AwMA9wMJBu4DAPf1Bgb6BvULAAv49/odAxAJ+PoI9QDq/QbyBgMGCwD1CAP7/f0",
+    "A+P9Ghf1zgAKBvLs+hH7+gb2AwX7+fQNBREL+ekF+QcbDAUHBPULAgDqAv78AAYE+BoNAPQA/Ar2BgYCDfD6/PkC+gsCCPr+DwkCEP4NDRMIBf7w/A/39w/1/gsH9wIJCfQLAwL++f4AAAAH+xEA7v79AwX0AwMJ9vkAChP5A/4",
+    "FQfwF+7k6PIA3vkOHBv6+RTu4QYGBgATDQAL9PojCwYAAPUSEAoACwoAAAoABQoP9g8KBfYACgX2+woOAPv7APsFAAX3EgAADvcFCQ73BfcAAPYNAAAEAPcECQQEBAQECQQA+AT8CfQE+AQEAPwE+Aj8BAAIBAD07/MAAPz4AAA",
+    "GRDbACXl+/QO+PD4BBz87Bzy7gsEBAALBwMaDgoDGhcHCgMVAAn9Bg8GEvcDAAMYAwMGFAYGAA76AAgGA/L1AAMD/fAAAPgFCAD9Ev0I/QAIAPUF+P32+P32CAr2BwX7AAIAAPT7+wAD+f72/vsR+wcC/gIFAvn5Cv7+BQIC+wA"
+  ],
+  "features": [
+    {
+      "video": {
+        "id": "a",
+        "channelId": "A",
+        "title": "Guitar",
+        "channelName": "",
+        "duration": 600,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "guitar": 1.0
+        },
+        "duration": 0.7204022530801886,
+        "pacing": 0.5,
+        "complexity": 0.47500000000000003,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "guitar",
+      "tokens": [
+        "guitar"
+      ]
+    },
+    {
+      "video": {
+        "id": "b",
+        "channelId": "B",
+        "title": "Linux",
+        "channelName": "",
+        "duration": 400,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "linux": 1.0
+        },
+        "duration": 0.6748455498880644,
+        "pacing": 0.5,
+        "complexity": 0.4625,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "linux",
+      "tokens": [
+        "linux"
+      ]
+    },
+    {
+      "video": {
+        "id": "c",
+        "channelId": "A",
+        "title": "Chess",
+        "channelName": "",
+        "duration": 90,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "chess": 1.0
+        },
+        "duration": 0.5078667090307036,
+        "pacing": 0.5,
+        "complexity": 0.4625,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "chess",
+      "tokens": [
+        "chess"
+      ]
+    },
+    {
+      "video": {
+        "id": "d",
+        "channelId": "D",
+        "title": "Guitar",
+        "channelName": "",
+        "duration": 60,
+        "isShort": true,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "guitar": 1.0
+        },
+        "duration": 0.46283329765021863,
+        "pacing": 0.85,
+        "complexity": 0.47500000000000003,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "guitar",
+      "tokens": [
+        "guitar"
+      ]
+    },
+    {
+      "video": {
+        "id": "e",
+        "channelId": "E",
+        "title": "École de musique",
+        "channelName": "",
+        "duration": 0,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "école": 0.7071067811865475,
+          "musiqu": 0.7071067811865475
+        },
+        "duration": 0.6425496746342818,
+        "pacing": 0.5,
+        "complexity": 0.6000000000000001,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "école de musique",
+      "tokens": [
+        "école",
+        "musiqu"
+      ]
+    },
+    {
+      "video": {
+        "id": "f",
+        "channelId": "F",
+        "title": "東京の音楽",
+        "channelName": "",
+        "duration": 0,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "東京": 0.7071067811865475,
+          "音楽": 0.7071067811865475
+        },
+        "duration": 0.6425496746342818,
+        "pacing": 0.5,
+        "complexity": 0.4625,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "",
+      "tokens": [
+        "東京",
+        "音楽"
+      ]
+    },
+    {
+      "video": {
+        "id": "g",
+        "channelId": "G",
+        "title": "Программирование на Python",
+        "channelName": "",
+        "duration": 0,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "программирование": 0.7071067811865475,
+          "python": 0.7071067811865475
+        },
+        "duration": 0.6425496746342818,
+        "pacing": 0.5,
+        "complexity": 0.7250000000000001,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "",
+      "tokens": [
+        "программирование",
+        "python"
+      ]
+    },
+    {
+      "video": {
+        "id": "h",
+        "channelId": "H",
+        "title": "",
+        "channelName": "",
+        "duration": 0,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {},
+        "duration": 0.6425496746342818,
+        "pacing": 0.5,
+        "complexity": 0.4,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "",
+      "tokens": []
+    },
+    {
+      "video": {
+        "id": "i",
+        "channelId": "I",
+        "title": "Black holes explained",
+        "channelName": "Space Lab",
+        "duration": 220,
+        "isShort": false,
+        "isLive": false,
+        "description": "A documentary about gravity and astronomy",
+        "tags": [
+          "black holes",
+          "gravity"
+        ],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "space": 0.27511794149884117,
+          "black hole": 0.8482803196214269,
+          "graviti": 0.38975041712335834,
+          "astronomy": 0.09170598049961372,
+          "black": 0.1490222183118723,
+          "hole": 0.1490222183118723
+        },
+        "duration": 0.6077660193298846,
+        "pacing": 0.30000000000000004,
+        "complexity": 0.6625000000000001,
+        "isLive": 0.0,
+        "formats": [
+          "explainer"
+        ]
+      },
+      "phrase": "black holes",
+      "tokens": [
+        "black",
+        "hole"
+      ]
+    },
+    {
+      "video": {
+        "id": "j",
+        "channelId": "J",
+        "title": "Guitar lessons for beginners",
+        "channelName": "",
+        "duration": 600,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "guitar": 1.0
+        },
+        "duration": 0.7204022530801886,
+        "pacing": 0.5,
+        "complexity": 0.75,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "guitar lessons",
+      "tokens": [
+        "guitar",
+        "lesson"
+      ]
+    },
+    {
+      "video": {
+        "id": "k",
+        "channelId": "K",
+        "title": "臺灣音樂",
+        "channelName": "",
+        "duration": 0,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "台湾": 0.7071067811865475,
+          "音乐": 0.7071067811865475
+        },
+        "duration": 0.6425496746342818,
+        "pacing": 0.5,
+        "complexity": 0.45,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "",
+      "tokens": [
+        "台湾",
+        "音乐"
+      ]
+    },
+    {
+      "video": {
+        "id": "l",
+        "channelId": "L",
+        "title": "موسيقى عربية",
+        "channelName": "",
+        "duration": 0,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      "vector": {
+        "topics": {
+          "موسيقى": 0.7071067811865475,
+          "عربية": 0.7071067811865475
+        },
+        "duration": 0.6425496746342818,
+        "pacing": 0.5,
+        "complexity": 0.55,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "phrase": "",
+      "tokens": [
+        "موسيقى",
+        "عربية"
+      ]
+    }
+  ],
+  "learning": [
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.013656886242494504
+        },
+        "duration": 0.5034095951454733,
+        "pacing": 0.5,
+        "complexity": 0.4996132531430801,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.12847435970018883
+        },
+        "duration": 0.5034095951454733,
+        "pacing": 0.5,
+        "complexity": 0.4996132531430801,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {},
+        "duration": 0.5,
+        "pacing": 0.5,
+        "complexity": 0.5,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 1,
+      "fraction": 0.25,
+      "minutes": 1.6666666666666667,
+      "global": {
+        "topics": {
+          "guitar": 0.013650976446736962,
+          "linux": 0.012496266951159574
+        },
+        "duration": 0.5057554600882755,
+        "pacing": 0.5,
+        "complexity": 0.4990976149617458,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.1272264859845441,
+          "linux": 0.11816473880737044
+        },
+        "duration": 0.5057554600882755,
+        "pacing": 0.5,
+        "complexity": 0.4990976149617458,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {},
+        "duration": 0.5,
+        "pacing": 0.5,
+        "complexity": 0.5,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.0271150615093122,
+          "linux": 0.012490350321973542
+        },
+        "duration": 0.508877562507751,
+        "pacing": 0.5,
+        "complexity": 0.4987376010847655,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.23817743951061632,
+          "linux": 0.11690272019852876
+        },
+        "duration": 0.508877562507751,
+        "pacing": 0.5,
+        "complexity": 0.4987376010847655,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {},
+        "duration": 0.5,
+        "pacing": 0.5,
+        "complexity": 0.5,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 3,
+      "fraction": 0.25,
+      "minutes": 0.25,
+      "global": {
+        "topics": {
+          "guitar": 0.027205433219611996,
+          "linux": 0.012490310323597709
+        },
+        "duration": 0.5088731713734569,
+        "pacing": 0.5000345963018221,
+        "complexity": 0.4987352428409302,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.23886946489800387,
+          "linux": 0.11689422944178696
+        },
+        "duration": 0.5088731713734569,
+        "pacing": 0.5000345963018221,
+        "complexity": 0.4987352428409302,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.0125
+        },
+        "duration": 0.49976770811031385,
+        "pacing": 0.5021875,
+        "complexity": 0.49984375,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.040478168115838264,
+          "linux": 0.012484396496841521
+        },
+        "duration": 0.5118047678038185,
+        "pacing": 0.500034099416273,
+        "complexity": 0.4983925738507898,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.33459289879604637,
+          "linux": 0.11564487254188827
+        },
+        "duration": 0.5118047678038185,
+        "pacing": 0.500034099416273,
+        "complexity": 0.4983925738507898,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.0125
+        },
+        "duration": 0.49976770811031385,
+        "pacing": 0.5021875,
+        "complexity": 0.49984375,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 2,
+      "fraction": 0.25,
+      "minutes": 0.375,
+      "global": {
+        "topics": {
+          "guitar": 0.040464827224911515,
+          "linux": 0.01248022202027177,
+          "chess": 0.00966351525900555
+        },
+        "duration": 0.5117673234197212,
+        "pacing": 0.5000337593644204,
+        "complexity": 0.49803228572569064,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.3324088133752505,
+          "linux": 0.11477013616055542,
+          "chess": 0.09253937320920635
+        },
+        "duration": 0.5117673234197212,
+        "pacing": 0.5000337593644204,
+        "complexity": 0.49803228572569064,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.0125
+        },
+        "duration": 0.49976770811031385,
+        "pacing": 0.5021875,
+        "complexity": 0.49984375,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.05355046323029322,
+          "linux": 0.012474312939824594,
+          "chess": 0.00965893329082046
+        },
+        "duration": 0.5145314891708527,
+        "pacing": 0.5000332903361732,
+        "complexity": 0.49770972462975577,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.41549728403606345,
+          "linux": 0.11354199361093542,
+          "chess": 0.09153667713228342
+        },
+        "duration": 0.5145314891708527,
+        "pacing": 0.5000332903361732,
+        "complexity": 0.49770972462975577,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.0125
+        },
+        "duration": 0.49976770811031385,
+        "pacing": 0.5021875,
+        "complexity": 0.49984375,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 3,
+      "fraction": 0.25,
+      "minutes": 0.25,
+      "global": {
+        "topics": {
+          "guitar": 0.0536382953308554,
+          "linux": 0.01247427299248094,
+          "chess": 0.009658902315217044
+        },
+        "duration": 0.5145269816090974,
+        "pacing": 0.5000656536596116,
+        "complexity": 0.497707604972647,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.4160162691136734,
+          "linux": 0.11353373095120567,
+          "chess": 0.09152993218195837
+        },
+        "duration": 0.5145269816090974,
+        "pacing": 0.5000656536596116,
+        "complexity": 0.497707604972647,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 1,
+      "fraction": 0.25,
+      "minutes": 1.6666666666666667,
+      "global": {
+        "topics": {
+          "guitar": 0.05361556202176432,
+          "linux": 0.024809324314257863,
+          "chess": 0.009654714106843265
+        },
+        "duration": 0.5163887851224372,
+        "pacing": 0.5000648451136495,
+        "complexity": 0.4972699120616638,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.412738719794419,
+          "linux": 0.21730194535420322,
+          "chess": 0.09062208217247059
+        },
+        "duration": 0.5163887851224372,
+        "pacing": 0.5000648451136495,
+        "complexity": 0.4972699120616638,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.06651571740268891,
+          "linux": 0.024797651458211,
+          "chess": 0.009650136291371125
+        },
+        "duration": 0.5189220504730717,
+        "pacing": 0.5000639846476244,
+        "complexity": 0.49697108675355056,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.4850790950210039,
+          "linux": 0.21511800951220472,
+          "chess": 0.08963911904324995
+        },
+        "duration": 0.5189220504730717,
+        "pacing": 0.5000639846476244,
+        "complexity": 0.49697108675355056,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.07923400977962358,
+          "linux": 0.024785984024188412,
+          "chess": 0.009645560635898387
+        },
+        "duration": 0.5213625259552123,
+        "pacing": 0.5000631476662396,
+        "complexity": 0.49668011649293,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.547832908560675,
+          "linux": 0.21295292055286763,
+          "chess": 0.08866629031575124
+        },
+        "duration": 0.5213625259552123,
+        "pacing": 0.5000631476662396,
+        "complexity": 0.49668011649293,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 1,
+      "fraction": 0.25,
+      "minutes": 1.6666666666666667,
+      "global": {
+        "topics": {
+          "guitar": 0.07920089059251978,
+          "linux": 0.03696198709285348,
+          "chess": 0.009641378184420901
+        },
+        "duration": 0.5230222242879684,
+        "pacing": 0.5000624026889687,
+        "complexity": 0.49627140473838405,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.5440832020664994,
+          "linux": 0.3042226395828782,
+          "chess": 0.0877854512912587
+        },
+        "duration": 0.5230222242879684,
+        "pacing": 0.5000624026889687,
+        "complexity": 0.49627140473838405,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 2,
+      "fraction": 0.25,
+      "minutes": 0.375,
+      "global": {
+        "topics": {
+          "guitar": 0.07917532476982292,
+          "linux": 0.036949782633655226,
+          "chess": 0.019208526551532934
+        },
+        "duration": 0.5228982289202956,
+        "pacing": 0.5000618418045597,
+        "complexity": 0.4959632415188333,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.5411933864097875,
+          "linux": 0.30218944822283544,
+          "chess": 0.17158914169981887
+        },
+        "duration": 0.5228982289202956,
+        "pacing": 0.5000618418045597,
+        "complexity": 0.4959632415188333,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.0917152267355319,
+          "linux": 0.03693250672717374,
+          "chess": 0.01919946288670138
+        },
+        "duration": 0.5251579108662064,
+        "pacing": 0.5000610649065029,
+        "complexity": 0.4956955515068415,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.596579477445813,
+          "linux": 0.29932819420345147,
+          "chess": 0.16981374153294715
+        },
+        "duration": 0.5251579108662064,
+        "pacing": 0.5000610649065029,
+        "complexity": 0.4956955515068415,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.10407850569616883,
+          "linux": 0.03691523874228031,
+          "chess": 0.01919040345664247
+        },
+        "duration": 0.5273426818916342,
+        "pacing": 0.5000603074552754,
+        "complexity": 0.4954343403887803,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.6447601223646215,
+          "linux": 0.29648794754276664,
+          "chess": 0.16805479203879392
+        },
+        "duration": 0.5273426818916342,
+        "pacing": 0.5000603074552754,
+        "complexity": 0.4954343403887803,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.11626772897937199,
+          "linux": 0.03689797867549005,
+          "chess": 0.01918134825941753
+        },
+        "duration": 0.5294568825014857,
+        "pacing": 0.50005956858478,
+        "complexity": 0.49517932987517477,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.6867337445279953,
+          "linux": 0.29366868445792305,
+          "chess": 0.16631218297350348
+        },
+        "duration": 0.5294568825014857,
+        "pacing": 0.50005956858478,
+        "complexity": 0.49517932987517477,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 1,
+      "fraction": 0.25,
+      "minutes": 1.6666666666666667,
+      "global": {
+        "topics": {
+          "guitar": 0.11622013371779183,
+          "linux": 0.0489175787468088,
+          "chess": 0.01917307117422029
+        },
+        "duration": 0.530882635485384,
+        "pacing": 0.5000589091548029,
+        "complexity": 0.4948104692631046,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.6829274278699551,
+          "linux": 0.37487480769098025,
+          "chess": 0.16473281341379864
+        },
+        "duration": 0.530882635485384,
+        "pacing": 0.5000589091548029,
+        "complexity": 0.4948104692631046,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.025289402770996096
+        },
+        "duration": 0.49953665350601417,
+        "pacing": 0.5043423487373352,
+        "complexity": 0.49968837950143813,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 3,
+      "fraction": 0.25,
+      "minutes": 0.25,
+      "global": {
+        "topics": {
+          "guitar": 0.11630195486889106,
+          "linux": 0.04891742502748686,
+          "chess": 0.01917300998414051
+        },
+        "duration": 0.5308777879940431,
+        "pacing": 0.5000872206449781,
+        "complexity": 0.4948088326969414,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.6831939740099804,
+          "linux": 0.3748520940868416,
+          "chess": 0.16472118542121927
+        },
+        "duration": 0.5308777879940431,
+        "pacing": 0.5000872206449781,
+        "complexity": 0.4948088326969414,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.038328509630866876
+        },
+        "duration": 0.49930683217563804,
+        "pacing": 0.5064653478490415,
+        "complexity": 0.49953388473449034,
+        "isLive": 0.0,
+        "formats": []
+      }
+    },
+    {
+      "index": 0,
+      "fraction": 0.25,
+      "minutes": 2.5,
+      "global": {
+        "topics": {
+          "guitar": 0.12831916984709058,
+          "linux": 0.048894697163777256,
+          "chess": 0.019163962913772647
+        },
+        "duration": 0.5328517892856796,
+        "pacing": 0.500086189029305,
+        "complexity": 0.49456956694347365,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "recent": {
+        "topics": {
+          "guitar": 0.7202623787495478,
+          "linux": 0.37150332215571324,
+          "chess": 0.1630096600412534
+        },
+        "duration": 0.5328517892856796,
+        "pacing": 0.500086189029305,
+        "complexity": 0.49456956694347365,
+        "isLive": 0.0,
+        "formats": []
+      },
+      "shorts": {
+        "topics": {
+          "guitar": 0.038328509630866876
+        },
+        "duration": 0.49930683217563804,
+        "pacing": 0.5064653478490415,
+        "complexity": 0.49953388473449034,
+        "isLive": 0.0,
+        "formats": []
+      }
+    }
+  ],
+  "bootstrap": {
+    "topics": {
+      "guitar": 0.015410633779902594,
+      "linux": 0.0077372871943865995,
+      "chess": 0.007733189274190644
+    },
+    "duration": 0.5031171448440422,
+    "pacing": 0.50305515,
+    "complexity": 0.4989200955491158,
+    "isLive": 0.0,
+    "formats": []
+  },
+  "categoryPenalty": [
+    1.0,
+    0.825,
+    0.895,
+    0.65
+  ],
+  "persona": "SPECIALIST",
+  "queries": [],
+  "rotation": [
+    "linux",
+    "chess",
+    "astronomy",
+    "piano"
+  ],
+  "scores": [
+    0.6384783449195218,
+    0.44884881519304903,
+    0.37477406272347463,
+    0.6462735193270764
+  ],
+  "order": [
+    "d",
+    "b",
+    "c"
+  ],
+  "signals": [
+    {
+      "ms": 1,
+      "regular": "NONE",
+      "exit": "SKIPPED",
+      "terminal": "SKIPPED"
+    },
+    {
+      "ms": 1000,
+      "regular": "NONE",
+      "exit": "SKIPPED",
+      "terminal": "SKIPPED"
+    },
+    {
+      "ms": 1999,
+      "regular": "NONE",
+      "exit": "SKIPPED",
+      "terminal": "SKIPPED"
+    },
+    {
+      "ms": 2000,
+      "regular": "NONE",
+      "exit": "SKIPPED",
+      "terminal": "WATCHED"
+    },
+    {
+      "ms": 9999,
+      "regular": "NONE",
+      "exit": "SKIPPED",
+      "terminal": "WATCHED"
+    },
+    {
+      "ms": 10000,
+      "regular": "SKIPPED",
+      "exit": "SKIPPED",
+      "terminal": "WATCHED"
+    },
+    {
+      "ms": 14999,
+      "regular": "WATCHED",
+      "exit": "SKIPPED",
+      "terminal": "WATCHED"
+    },
+    {
+      "ms": 15000,
+      "regular": "WATCHED",
+      "exit": "NONE",
+      "terminal": "WATCHED"
+    },
+    {
+      "ms": 18000,
+      "regular": "WATCHED",
+      "exit": "NONE",
+      "terminal": "WATCHED"
+    },
+    {
+      "ms": 36000,
+      "regular": "WATCHED",
+      "exit": "WATCHED",
+      "terminal": "WATCHED"
+    },
+    {
+      "ms": 54000,
+      "regular": "WATCHED",
+      "exit": "WATCHED",
+      "terminal": "WATCHED"
+    },
+    {
+      "ms": 60000,
+      "regular": "WATCHED",
+      "exit": "WATCHED",
+      "terminal": "WATCHED"
+    }
+  ],
+  "recount": [
+    [
+      "c"
+    ],
+    [
+      "c"
+    ],
+    [
+      "c"
+    ],
+    [
+      "a",
+      "c"
+    ],
+    [
+      "a",
+      "c"
+    ]
+  ],
+  "gate": [
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l"
+  ],
+  "pagination": [
+    {
+      "attempt": 1,
+      "failed": true,
+      "n": 0,
+      "outcome": "FAILED",
+      "step": "STOP_FAILED"
+    },
+    {
+      "attempt": 1,
+      "failed": true,
+      "n": 1,
+      "outcome": "HELD",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 1,
+      "failed": true,
+      "n": 3,
+      "outcome": "HELD",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 1,
+      "failed": true,
+      "n": 4,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 1,
+      "failed": true,
+      "n": 8,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 1,
+      "failed": false,
+      "n": 0,
+      "outcome": "EXHAUSTED",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 1,
+      "failed": false,
+      "n": 1,
+      "outcome": "HELD",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 1,
+      "failed": false,
+      "n": 3,
+      "outcome": "HELD",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 1,
+      "failed": false,
+      "n": 4,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 1,
+      "failed": false,
+      "n": 8,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 2,
+      "failed": true,
+      "n": 0,
+      "outcome": "FAILED",
+      "step": "STOP_FAILED"
+    },
+    {
+      "attempt": 2,
+      "failed": true,
+      "n": 1,
+      "outcome": "HELD",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 2,
+      "failed": true,
+      "n": 3,
+      "outcome": "HELD",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 2,
+      "failed": true,
+      "n": 4,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 2,
+      "failed": true,
+      "n": 8,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 2,
+      "failed": false,
+      "n": 0,
+      "outcome": "EXHAUSTED",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 2,
+      "failed": false,
+      "n": 1,
+      "outcome": "HELD",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 2,
+      "failed": false,
+      "n": 3,
+      "outcome": "HELD",
+      "step": "RETRY"
+    },
+    {
+      "attempt": 2,
+      "failed": false,
+      "n": 4,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 2,
+      "failed": false,
+      "n": 8,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 3,
+      "failed": true,
+      "n": 0,
+      "outcome": "FAILED",
+      "step": "STOP_FAILED"
+    },
+    {
+      "attempt": 3,
+      "failed": true,
+      "n": 1,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 3,
+      "failed": true,
+      "n": 3,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 3,
+      "failed": true,
+      "n": 4,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 3,
+      "failed": true,
+      "n": 8,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 3,
+      "failed": false,
+      "n": 0,
+      "outcome": "EXHAUSTED",
+      "step": "END_FEED"
+    },
+    {
+      "attempt": 3,
+      "failed": false,
+      "n": 1,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 3,
+      "failed": false,
+      "n": 3,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 3,
+      "failed": false,
+      "n": 4,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    },
+    {
+      "attempt": 3,
+      "failed": false,
+      "n": 8,
+      "outcome": "APPENDED",
+      "step": "DONE"
+    }
+  ],
+  "spacing": [
+    {
+      "keys": {
+        "a": [
+          "a"
+        ],
+        "b": [
+          "a"
+        ],
+        "c": [
+          "a"
+        ],
+        "d": [
+          "a"
+        ],
+        "e": [
+          "a"
+        ],
+        "f": [
+          "b"
+        ],
+        "g": [
+          "b"
+        ],
+        "h": [
+          "b"
+        ],
+        "i": [
+          "b"
+        ],
+        "j": [],
+        "k": [],
+        "l": []
+      },
+      "gap": 1,
+      "exempt": 0,
+      "order": [
+        "f",
+        "a",
+        "b",
+        "g",
+        "c",
+        "d",
+        "h",
+        "e",
+        "i",
+        "j",
+        "k",
+        "l"
+      ]
+    },
+    {
+      "keys": {
+        "a": [
+          "a"
+        ],
+        "b": [
+          "a"
+        ],
+        "c": [
+          "a"
+        ],
+        "d": [
+          "a"
+        ],
+        "e": [
+          "a"
+        ],
+        "f": [
+          "b"
+        ],
+        "g": [
+          "b"
+        ],
+        "h": [
+          "b"
+        ],
+        "i": [
+          "b"
+        ],
+        "j": [],
+        "k": [],
+        "l": []
+      },
+      "gap": 1,
+      "exempt": 2,
+      "order": [
+        "a",
+        "b",
+        "f",
+        "c",
+        "d",
+        "g",
+        "e",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l"
+      ]
+    },
+    {
+      "keys": {
+        "a": [
+          "a"
+        ],
+        "b": [
+          "a"
+        ],
+        "c": [
+          "a"
+        ],
+        "d": [
+          "a"
+        ],
+        "e": [
+          "a"
+        ],
+        "f": [
+          "b"
+        ],
+        "g": [
+          "b"
+        ],
+        "h": [
+          "b"
+        ],
+        "i": [
+          "b"
+        ],
+        "j": [],
+        "k": [],
+        "l": []
+      },
+      "gap": 10,
+      "exempt": 0,
+      "order": [
+        "f",
+        "a",
+        "d",
+        "g",
+        "e",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "keys": {
+        "a": [
+          "a"
+        ],
+        "b": [
+          "a"
+        ],
+        "c": [
+          "a"
+        ],
+        "d": [
+          "a"
+        ],
+        "e": [
+          "a"
+        ],
+        "f": [
+          "b"
+        ],
+        "g": [
+          "b"
+        ],
+        "h": [
+          "b"
+        ],
+        "i": [
+          "b"
+        ],
+        "j": [],
+        "k": [],
+        "l": []
+      },
+      "gap": 10,
+      "exempt": 2,
+      "order": [
+        "a",
+        "d",
+        "f",
+        "e",
+        "g",
+        "h",
+        "j",
+        "i",
+        "k",
+        "l",
+        "b",
+        "c"
+      ]
+    }
+  ],
+  "lanes": [
+    {
+      "size": 0,
+      "count": 0,
+      "subs": false,
+      "home": [],
+      "homeQuota": {
+        "SUBS": 0,
+        "RELATED": 0,
+        "DISCOVERY": 0,
+        "CHANNEL_MEMORY": 0,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 0,
+        "EXPLORE": 0,
+        "DISCOVERY": 0,
+        "SUBSCRIPTIONS": 0
+      },
+      "shorts": [],
+      "consumed": [
+        "e"
+      ]
+    },
+    {
+      "size": 0,
+      "count": 0,
+      "subs": true,
+      "home": [],
+      "homeQuota": {
+        "SUBS": 0,
+        "RELATED": 0,
+        "DISCOVERY": 0,
+        "CHANNEL_MEMORY": 0,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 0,
+        "EXPLORE": 0,
+        "DISCOVERY": 0,
+        "SUBSCRIPTIONS": 0
+      },
+      "shorts": [],
+      "consumed": [
+        "e"
+      ]
+    },
+    {
+      "size": 0,
+      "count": 100,
+      "subs": false,
+      "home": [],
+      "homeQuota": {
+        "SUBS": 0,
+        "RELATED": 0,
+        "DISCOVERY": 0,
+        "CHANNEL_MEMORY": 0,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 0,
+        "EXPLORE": 0,
+        "DISCOVERY": 0,
+        "SUBSCRIPTIONS": 0
+      },
+      "shorts": [],
+      "consumed": [
+        "e"
+      ]
+    },
+    {
+      "size": 0,
+      "count": 100,
+      "subs": true,
+      "home": [],
+      "homeQuota": {
+        "SUBS": 0,
+        "RELATED": 0,
+        "DISCOVERY": 0,
+        "CHANNEL_MEMORY": 0,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 0,
+        "EXPLORE": 0,
+        "DISCOVERY": 0,
+        "SUBSCRIPTIONS": 0
+      },
+      "shorts": [],
+      "consumed": [
+        "e"
+      ]
+    },
+    {
+      "size": 7,
+      "count": 0,
+      "subs": false,
+      "home": [
+        "b",
+        "e",
+        "c",
+        "f",
+        "d",
+        "g",
+        "h"
+      ],
+      "homeQuota": {
+        "SUBS": 0,
+        "RELATED": 3,
+        "DISCOVERY": 2,
+        "CHANNEL_MEMORY": 2,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 1,
+        "EXPLORE": 4,
+        "DISCOVERY": 2,
+        "SUBSCRIPTIONS": 0
+      },
+      "shorts": [
+        "b",
+        "g",
+        "a",
+        "f",
+        "k",
+        "j",
+        "i"
+      ],
+      "consumed": [
+        "a",
+        "b",
+        "e",
+        "f",
+        "g",
+        "i",
+        "j",
+        "k"
+      ]
+    },
+    {
+      "size": 7,
+      "count": 0,
+      "subs": true,
+      "home": [
+        "a",
+        "b",
+        "e",
+        "d",
+        "f",
+        "g",
+        "h"
+      ],
+      "homeQuota": {
+        "SUBS": 1,
+        "RELATED": 3,
+        "DISCOVERY": 1,
+        "CHANNEL_MEMORY": 2,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 0,
+        "EXPLORE": 4,
+        "DISCOVERY": 1,
+        "SUBSCRIPTIONS": 2
+      },
+      "shorts": [
+        "b",
+        "d",
+        "c",
+        "f",
+        "h",
+        "j",
+        "i"
+      ],
+      "consumed": [
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+        "h",
+        "i",
+        "j"
+      ]
+    },
+    {
+      "size": 7,
+      "count": 100,
+      "subs": false,
+      "home": [
+        "b",
+        "e",
+        "c",
+        "f",
+        "d",
+        "g",
+        "h"
+      ],
+      "homeQuota": {
+        "SUBS": 0,
+        "RELATED": 3,
+        "DISCOVERY": 2,
+        "CHANNEL_MEMORY": 2,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 2,
+        "EXPLORE": 4,
+        "DISCOVERY": 1,
+        "SUBSCRIPTIONS": 0
+      },
+      "shorts": [
+        "b",
+        "g",
+        "a",
+        "i",
+        "f",
+        "j",
+        "k"
+      ],
+      "consumed": [
+        "a",
+        "b",
+        "e",
+        "f",
+        "g",
+        "i",
+        "j",
+        "k"
+      ]
+    },
+    {
+      "size": 7,
+      "count": 100,
+      "subs": true,
+      "home": [
+        "a",
+        "b",
+        "e",
+        "d",
+        "f",
+        "g",
+        "h"
+      ],
+      "homeQuota": {
+        "SUBS": 1,
+        "RELATED": 2,
+        "DISCOVERY": 1,
+        "CHANNEL_MEMORY": 3,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 2,
+        "EXPLORE": 3,
+        "DISCOVERY": 1,
+        "SUBSCRIPTIONS": 1
+      },
+      "shorts": [
+        "b",
+        "g",
+        "a",
+        "d",
+        "i",
+        "f",
+        "j"
+      ],
+      "consumed": [
+        "a",
+        "b",
+        "d",
+        "e",
+        "f",
+        "g",
+        "i",
+        "j"
+      ]
+    },
+    {
+      "size": 40,
+      "count": 0,
+      "subs": false,
+      "home": [
+        "b",
+        "e",
+        "c",
+        "f",
+        "d",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l"
+      ],
+      "homeQuota": {
+        "SUBS": 0,
+        "RELATED": 23,
+        "DISCOVERY": 9,
+        "CHANNEL_MEMORY": 8,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 6,
+        "EXPLORE": 22,
+        "DISCOVERY": 12,
+        "SUBSCRIPTIONS": 0
+      },
+      "shorts": [
+        "b",
+        "g",
+        "a",
+        "i",
+        "f",
+        "k",
+        "j",
+        "d",
+        "h",
+        "l"
+      ],
+      "consumed": [
+        "a",
+        "b",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l"
+      ]
+    },
+    {
+      "size": 40,
+      "count": 0,
+      "subs": true,
+      "home": [
+        "a",
+        "b",
+        "e",
+        "f",
+        "d",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l",
+        "c"
+      ],
+      "homeQuota": {
+        "SUBS": 8,
+        "RELATED": 23,
+        "DISCOVERY": 5,
+        "CHANNEL_MEMORY": 4,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 4,
+        "EXPLORE": 16,
+        "DISCOVERY": 8,
+        "SUBSCRIPTIONS": 12
+      },
+      "shorts": [
+        "b",
+        "g",
+        "a",
+        "d",
+        "i",
+        "f",
+        "k",
+        "h",
+        "j",
+        "l"
+      ],
+      "consumed": [
+        "a",
+        "b",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l"
+      ]
+    },
+    {
+      "size": 40,
+      "count": 100,
+      "subs": false,
+      "home": [
+        "b",
+        "e",
+        "c",
+        "f",
+        "d",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l"
+      ],
+      "homeQuota": {
+        "SUBS": 0,
+        "RELATED": 23,
+        "DISCOVERY": 9,
+        "CHANNEL_MEMORY": 8,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 16,
+        "EXPLORE": 14,
+        "DISCOVERY": 10,
+        "SUBSCRIPTIONS": 0
+      },
+      "shorts": [
+        "b",
+        "g",
+        "a",
+        "i",
+        "f",
+        "k",
+        "j",
+        "d",
+        "h",
+        "l"
+      ],
+      "consumed": [
+        "a",
+        "b",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l"
+      ]
+    },
+    {
+      "size": 40,
+      "count": 100,
+      "subs": true,
+      "home": [
+        "a",
+        "b",
+        "e",
+        "f",
+        "d",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l",
+        "c"
+      ],
+      "homeQuota": {
+        "SUBS": 9,
+        "RELATED": 21,
+        "DISCOVERY": 6,
+        "CHANNEL_MEMORY": 4,
+        "NEIGHBOURS": 0
+      },
+      "shortQuota": {
+        "RELATED": 14,
+        "EXPLORE": 12,
+        "DISCOVERY": 8,
+        "SUBSCRIPTIONS": 6
+      },
+      "shorts": [
+        "b",
+        "g",
+        "a",
+        "d",
+        "i",
+        "f",
+        "k",
+        "h",
+        "j",
+        "l"
+      ],
+      "consumed": [
+        "a",
+        "b",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h",
+        "i",
+        "j",
+        "k",
+        "l"
+      ]
+    }
+  ],
+  "fit": {
+    "videos": [
+      {
+        "id": "a",
+        "channelId": "A",
+        "title": "Guitar compilation",
+        "channelName": "",
+        "duration": 0,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "b",
+        "channelId": "B",
+        "title": "Linux",
+        "channelName": "",
+        "duration": 900,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "c",
+        "channelId": "A",
+        "title": "Chess compilation",
+        "channelName": "",
+        "duration": 1800,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "d",
+        "channelId": "D",
+        "title": "Guitar",
+        "channelName": "",
+        "duration": 2700,
+        "isShort": true,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "e",
+        "channelId": "E",
+        "title": "École de musique compilation",
+        "channelName": "",
+        "duration": 3600,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "f",
+        "channelId": "F",
+        "title": "東京の音楽",
+        "channelName": "",
+        "duration": 4500,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "g",
+        "channelId": "G",
+        "title": "Программирование на Python compilation",
+        "channelName": "",
+        "duration": 5400,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "h",
+        "channelId": "H",
+        "title": "",
+        "channelName": "",
+        "duration": 6300,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "i",
+        "channelId": "I",
+        "title": "Black holes explained compilation",
+        "channelName": "Space Lab",
+        "duration": 7200,
+        "isShort": false,
+        "isLive": false,
+        "description": "A documentary about gravity and astronomy",
+        "tags": [
+          "black holes",
+          "gravity"
+        ],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "j",
+        "channelId": "J",
+        "title": "Guitar lessons for beginners",
+        "channelName": "",
+        "duration": 8100,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "k",
+        "channelId": "K",
+        "title": "臺灣音樂 compilation",
+        "channelName": "",
+        "duration": 9000,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      },
+      {
+        "id": "l",
+        "channelId": "L",
+        "title": "موسيقى عربية",
+        "channelName": "",
+        "duration": 9900,
+        "isShort": false,
+        "isLive": false,
+        "description": "",
+        "tags": [],
+        "uploadDate": "",
+        "viewCount": 0,
+        "likeCount": 0,
+        "isMusic": false,
+        "thumbnailUrl": "",
+        "timestamp": 0,
+        "isUpcoming": false,
+        "channelThumbnailUrl": "",
+        "channelThumbnailUrls": [],
+        "isMembersOnly": false
+      }
+    ],
+    "order": [
+      "a",
+      "b",
+      "d",
+      "c",
+      "f",
+      "e",
+      "h",
+      "g",
+      "j",
+      "i",
+      "l",
+      "k"
+    ],
+    "penalties": [
+      0.0,
+      0.0,
+      0.4,
+      0.0,
+      0.4,
+      0.125,
+      0.65,
+      0.375,
+      0.9,
+      0.6,
+      1.0,
+      0.6
+    ]
+  },
+  "fullPages": [
+    {
+      "lanes": {
+        "SUBS": [
+          "SUBS1",
+          "SUBS2",
+          "SUBS3",
+          "SUBS4",
+          "SUBS5",
+          "SUBS6",
+          "SUBS7",
+          "SUBS8",
+          "SUBS9",
+          "SUBS10",
+          "SUBS11",
+          "SUBS12",
+          "SUBS13",
+          "SUBS14",
+          "SUBS15"
+        ],
+        "DISCOVERY": [
+          "DISCOVERY1",
+          "DISCOVERY2",
+          "DISCOVERY3",
+          "DISCOVERY4",
+          "DISCOVERY5",
+          "DISCOVERY6",
+          "DISCOVERY7",
+          "DISCOVERY8",
+          "DISCOVERY9",
+          "DISCOVERY10",
+          "DISCOVERY11",
+          "DISCOVERY12",
+          "DISCOVERY13",
+          "DISCOVERY14",
+          "DISCOVERY15"
+        ],
+        "RELATED": [
+          "RELATED1",
+          "RELATED2",
+          "RELATED3",
+          "RELATED4",
+          "RELATED5",
+          "RELATED6",
+          "RELATED7",
+          "RELATED8",
+          "RELATED9",
+          "RELATED10",
+          "RELATED11",
+          "RELATED12"
+        ]
+      },
+      "mix": [
+        "SUBS1",
+        "RELATED1",
+        "DISCOVERY1",
+        "SUBS2",
+        "RELATED2",
+        "DISCOVERY2",
+        "SUBS3",
+        "RELATED3",
+        "DISCOVERY3",
+        "SUBS4",
+        "RELATED4",
+        "DISCOVERY4",
+        "SUBS5",
+        "RELATED5",
+        "DISCOVERY5",
+        "SUBS6",
+        "RELATED6",
+        "DISCOVERY6",
+        "SUBS7",
+        "RELATED7",
+        "DISCOVERY7",
+        "SUBS8",
+        "RELATED8",
+        "DISCOVERY8",
+        "SUBS9",
+        "RELATED9",
+        "DISCOVERY9",
+        "SUBS10",
+        "RELATED10",
+        "DISCOVERY10",
+        "SUBS11",
+        "SUBS12",
+        "SUBS13",
+        "SUBS14",
+        "SUBS15",
+        "RELATED11",
+        "RELATED12",
+        "DISCOVERY11",
+        "DISCOVERY12",
+        "DISCOVERY13"
+      ],
+      "order": [
+        "SUBS1",
+        "SUBS2",
+        "RELATED1",
+        "RELATED2",
+        "SUBS3",
+        "SUBS4",
+        "DISCOVERY1",
+        "DISCOVERY2",
+        "SUBS5",
+        "SUBS6",
+        "RELATED3",
+        "RELATED4",
+        "SUBS7",
+        "DISCOVERY3",
+        "DISCOVERY4",
+        "SUBS8",
+        "RELATED5",
+        "RELATED6",
+        "SUBS9",
+        "DISCOVERY5",
+        "DISCOVERY6",
+        "SUBS10",
+        "RELATED7",
+        "RELATED8",
+        "SUBS11",
+        "DISCOVERY7",
+        "DISCOVERY8",
+        "SUBS12",
+        "RELATED9",
+        "RELATED10",
+        "SUBS13",
+        "DISCOVERY9",
+        "DISCOVERY10",
+        "SUBS14",
+        "RELATED11",
+        "RELATED12",
+        "SUBS15",
+        "DISCOVERY11",
+        "DISCOVERY12",
+        "DISCOVERY13"
+      ]
+    },
+    {
+      "lanes": {
+        "SUBS": [
+          "SUBS1",
+          "SUBS2",
+          "SUBS3",
+          "SUBS4",
+          "SUBS5",
+          "SUBS6",
+          "SUBS7",
+          "SUBS8",
+          "SUBS9",
+          "SUBS10",
+          "SUBS11",
+          "SUBS12",
+          "SUBS13",
+          "SUBS14",
+          "SUBS15"
+        ],
+        "DISCOVERY": [
+          "DISCOVERY1",
+          "DISCOVERY2",
+          "DISCOVERY3",
+          "DISCOVERY4",
+          "DISCOVERY5",
+          "DISCOVERY6",
+          "DISCOVERY7",
+          "DISCOVERY8",
+          "DISCOVERY9",
+          "DISCOVERY10",
+          "DISCOVERY11",
+          "DISCOVERY12",
+          "DISCOVERY13",
+          "DISCOVERY14",
+          "DISCOVERY15"
+        ],
+        "RELATED": [
+          "RELATED1",
+          "RELATED2",
+          "RELATED3",
+          "RELATED4",
+          "RELATED5",
+          "RELATED6",
+          "RELATED7",
+          "RELATED8",
+          "RELATED9",
+          "RELATED10",
+          "RELATED11",
+          "RELATED12",
+          "RELATED13",
+          "RELATED14",
+          "RELATED15",
+          "RELATED16",
+          "RELATED17",
+          "RELATED18",
+          "RELATED19",
+          "RELATED20",
+          "RELATED21",
+          "RELATED22",
+          "RELATED23",
+          "RELATED24"
+        ]
+      },
+      "mix": [
+        "SUBS1",
+        "RELATED1",
+        "DISCOVERY1",
+        "SUBS2",
+        "RELATED2",
+        "DISCOVERY2",
+        "SUBS3",
+        "RELATED3",
+        "DISCOVERY3",
+        "SUBS4",
+        "RELATED4",
+        "DISCOVERY4",
+        "SUBS5",
+        "RELATED5",
+        "DISCOVERY5",
+        "SUBS6",
+        "RELATED6",
+        "SUBS7",
+        "RELATED7",
+        "SUBS8",
+        "RELATED8",
+        "SUBS9",
+        "RELATED9",
+        "SUBS10",
+        "RELATED10",
+        "SUBS11",
+        "RELATED11",
+        "SUBS12",
+        "RELATED12",
+        "RELATED13",
+        "RELATED14",
+        "RELATED15",
+        "RELATED16",
+        "RELATED17",
+        "RELATED18",
+        "RELATED19",
+        "RELATED20",
+        "RELATED21",
+        "RELATED22",
+        "RELATED23"
+      ],
+      "order": [
+        "SUBS1",
+        "RELATED1",
+        "RELATED2",
+        "SUBS2",
+        "DISCOVERY1",
+        "DISCOVERY2",
+        "SUBS3",
+        "RELATED3",
+        "RELATED4",
+        "SUBS4",
+        "DISCOVERY3",
+        "DISCOVERY4",
+        "SUBS5",
+        "RELATED5",
+        "RELATED6",
+        "SUBS6",
+        "DISCOVERY5",
+        "SUBS7",
+        "RELATED7",
+        "RELATED8",
+        "SUBS8",
+        "RELATED9",
+        "RELATED10",
+        "SUBS9",
+        "RELATED11",
+        "RELATED12",
+        "SUBS10",
+        "RELATED13",
+        "RELATED14",
+        "SUBS11",
+        "RELATED15",
+        "RELATED16",
+        "SUBS12",
+        "RELATED17",
+        "RELATED18",
+        "RELATED19",
+        "RELATED20",
+        "RELATED21",
+        "RELATED22",
+        "RELATED23"
+      ]
+    }
+  ],
+  "music": [
+    {
+      "fraction": 0.14,
+      "counted": false,
+      "plays": 0,
+      "affinity": 0.0,
+      "rotation": 0.0,
+      "appetite": 0.3
+    },
+    {
+      "fraction": 0.15,
+      "counted": false,
+      "plays": 0,
+      "affinity": 0.0525,
+      "rotation": 0.0,
+      "appetite": 0.3
+    },
+    {
+      "fraction": 0.5,
+      "counted": true,
+      "plays": 1,
+      "affinity": 0.14962499999999998,
+      "rotation": 0.35,
+      "appetite": 0.3
+    },
+    {
+      "fraction": 0.9,
+      "counted": true,
+      "plays": 2,
+      "affinity": 0.27718124999999993,
+      "rotation": 0.5774999999999999,
+      "appetite": 0.3
+    },
+    {
+      "fraction": 1.0,
+      "counted": false,
+      "plays": 2,
+      "affinity": 0.27718124999999993,
+      "rotation": 0.5774999999999999,
+      "appetite": 0.3
+    }
+  ],
+  "radio": [
+    [
+      "song0",
+      "song2",
+      "song4",
+      "song5",
+      "song3",
+      "song1",
+      "song6"
+    ],
+    [
+      "song0",
+      "song4",
+      "song2",
+      "song6",
+      "song5",
+      "song3",
+      "song1"
+    ],
+    [
+      "song4",
+      "song6",
+      "song0",
+      "song2",
+      "song3",
+      "song5",
+      "song1"
+    ]
+  ],
+  "daily": [
+    [
+      "song0",
+      "song1",
+      "song3"
+    ]
+  ],
+  "graph": {
+    "A|B": 2.0,
+    "A|C": 2.0
+  },
+  "heavy": [
+    "song0",
+    "song3",
+    "song2",
+    "song1"
+  ],
+  "live": [
+    0.9997027407516725,
+    0.9672794385702583,
+    0.9358931878928578,
+    0.9997027407516725,
+    0.27619829509058036,
+    0.2112195650988724,
+    0.12142513080159563,
+    null,
+    0.21636246885222907,
+    0.600572371360613,
+    0.46237038786057383,
+    0.40429782195133157
+  ],
+  "seedWeights": [
+    0.35217573678605396,
+    1.4,
+    0.36511001455336384,
+    0.45288119380116804,
+    0.54,
+    0.9
+  ],
+  "graphSeeds": [
+    "b",
+    "f",
+    "e",
+    "a"
+  ],
+  "shortSeeds": [
+    "c",
+    "d",
+    "f"
+  ],
+  "randomDraws": [
+    1,
+    0,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1
+  ],
+  "establishedQueries": [
+    "linux",
+    "guitar jazz",
+    "chess"
+  ],
+  "tasteTopics": [
+    "jazz",
+    "chess"
+  ],
+  "tasteGroups": [
+    [
+      "jazz"
+    ],
+    [
+      "chess"
+    ]
+  ]
+}

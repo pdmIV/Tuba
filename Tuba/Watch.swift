@@ -17,20 +17,23 @@ struct WatchView: View {
         let fullScreen = p.fullScreen
         NavigationStack {
             if let clip = p.current {
-                GeometryReader { proxy in
-                    let size = proxy.size
-                    let wide = size.width > size.height && size.width >= 640
-                    let layout = wide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
-                    let width = wide ? size.width - max(290,size.width * 0.38) : size.width
-                    layout {
-                        WatchPlayer(clip:clip,expanded:$p.fullScreen,web:$web)
-                            .frame(width:fullScreen ? size.width : width,
-                                   height:fullScreen || wide ? size.height : min(width * 9 / 16,size.height * 0.55))
-                        content(clip)
-                            .frame(width:fullScreen ? 0 : (wide ? size.width-width : size.width),
-                                   height:fullScreen ? 0 : nil)
-                            .clipped().accessibilityHidden(fullScreen)
+                GeometryReader { safeArea in
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        let sideBySide = !fullScreen && size.width > size.height && size.width >= 640
+                        let layout = sideBySide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
+                        let width = sideBySide ? size.width - max(290,size.width * 0.38) : size.width
+                        layout {
+                            WatchPlayer(clip:clip,expanded:$p.fullScreen,web:$web,
+                                        controlInsets:fullScreen ? safeArea.safeAreaInsets : EdgeInsets())
+                                .frame(width:width,height:fullScreen || sideBySide ? size.height : min(width * 9 / 16,size.height * 0.55))
+                            content(clip)
+                                .frame(width:fullScreen ? 0 : (sideBySide ? size.width-width : size.width),
+                                       height:fullScreen ? 0 : nil)
+                                .clipped().accessibilityHidden(fullScreen)
+                        }
                     }
+                    .ignoresSafeArea(.container,edges:fullScreen ? .all : [])
                 }
                 .phoneRotation(p)
                 .oledCanvas()
@@ -38,7 +41,7 @@ struct WatchView: View {
                 .statusBarHidden(fullScreen)
                 .persistentSystemOverlays(fullScreen ? .hidden : .automatic)
                 .toolbar(.hidden,for:.navigationBar)
-                .sheet(isPresented:$web) { WebSheet(clip:clip,seconds:Int(p.elapsed)) }
+                .sheet(isPresented:$web) { WebSheet(clip:clip,seconds:p.isLive ? 0 : Int(p.elapsed)) }
                 .sheet(isPresented:$comments) { CommentsView(clip:clip,source:p.related).id(clip.id) }
                 .sheet(isPresented:$details) { VideoDetails(clip:clip) }
                 .sheet(isPresented:$playlists) { PlaylistPicker(clip:clip) }
@@ -125,7 +128,7 @@ struct WatchView: View {
                 Divider()
                 Button("Web player",systemImage:"globe") { p.pause(); web = true }
                 Button("Open in YouTube",systemImage:"arrow.up.right") {
-                    openURL(clip.link.appending(queryItems:[.init(name:"t",value:String(Int(p.elapsed)))]))
+                    openURL(p.isLive ? clip.link : clip.link.appending(queryItems:[.init(name:"t",value:String(Int(p.elapsed)))]))
                 }
                 Divider()
                 Button("Close player",systemImage:"xmark",role:.destructive) { p.close() }
