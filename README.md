@@ -11,7 +11,7 @@ A SwiftUI video client for iOS 26 and later. The player runs signed out. Tuba ke
 
 ## First session
 
-Search by phrase or paste a watch, Shorts or youtu.be link into Search. Links can include a starting time. Tap a thumbnail to play. Swipe down on the picture or tap the down arrow to keep listening in the mini-player. Tap the picture once for controls. Double-tap the left side to rewind or the center or right side to advance ten seconds. Hold the right side for 2× playback and release to restore your previous speed.
+Tap Search at the top of Home to search or paste a watch, Shorts or youtu.be link. Scroll down to hide the header and up to restore it. Links can include a starting time. Tap a thumbnail to play. Swipe down on the picture or tap the down arrow to keep listening in the mini-player. Tap the picture once for controls. Double-tap the left side to rewind or the center or right side to advance ten seconds. Hold the right side for 2× playback and release to restore your previous speed.
 
 Tap the title for the full description and chapters when available. **Save** toggles Watch Later. Hold **Save** to choose or create a local playlist. **More** includes queue actions, the web player, a timestamped YouTube link and Close player. The queue count appears when you add the first video. Autoplay sits beside Up next.
 
@@ -34,7 +34,15 @@ Tap the gear for playback speed, audio only, repeat, sleep timer, available capt
 
 In Settings, open Colors for separate accent and progress colors. Turning off Show Continue Watching hides the shelf without clearing watch history or saved positions.
 
-On regular videos, double-tap the center or right for ten seconds forward and the left third to go back. Hold the right half while playing to temporarily play at 2×. Lift your finger to restore the prior speed. Shorts fill the screen and loop. Swipe up or down to switch, tap to pause, and use the framing button to see the uncropped picture.
+Rotating an iPhone to landscape expands regular video playback. Portrait restores the previous full-screen, watch or mini-player view. Shorts always fill the screen. Swipe vertically to change videos, tap the picture to pause, and tap Home at the bottom to return to Home.
+
+**Settings → Open Shorts full screen** skips the gallery when you select Shorts. **Preload nearby Shorts** is on by default. Tuba prepares up to two upcoming stream sources and assets and keeps the two most recent nearby items for quick backtracking. The cache lives in memory for the session. Preloading uses network data, pauses in Low Power Mode and can be turned off. It does not download entire videos for offline playback.
+
+## Recommendations
+
+Enable **Settings → Recommendations → FlowNeuro** for Tuba’s independent Swift adaptation of [FlowNeuro](https://flow-tube.org/how-it-works), checked against [Flow’s Android implementation](https://github.com/Flow-Tube/Flow/tree/a1e067b06548c23d0bec569b56c79db8705e15f6/app/src/main/java/io/github/aedev/flow/data/recommendation). Tuba learns on the device using viewing progress, skips, likes, searches and hidden videos. The ranker combines recent and long-term interests, eight time slots, and a separate Shorts vector. Shorts influence the main topic model at one percent strength. Ranking uses a fixed 20% novelty term and adapts the time-of-day influence as positive examples accumulate. A Short watched to 60% counts as watched. Leaving before 30% and before 15 seconds counts as a skip. Partial watches in between stay neutral.
+
+Tuba uses its own candidate sources, token handling and metadata. Flow’s full topic graph, language processing, onboarding, discovery and engagement data are unavailable here. The rankings will differ from Flow. Refresh Home or Shorts to use updated weights. **Discover related videos** optionally adds a YouTube search and related-video lookup using a learned term and video ID. It defaults off. Pausing history disables both training and ranking. Reset the two profiles from Recommendations or clear local history to erase them.
 
 ## Connect a YouTube account
 

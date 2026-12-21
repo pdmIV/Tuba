@@ -90,7 +90,10 @@ final class Library {
         var items = data[keyPath:key]
         if let i = items.firstIndex(where: { follows ? $0.channelID == clip.channelID : $0.id == clip.id }) {
             items.remove(at: i)
-        } else { items.insert(clip, at: 0) }
+        } else {
+            items.insert(clip, at:0)
+            if key == \LibraryData.saved && !privateMode { flow.record(.save,clip:clip) }
+        }
         data[keyPath:key] = items
     }
     func clearHistory() {

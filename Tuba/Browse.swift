@@ -188,11 +188,14 @@ struct Browsing: View {
                                     }.overlay(alignment:.topTrailing) { UnwatchedBadge(clip:clip) }
                                     .clipShape(.rect(cornerRadius: 16))
                             }.accessibilityLabel("Play Short " + clip.title)
+                                .onAppear { if !autoPlayShorts { impression(clip) } }
                         }
                     }
                 } else {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 310), spacing: 18, alignment: .top)], spacing: 22) {
-                        ForEach(visible) { clip in VideoCard(clip: clip) }
+                        ForEach(visible) { clip in
+                            VideoCard(clip:clip).onAppear { impression(clip) }
+                        }
                     }
                 }
                 if busy { ProgressView().frame(maxWidth:.infinity) }
@@ -236,6 +239,11 @@ struct Browsing: View {
         .refreshable { await load() }
     }
 
+    private func impression(_ clip:Clip) {
+        guard flowActive, !TubaApp.testing else { return }
+        library.flow.expose(clip.id)
+    }
+
     private func launchFirst() {
         guard autoPlayShorts, !launched, p.shortSession == nil, !p.inShorts,
               let first = visible.first else { return }
@@ -246,7 +254,9 @@ struct Browsing: View {
     private func ranked(_ input:[Clip],more:Bool) async -> [Clip] {
         guard flowActive else { return input }
         let shorts = source == .shorts
-        let profile = shorts ? library.flow.state.shorts : library.flow.state.home
+        let snapshot = library.flow.state
+        let profile = shorts ? snapshot.shorts : snapshot.home
+        let progress = library.data.progress
         let watched = (library.data.watchedIDs ?? Set(library.data.history.map(\.id))).union(account.importedIDs)
         var subscribed = Set(library.data.follows.map(\.channelID))
         subscribed.formUnion(account.subscriptions.compactMap { $0.snippet.resourceId?.channelId })
@@ -261,7 +271,7 @@ struct Browsing: View {
         let known = more ? Set(page.clips.map(\.id)) : []
         return await Task.detached(priority:.userInitiated) { [candidates,subscribed] in
             let eligible = candidates.filter { !hidden.contains($0.id) && !known.contains($0.id) }
-            return profile.rank(eligible,watched:watched,subscribed:subscribed)
+            return snapshot.home.rank(eligible,watched:watched,subscribed:subscribed,shortVector:snapshot.shorts.general,progress:progress)
         }.value
     }
 
@@ -274,6 +284,10 @@ struct Browsing: View {
         if TubaApp.testing {
             if feed == .shorts {
                 page = Page(clips:[Clip(id:"shortA",title:"First Short",short:true),Clip(id:"shortB",title:"Second Short",short:true)])
+                return
+            }
+            if ProcessInfo.processInfo.arguments.contains("-long-home") {
+                page = Page(clips:(0..<20).map { Clip(id:"item-\($0)",title:"Movie \($0)",channel:"Tuba") })
                 return
             }
             let publicVideo = ProcessInfo.processInfo.arguments.contains("-public-video")

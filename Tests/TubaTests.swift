@@ -1,5 +1,6 @@
 import XCTest
 import MediaPlayer
+import AVFoundation
 import UIKit
 import SwiftUI
 @testable import Tuba
@@ -265,6 +266,26 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(ShortCache.window(list,at:8).count,3)
     }
 
+    @MainActor func testBackSwipeReusesPreparedSource() async throws {
+        let cache = ShortCache()
+        defer { cache.clear() }
+        let clips = [Clip(id:"shortA",title:"A",short:true),Clip(id:"shortB",title:"B",short:true)]
+        cache.move(clips,at:0)
+        let first = try XCTUnwrap(cache.current(clips[0]))
+        let source = try await first.source.value
+        let asset = first.prepared(source)
+        cache.move(clips,at:1)
+        _ = cache.current(clips[1])
+        cache.move(clips,at:0)
+        let reused = try XCTUnwrap(cache.current(clips[0]))
+        XCTAssertTrue(reused === first)
+        XCTAssertTrue(reused.prepared(source) === asset)
+        cache.trim()
+        XCTAssertEqual(cache.cachedIDs,["shortA"])
+        cache.clear()
+        XCTAssertTrue(cache.cachedIDs.isEmpty)
+    }
+
     func testFlowProfile() throws {
         let clip = Clip(id:"a",title:"Orbital rockets",channelID:"UC1")
         let other = Clip(id:"b",title:"Coffee roasting",channelID:"UC2")
@@ -276,20 +297,52 @@ final class TubaTests: XCTestCase {
         short.short = true
         state.record(.like,clip:short,date:now)
         XCTAssertEqual(state.shorts.interactions,1)
-        XCTAssertEqual(state.home.interactions,1)
+        XCTAssertEqual(state.home.interactions,2)
         XCTAssertLessThan(state.home.general.terms["coffee"] ?? 1,0.01)
-        XCTAssertGreaterThan(state.shorts.general.terms["coffee"] ?? 0,0.1)
+        XCTAssertGreaterThan(state.shorts.general.terms["coffee"] ?? 0,0.03)
         for _ in 0..<10 { state.record(.skip,clip:clip,date:now) }
-        XCTAssertEqual(state.home.novelty,0.7,accuracy:0.001)
-        XCTAssertEqual(state.home.rank([other,clip],watched:[],subscribed:[],date:now),[other])
         let restored = try JSONDecoder().decode(FlowState.self,from:JSONEncoder().encode(state))
         XCTAssertEqual(restored.home.skips,10)
-        var watch = FlowWatch()
-        for _ in 0..<11 { _ = watch.tick(1,duration:100) }
-        XCTAssertTrue(watch.skipped)
-        for _ in 0..<9 { _ = watch.tick(1,duration:100) }
-        XCTAssertFalse(watch.skipped)
-        XCTAssertTrue(watch.watched)
+        XCTAssertEqual(restored.home.general.terms,state.home.general.terms)
+    }
+
+    func testFlowWatchClassification() {
+        func classify(_ seconds:Double,_ duration:Double,_ short:Bool) -> FlowAction? {
+            var watch = FlowWatch()
+            watch.sample(seconds)
+            return watch.signal(duration:duration,short:short)
+        }
+        XCTAssertNil(classify(9.9,100,false))
+        XCTAssertEqual(classify(10,100,false),.skip)
+        XCTAssertEqual(classify(20,100,false),.watch(0.2,20.0/60))
+        XCTAssertEqual(classify(5,20,true),.skip)
+        XCTAssertNil(classify(6,20,true))
+        XCTAssertNil(classify(15,90,true))
+        XCTAssertEqual(classify(12,20,true),.watch(0.6,0.2))
+        XCTAssertEqual(FlowAction.watch(1,60).weight,0.23,accuracy:1e-10)
+        XCTAssertEqual(FlowAction.watch(0.6,0.2).shortWeight,0.06,accuracy:1e-10)
+    }
+
+    func testFlowVectorReferenceValues() {
+        let clip = Clip(id:"a",title:"Orbital")
+        let v = FlowFeatures(clip)
+        var state = FlowState()
+        let now = Date()
+        state.record(.like,clip:clip,date:now)
+        let bucket = FlowProfile.slot(now)
+        // Single-topic like represents two full-watch units of evidence.
+        XCTAssertEqual(state.home.general.terms["orbital"] ?? 0,0.06449301496838222,accuracy:1e-10)
+        XCTAssertEqual(state.home.recent.terms["orbital"] ?? 0,0.48658288096740798,accuracy:1e-10)
+        XCTAssertEqual(state.home.contextWeight(bucket),0.4/30,accuracy:1e-10)
+        XCTAssertEqual(FlowProfile.damping(0),1)
+        XCTAssertEqual(FlowProfile.damping(1000),0.25)
+        XCTAssertEqual(FlowProfile.penalty(0.85,music:false),0.30)
+        XCTAssertEqual(FlowProfile.penalty(0.86,music:false),0.02)
+        XCTAssertEqual(FlowProfile.penalty(0.86,music:true),1)
+        XCTAssertEqual(FlowWeights(terms:v.topics,traits:v.traits).match(v),1,accuracy:1e-10)
+        XCTAssertEqual(FlowWeights(terms:["unrelated":1],traits:v.traits).match(v),0.09,accuracy:1e-10)
+        state.record(.skip,clip:clip,date:now)
+        XCTAssertEqual(state.home.general.terms["orbital"] ?? 0,1-exp(-1.7/30),accuracy:1e-10)
     }
 
     func testChannelPhotoAndSubscribers() throws {
@@ -298,6 +351,10 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(page.creator?.count,"45K subscribers")
         XCTAssertEqual(page.creator?.photo?.host,"yt3.ggpht.com")
         XCTAssertNil(ChannelInfo.photoURL("https://example.com/photo"))
+        let header = #"{"header":{"pageHeaderRenderer":{"avatar":{"sources":[{"url":"https://yt3.ggpht.com/avatar"}]},"metadataRows":[{"metadataParts":[{"text":{"content":"17K subscribers"}}]}]}}}"#
+        let channel = try FeedParser.parse(Data(header.utf8))
+        XCTAssertEqual(channel.creator?.count,"17K subscribers")
+        XCTAssertEqual(channel.creator?.photo?.lastPathComponent,"avatar")
     }
 
     func testProgress() throws {

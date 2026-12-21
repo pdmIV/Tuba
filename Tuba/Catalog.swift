@@ -224,6 +224,10 @@ enum FeedParser {
             }
         }
         walk(root)
+        if result.creator == nil, let header = (root as? ObjectMap)?["header"] as? ObjectMap,
+           header["pageHeaderRenderer"] != nil || header["c4TabbedHeaderRenderer"] != nil {
+            result.creator = ChannelInfo.header(header)
+        }
         for index in result.discussion.indices {
             let id = result.discussion[index].id
             result.discussion[index].token = replyTokens[id]

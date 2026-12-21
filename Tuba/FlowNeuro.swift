@@ -21,19 +21,28 @@ struct FlowFeatures:Sendable {
         }.joined(separator:" ")
         let words = Self.terms(clean)
         let seconds = clip.length.split(separator:":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
-        let duration = seconds > 0 ? min(1,seconds/1800) : (clip.short ? 0.03 : 0.4)
-        let pace = clip.short ? 1.0 : min(1,Double(title.count)/15 + (1-duration)*0.25)
-        let density = Double(title.filter { $0.count >= 7 }.count)/Double(max(1,title.count))
-        traits = [duration,pace,density]
+        let duration = seconds > 0 ? seconds : (clip.length.uppercased() == "LIVE" ? 3600 : 300)
+        let lower = clip.title.lowercased()
+        let fast = ["quick","fast","highlights","montage","trailer","compilation","speedrun","shorts","seconds","rapid","funny","tiktok","fails","top 10","best of"].filter { lower.contains($0) }.count
+        let slow = ["interview","relaxing","lecture","meditation","course","podcast","analysis","essay","sleep","discussion","deep dive","documentary","explained","walkthrough","ambient","study"].filter { lower.contains($0) }.count
+        var pace = clip.short ? 0.85 : 0.5
+        if fast > slow { pace = min(0.95,0.6 + Double(fast)/10) }
+        if slow > fast { pace = max(0.05,0.4 - Double(slow)/10) }
+        let titleWords = clip.title.split(whereSeparator:\.isWhitespace).filter { $0.count > 1 }
+        let mean = titleWords.isEmpty ? 4.0 : Double(titleWords.reduce(0) { $0 + $1.count }) / Double(titleWords.count)
+        let chapters = description.prefix(5000).matches(of:/\d{1,2}:\d{2}/).count >= 3
+        let complexity = min(0.4,Double(clip.title.count)/80) + min(0.4,mean/8) + (chapters ? 0.2 : 0)
+        traits = [min(1,log1p(duration)/log1p(7200.0)),pace,complexity]
         let context = Set(title + words)
-        for tag in tags.prefix(20) {
+        for tag in tags.prefix(15) {
             for word in Self.terms(tag) { topics[word] = context.contains(word) ? 0.65 : 0.1 }
         }
-        for word in words.prefix(30) { topics[word] = max(0.2,topics[word] ?? 0) }
+        for word in words.prefix(15) { topics[word] = max(0.2,topics[word] ?? 0) }
         for word in title { topics[word] = max(0.5,topics[word] ?? 0) }
         for word in channel { topics[word] = max(0.6,topics[word] ?? 0) }
         for (a,b) in zip(title,title.dropFirst()) { topics[a + " " + b] = 0.75 }
-        if !clip.channelID.isEmpty { topics["@" + clip.channelID] = 0.85 }
+        let magnitude = sqrt(topics.values.reduce(0) { $0 + $1 * $1 })
+        if magnitude > 0 { topics = topics.mapValues { $0 / magnitude } }
     }
 
     var primary:String? {
@@ -46,21 +55,74 @@ struct FlowWeights:Codable,Sendable {
     var terms:[String:Double] = [:]
     var traits = [0.5,0.5,0.5]
 
-    mutating func adjust(_ features:FlowFeatures,by change:Double,decay:Bool) {
-        if decay {
-            for (key,current) in terms where features.topics[key] == nil {
-                let next = current * (0.93 + 0.065 * abs(current))
-                terms[key] = abs(next) < 0.03 ? nil : next
+    var norm:Double { sqrt(terms.values.reduce(0) { $0 + $1 * $1 }) }
+
+    func mixed(with recent:FlowWeights) -> FlowWeights {
+        let a = norm, b = recent.norm
+        guard b > 0 else { return self }
+        var mix = self
+        if a > 0 { mix.terms = terms.mapValues { 0.75 * $0 / a } }
+        for (key,value) in recent.terms { mix.terms[key,default:0] += 0.25 * value / b }
+        return mix
+    }
+
+    // Represent the accumulated evidence for each topic on a logarithmic
+    // scale before applying the half-life and returning to the unit interval.
+    mutating func update(_ features:FlowFeatures,event:FlowAction,amount:Double,rate:Double,
+                         capacity:Int,shortTerm:Bool = false,strong:Bool = false) {
+        let saturation = shortTerm ? 3.0 : 30.0
+        let halfLife = shortTerm ? 25.0 : 600.0
+        if amount > 0 {
+            let retention = exp2(-amount/halfLife)
+            let phrases = features.topics.filter { $0.key.contains(" ") }
+            var evidence = terms.mapValues { -log1p(-min($0,0.999999)) * retention }
+            for (key,value) in features.topics {
+                let covered = phrases.contains { $0.value >= value && $0.key.split(separator:" ").contains(Substring(key)) }
+                evidence[key,default:0] += value * amount / saturation * (covered ? 0.5 : 1)
+            }
+            terms = evidence.mapValues { -expm1(-$0) }.filter { $0.value >= 0.005 || features.topics[$0.key] != nil }
+            if strong {
+                for (word,_) in features.topics.sorted(by:{ $0.value > $1.value }).prefix(3) {
+                    terms[word] = max(0.05,terms[word] ?? 0)
+                }
+            }
+            for i in traits.indices {
+                let distance = features.traits[i] - traits[i]
+                traits[i] = min(1,max(0,traits[i] + distance * rate * pow(1 - traits[i],2)))
+            }
+        } else {
+            for (word,value) in features.topics {
+                guard let previous = terms[word] else { continue }
+                let updated:Double
+                if event == .skip {
+                    updated = 1 - (1 - previous) * exp(-0.3 * amount * value / saturation)
+                } else {
+                    updated = previous + rate * max(0.3,pow(previous,2.5))
+                }
+                terms[word] = updated < 0.005 ? nil : updated
             }
         }
-        for (key,weight) in features.topics {
-            terms[key] = min(1,max(-1,(terms[key] ?? 0) + change * weight))
+        if terms.count > capacity {
+            let kept = terms.sorted { $0.value > $1.value }.prefix(capacity)
+            terms = Dictionary(uniqueKeysWithValues:kept.map { ($0.key,$0.value) })
+        }
+    }
+
+    mutating func updateShort(_ features:FlowFeatures,rate:Double) {
+        if rate > 0 {
+            for (word,w) in terms where features.topics[word] == nil {
+                let factor = w >= 0.3 ? 0.998 : (w >= 0.1 ? 0.993 : 0.97)
+                terms[word] = w * factor < 0.03 ? nil : w * factor
+            }
+        }
+        for (word,target) in features.topics {
+            let old = terms[word] ?? 0
+            let gain = (target - old) * pow(1 - old,2) * (0.5 + min(0.5,old * 2.5))
+            terms[word] = min(1,max(0,old + rate * (rate > 0 ? gain : max(0.3,pow(old,2.5)))))
         }
         for i in traits.indices {
-            traits[i] = max(0,min(1,traits[i] + change * (features.traits[i] - traits[i])))
-        }
-        if terms.count > 500 {
-            terms = Dictionary(uniqueKeysWithValues:terms.sorted { abs($0.value) > abs($1.value) }.prefix(400).map { ($0.key,$0.value) })
+            let gain = rate > 0 ? (features.traits[i]-traits[i]) * pow(1-traits[i],2) : max(0.1,traits[i]*0.3)
+            traits[i] = min(1,max(0,traits[i] + gain * rate))
         }
     }
 
@@ -70,82 +132,161 @@ struct FlowWeights:Codable,Sendable {
             sum += value * (terms[key] ?? 0)
             norm += value * value
         }
-        let topic = max(0,min(1,0.5 + sum / max(1,sqrt(norm))))
+        let topic = sum / max(1e-12,self.norm * sqrt(norm))
         let traitsScore = zip(traits,features.traits).reduce(0.0) { $0 + (1 - abs($1.0 - $1.1)) * 0.1 }
-        return topic * 0.7 + traitsScore
+        return sum > 0 ? topic * 0.7 + traitsScore : 0.3 * traitsScore
     }
 }
 
-enum FlowAction {
-    case open, like, hide, search, skip, watch, finish
-    var strength:Double {
+enum FlowAction:Equatable,Sendable {
+    case open, like, hide, search, skip, save
+    case watch(Double,Double) // fraction, played minutes
+
+    var weight:Double {
         switch self {
-        case .open: 0.05
-        case .search: 0.12
-        case .like: 0.5
-        case .hide: -0.7
-        case .skip: -0.12
-        case .watch: 0.18
-        case .finish: 0.28
+        case .open: 0.03
+        case .search: 0.05
+        case .like: 0.30
+        case .save: 0.22
+        case .hide: -0.40
+        case .skip: -0.15
+        case let .watch(fraction,minutes): 0.15 * fraction + 0.08 * log1p(minutes) / log(61.0)
         }
+    }
+    var shortWeight:Double {
+        switch self {
+        case .open: 0.08
+        case .search: 0
+        case .like: 0.20
+        case .save: 0.15
+        case .hide: -0.30
+        case .skip: -0.12
+        case let .watch(fraction,_): 0.10 * fraction
+        }
+    }
+    var fraction:Double {
+        if case let .watch(fraction,_) = self { return fraction }
+        return 0
+    }
+}
+
+struct FlowImpression:Codable,Sendable {
+    var date:Date
+    var count:Int
+    func penalty(at now:Date,watched:Bool,pool:Int) -> Double {
+        let hours = max(0,now.timeIntervalSince(date) / 3600)
+        let decay = Int(Double(count) * exp(-0.1 * hours))
+        let recent = decay >= 5 ? 0.05 : decay >= 3 ? 0.30 : decay >= 1 ? 0.85 : 1
+        let ignored = watched || hours > 48 ? 1 : (count >= 5 ? 0.1 : count >= 3 ? 0.3 : 1)
+        let factors:[Double] = [0.05,0.15,0.35,0.6,0.8,0.92,1]
+        let index = [2.0,8,24,72,168,336].firstIndex { hours < $0 } ?? 6
+        let penalty = factors[index] * (count >= 5 ? 0.7 : count >= 3 ? 0.85 : 1)
+        let scarcity = pool < 10 ? 0.4 : pool < 25 ? 0.7 : 1
+        return ignored * recent * (1 - scarcity * (1 - penalty))
     }
 }
 
 struct FlowProfile:Codable,Sendable {
     var general = FlowWeights()
+    var recent = FlowWeights()
     var times = Array(repeating:FlowWeights(),count:8)
+    var timeCounts = Array(repeating:0,count:8)
     var interactions = 0
     var skips = 0
     var finished:[String] = []
-    var avoided:[String:Date] = [:]
-    var novelty:Double { min(0.7,0.2 + 0.05 * Double(skips)) }
+    var channelScores:[String:Double] = [:]
+    var impressions:[String:FlowImpression] = [:]
+    var shortSeen:[String:Date] = [:]
     var interests:[String] {
-        general.terms.filter { !$0.key.hasPrefix("@") && $0.value > 0.03 }
+        general.terms.filter { $0.value > 0.005 }
             .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(12).map(\.key)
     }
     static func slot(_ date:Date,calendar:Calendar = .current) -> Int {
-        (calendar.isDateInWeekend(date) ? 4 : 0) + calendar.component(.hour,from:date)/6
+        let day = calendar.component(.weekday,from:date)
+        return (day == 1 || day == 7 ? 4 : 0) + (calendar.component(.hour,from:date) / 6 + 3) % 4
     }
-    mutating func learn(_ event:FlowAction,clip:Clip,features:FlowFeatures,date:Date,scale:Double = 1) {
-        let rate = max(0.25,1 - Double(interactions) * 0.75 / 950)
-        var change = event.strength * rate * scale
-        if event == .finish { change *= 1 + features.traits[0] }
-        let positive = event == .watch || event == .finish || event == .like
-        let decay = positive && scale == 1
-        general.adjust(features,by:change,decay:decay)
-        times[Self.slot(date)].adjust(features,by:change,decay:decay)
-        guard scale == 1 else { return }
-        interactions += 1
-        if positive { skips = 0; avoided[clip.id] = nil }
-        if event == .skip {
-            skips = min(10,skips + 1)
-            let hours = avoided[clip.id] == nil ? 6.0 : 60.0
-            avoided[clip.id] = date.addingTimeInterval(hours * 3600)
-            avoided = avoided.filter { $0.value > date.addingTimeInterval(-259200) }
+    static func damping(_ count:Int) -> Double { max(0.25,1 / (1 + log1p(Double(count)/50))) }
+    func contextWeight(_ slot:Int) -> Double { 0.4 * min(1,Double(timeCounts[slot])/30) }
+
+    mutating func learn(_ event:FlowAction,clip:Clip,features:FlowFeatures,date:Date) {
+        let i = Self.slot(date)
+        var base = event.weight * (clip.short ? 0.01 : 1)
+        if event == .open, let impression = impressions[clip.id] {
+            let t = date.timeIntervalSince(impression.date)
+            base *= t < 5 ? 1.5 : t < 30 ? 1 : t < 120 ? 0.8 : 0.6
         }
-        if event == .finish {
+        let amount = base / 0.15
+        let rate = base > 0 && event != .search ? base * Self.damping(interactions) : base
+        let strong = !clip.short && (event == .like || event == .save || event.fraction >= 0.4 || event == .search)
+        general.update(features,event:event,amount:amount,rate:rate,capacity:300,strong:strong)
+        recent.update(features,event:event,amount:amount,rate:rate,capacity:60,shortTerm:true)
+        guard event != .search else { return }
+        times[i].update(features,event:event,amount:amount,rate:rate,capacity:100)
+        if !clip.short && rate > 0 { timeCounts[i] += 1 }
+        if !clip.channelID.isEmpty {
+            let prior = channelScores[clip.channelID] ?? 0.5
+            channelScores[clip.channelID] = event == .hide ? max(0.01,prior / 2) : prior * 0.95 + (rate > 0 ? 0.05 : 0)
+            if channelScores.count > 500 {
+                let sorted = channelScores.sorted { $0.value < $1.value }
+                let keep = Set((Array(sorted.prefix(50)) + Array(sorted.suffix(200))).map(\.key))
+                channelScores = channelScores.filter { keep.contains($0.key) }
+            }
+        }
+        interactions += 1
+        if rate > 0 { skips = 0 }
+        if !clip.short && event == .skip { skips = min(30,skips + 1) }
+        if event.fraction > 0.85 || event == .like {
             finished.removeAll { $0 == clip.id }
             finished.insert(clip.id,at:0)
             if finished.count > 500 { finished.removeLast() }
         }
+        if clip.short && (event == .skip || event.fraction > 0) {
+            shortSeen[clip.id] = date
+            if shortSeen.count > 3000 { shortSeen = shortSeen.filter { date.timeIntervalSince($0.value) < 604800 } }
+        }
     }
 
-    func rank(_ clips:[Clip],watched:Set<String>,subscribed:Set<String>,date:Date = Date()) -> [Clip] {
-        let slot = times[Self.slot(date)]
-        let done = Set(finished)
+    static func penalty(_ fraction:Double,music:Bool) -> Double {
+        if music && fraction > 0.50 { return 1 }
+        return fraction > 0.85 ? 0.02 : fraction > 0.50 ? 0.30 : fraction > 0.15 ? 0.70 : 1
+    }
+    func rank(_ clips:[Clip],watched:Set<String>,subscribed:Set<String>,date:Date = Date(),
+              shortVector:FlowWeights = FlowWeights(),progress:[String:Double] = [:]) -> [Clip] {
+        let bucket = Self.slot(date)
+        let context = times[bucket]
+        let contextWeight = contextWeight(bucket)
+        let taste = general.mixed(with:recent)
         var seen = Set<String>()
         var scored:[(clip:Clip,score:Double,topic:String?,index:Int,age:Double)] = []
+        func ramp(_ value:Double) -> Double { min(1,max(0,value)) }
         for (index,clip) in clips.enumerated() where seen.insert(clip.id).inserted {
-            if let until = avoided[clip.id],until > date { continue }
             let features = FlowFeatures(clip)
-            let fit = general.match(features)
-            let time = slot.match(features)
+            var fit = taste.match(features)
+            if clip.short && !shortVector.terms.isEmpty { fit = 0.4 * fit + 0.6 * shortVector.match(features) }
+            let time = context.match(features)
             let age = clip.published.map { date.timeIntervalSince($0) } ?? Double(Following.age(clip.detail))
-            let fresh = age < 259200 ? 1.0 : (age < 2592000 ? 0.6 : 0.3)
-            let explore = 0.65 * (1 - fit) + fresh * 0.35
-            var score = (fit + time) * (1 - novelty) / 2 + explore * novelty
-            if watched.contains(clip.id) { score *= 0.5 }
-            if done.contains(clip.id) && features.topics["music"] == nil { score *= 0.02 }
+            let x = ramp((fit - 0.08) / 0.1)
+            let explore = (1 - fit) * (interactions < 30 ? 1 : x*x*(3 - 2*x))
+            var score = fit * (0.8 - contextWeight) + time * contextWeight + 0.2 * explore
+            let sub = subscribed.contains(clip.channelID)
+            if sub {
+                let multiplier = age < 86400 ? 2.0 : age < 259200 ? 1.5 : age < 1209600 ? 1.2 : 1
+                score += min(0.3,(clip.short ? 0.225 : 0.15) * multiplier)
+            }
+            if let channel = channelScores[clip.channelID] {
+                score += 0.05 + 0.95 / (1 + exp(-8 * (channel - 0.35))) - 0.7801
+            }
+            score += 0.1 * ramp((explore - 0.4)/0.4) * ramp((time - 0.3)/0.4)
+            score += 0.1 * ramp((fit - 0.5)/0.3) * ramp((abs(general.traits[2] - features.traits[2]) - 0.2)/0.3)
+            let fraction = progress[clip.id] ?? (watched.contains(clip.id) ? 0.2 : 0)
+            score *= Self.penalty(fraction,music:features.topics["music"] != nil)
+            if !sub && interactions >= 80 { score *= fit < 0.05 ? 0.15 : fit < 0.1 ? 0.4 : 1 }
+            if let display = impressions[clip.id] {
+                score *= display.penalty(at:date,watched:watched.contains(clip.id),pool:clips.count)
+            }
+            if clip.short,let last = shortSeen[clip.id] {
+                score *= 0.05 + 0.95 * ramp(date.timeIntervalSince(last)/604800)
+            }
             scored.append((clip,score,features.primary,index,age))
         }
         scored.sort { $0.score == $1.score ? $0.index < $1.index : $0.score > $1.score }
@@ -174,33 +315,41 @@ struct FlowState:Codable,Sendable {
     var shorts = FlowProfile()
     mutating func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = [],date:Date = Date()) {
         let features = FlowFeatures(clip,description:description,tags:tags)
-        if clip.short { shorts.learn(event,clip:clip,features:features,date:date) }
-        home.learn(event,clip:clip,features:features,date:date,scale:clip.short ? 0.01 : 1)
+        if clip.short {
+            shorts.general.updateShort(features,rate:event.shortWeight)
+            shorts.interactions += 1
+            if event.fraction > 0.85 || event == .like {
+                shorts.finished.removeAll { $0 == clip.id }
+                shorts.finished = Array(([clip.id] + shorts.finished).prefix(500))
+            }
+        }
+        home.learn(event,clip:clip,features:features,date:date)
     }
 }
 
 struct FlowWatch {
-    var seconds = 0.0
+    var peak = 0.0
     var opened = false
-    var watched = false
-    var finished = false
-    mutating func tick(_ delta:Double,duration:Double) -> [FlowAction] {
-        guard delta.isFinite,delta > 0,delta < 4 else { return [] }
-        seconds += delta
-        var events:[FlowAction] = []
-        if !opened { opened = true; events.append(.open) }
-        if duration > 0 && seconds >= duration * 0.2 && !watched { watched = true; events.append(.watch) }
-        if duration > 0 && seconds >= duration * 0.85 && !finished { finished = true; events.append(.finish) }
-        return events
+    mutating func sample(_ position:Double) {
+        if position.isFinite { peak = max(position,peak) }
     }
-    var skipped:Bool { seconds >= 10 && !watched }
+
+    func signal(duration:Double,short:Bool,interrupted:Bool = false) -> FlowAction? {
+        guard duration > 0,peak > 0 else { return nil }
+        let fraction = min(1,peak / duration)
+        if fraction >= (short ? 0.6 : 0.2) { return .watch(fraction,min(duration,peak)/60) }
+        guard !interrupted else { return nil }
+        if short { return fraction < 0.3 && peak < 15 ? .skip : nil }
+        return peak >= 10 ? .skip : nil
+    }
 }
 
 @MainActor @Observable
 final class FlowEngine {
     private(set) var state:FlowState
     private let defaults:UserDefaults?
-    private var key:String { "flowProfileV1" }
+    @ObservationIgnored private var persistence:Task<Void,Never>?
+    private var key:String { "flowProfileV2" }
     var enabled:Bool { defaults?.bool(forKey:"flowNeuro") == true }
     init(ephemeral:Bool) {
         defaults = ephemeral ? nil : .standard
@@ -212,9 +361,30 @@ final class FlowEngine {
     func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = []) {
         guard enabled else { return }
         state.record(event,clip:clip,description:description,tags:tags)
-        if let data = try? JSONEncoder().encode(state) { defaults?.set(data,forKey:key) }
+        persist()
     }
-    func reset() { state = FlowState(); defaults?.removeObject(forKey:key) }
+    func expose(_ id:String) {
+        guard enabled else { return }
+        let now = Date()
+        let last = state.home.impressions[id]
+        if let last,now.timeIntervalSince(last.date) < 60 { return }
+        state.home.impressions[id] = FlowImpression(date:now,count:(last?.count ?? 0) + 1)
+        if state.home.impressions.count > 3000 {
+            let latest = state.home.impressions.sorted { $0.value.date > $1.value.date }.prefix(2500)
+            state.home.impressions = Dictionary(uniqueKeysWithValues:latest.map { ($0.key,$0.value) })
+        }
+        persist()
+    }
+    private func persist() {
+        persistence?.cancel()
+        persistence = Task { [state,weak self] in
+            do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+            let data = await Task.detached(priority:.utility) { try? JSONEncoder().encode(state) }.value
+            guard !Task.isCancelled,let self, let data else { return }
+            defaults?.set(data,forKey:key)
+        }
+    }
+    func reset() { persistence?.cancel(); state = FlowState(); defaults?.removeObject(forKey:key) }
 }
 enum FlowDiscovery {
     static func candidates(topic:String?,seed:String?,shorts:Bool) async -> [Clip] {

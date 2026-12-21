@@ -244,6 +244,7 @@ private struct PlaylistPicker: View {
                         TextField("New playlist",text:$name)
                         Button("Create") {
                             library.data.lists[key] = [clip]
+                            if !library.privateMode { library.flow.record(.save,clip:clip) }
                             dismiss()
                         }.disabled(key.isEmpty || library.data.lists[key] != nil)
                     }
@@ -251,6 +252,7 @@ private struct PlaylistPicker: View {
                         let included = library.data.lists[list]?.contains { $0.id == clip.id } == true
                         Button {
                             library.data.lists[list]?.append(clip)
+                            if !library.privateMode { library.flow.record(.save,clip:clip) }
                             dismiss()
                         } label: {
                             HStack {

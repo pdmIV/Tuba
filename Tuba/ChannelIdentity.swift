@@ -10,6 +10,22 @@ struct ChannelInfo: Codable,Hashable,Sendable {
         return url
     }
 
+    static func header(_ raw:Any) -> Self {
+        let avatar = FeedParser.first("avatar",in:raw) ?? FeedParser.first("avatarViewModel",in:raw)
+        var info = parse(avatar)
+        let count = FeedParser.text(FeedParser.first("subscriberCountText",in:raw))
+        if !count.isEmpty { info.count = count }
+        if let rows = FeedParser.first("metadataRows",in:raw) as? [ObjectMap] {
+            for row in rows {
+                for part in row["metadataParts"] as? [ObjectMap] ?? [] {
+                    let text = FeedParser.text(part["text"])
+                    if text.lowercased().contains("subscriber") { info.count = text }
+                }
+            }
+        }
+        return info
+    }
+
     static func parse(_ raw:Any?) -> Self {
         let images = (FeedParser.first("thumbnails",in:raw) ?? FeedParser.first("sources",in:raw)) as? [ObjectMap]
         let photo = images?.compactMap { photoURL($0["url"] as? String) }.last
@@ -53,14 +69,33 @@ final class ChannelDirectory {
     @ObservationIgnored private var requested = Set<String>()
     @ObservationIgnored private var worker:Task<Void,Never>?
 
-    func request(_ clip:Clip,account:YouTubeAccount) {
+    @ObservationIgnored private var publicLookups = Set<String>()
+    @ObservationIgnored private var activeLookups = 0
+
+    func request(_ clip:Clip,account:YouTubeAccount,allowPublic:Bool) async {
         let id = clip.channelID
         guard !id.isEmpty else { return }
         if let info = clip.creator,info.count != nil {
             if records[id] != info { records[id] = info }
             if info.photo != nil { return }
         }
-        guard account.connected, !TubaApp.testing, !requested.contains(id) else { return }
+        guard !TubaApp.testing, !requested.contains(id) else { return }
+        if !account.connected {
+            guard allowPublic, records[id]?.count == nil, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  id.range(of:"^UC[A-Za-z0-9_-]{22}$",options:.regularExpression) != nil else { return }
+            // Avoid fetching a channel page for each thumbnail during a fast scroll.
+            do {
+                try await Task.sleep(for:.milliseconds(850))
+                while activeLookups >= 2 { try await Task.sleep(for:.milliseconds(200)) }
+                guard !Task.isCancelled,publicLookups.insert(id).inserted else { return }
+                activeLookups += 1
+                defer { activeLookups -= 1 }
+                let page = try await Catalog.shared.page(.channel(id))
+                if let info = page.creator { records[id] = info }
+                if records.count > 512 { records = [:]; publicLookups = [] }
+            } catch { if Task.isCancelled { publicLookups.remove(id) } }
+            return
+        }
         pending.insert(id)
         guard worker == nil else { return }
         worker = Task {
@@ -87,6 +122,7 @@ struct ChannelIdentity:View {
     let clip:Clip
     var compact = false
     @Environment(YouTubeAccount.self) private var account
+    @Environment(Library.self) private var library
     var body:some View {
         let info = ChannelDirectory.shared.records[clip.channelID]
         let photo = info?.photo ?? clip.creator?.photo
@@ -106,7 +142,7 @@ struct ChannelIdentity:View {
         .task(id:clip.channelID + account.sessionID.uuidString) {
             guard !clip.channelID.isEmpty else { return }
             do { try await Task.sleep(for:.milliseconds(120)) } catch { return }
-            ChannelDirectory.shared.request(clip,account:account)
+            await ChannelDirectory.shared.request(clip,account:account,allowPublic:!library.privateMode)
         }
     }
 }

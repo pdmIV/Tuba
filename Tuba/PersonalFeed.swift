@@ -70,6 +70,7 @@ enum PersonalFeed {
                         var clip = video
                         clip.channelID = channel.id
                         clip.channel = channel.title
+                        if let creator = page.creator { clip.creator = creator }
                         return clip
                     }
                     return (index,clips)

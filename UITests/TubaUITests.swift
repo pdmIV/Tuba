@@ -187,6 +187,36 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout:8))
     }
 
+    @MainActor func testHomeHeaderScroll() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-long-home"]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout:15))
+        app.swipeUp()
+        XCTAssertTrue(settings.waitForNonExistence(timeout:6))
+        app.swipeDown()
+        XCTAssertTrue(settings.waitForExistence(timeout:6))
+    }
+
+    @MainActor func testWatchRotation() throws {
+        let app = XCUIApplication()
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launchArguments = ["-fixture"]
+        app.launch()
+        let video = app.buttons["Play The art of sound"].firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout:15))
+        video.tap()
+        let title = app.buttons["watch-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["Full screen"].firstMatch.waitForExistence(timeout:15))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(title.waitForNonExistence(timeout:8))
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(title.waitForExistence(timeout:8))
+    }
+
     @MainActor func testShortReplies() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture","-theme","OLED Black","-hideShorts","NO","-directShorts","NO"]

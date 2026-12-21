@@ -8,12 +8,14 @@ final class ShortCache {
     @MainActor
     final class Entry {
         let created = Date()
+        let speculative:Bool
         let page:Task<Page?,Never>
         let source:Task<MediaSource,Error>
         private var asset:AVURLAsset?
         private var warm:Task<Void,Never>?
 
         init(_ clip:Clip, speculative:Bool) {
+            self.speculative = speculative
             let priority:TaskPriority = speculative ? .utility : .userInitiated
             let lookup = Task<Page?,Never>(priority:priority) {
                 guard Clip.valid(clip.id), !Task.isCancelled else { return nil }
@@ -45,6 +47,7 @@ final class ShortCache {
     }
 
     private var entries:[String:Entry] = [:]
+    var cachedIDs:Set<String> { Set(entries.keys) }
     private var adjacent: [Clip] = []
     private var activeID:String?
     private var work:Task<Void,Never>?

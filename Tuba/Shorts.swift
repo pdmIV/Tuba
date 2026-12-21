@@ -113,6 +113,7 @@ struct ShortsPlayer: View {
             guard !started, session.clips.indices.contains(index) else { return }
             started = true
             p.inShorts = true
+            if !library.privateMode { library.flow.expose(session.clips[index].id) }
             p.shortsCache.move(session.clips,at:index)
             p.play(session.clips[index],at:session.start,show:false)
         }
@@ -129,6 +130,7 @@ struct ShortsPlayer: View {
         let next = index + delta
         guard session.clips.indices.contains(next) else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration:0.15)) { index = next }
+        if !library.privateMode { library.flow.expose(session.clips[next].id) }
         p.shortsCache.move(session.clips,at:next)
         p.play(session.clips[next],at:0,show:false)
     }

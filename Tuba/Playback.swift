@@ -136,6 +136,7 @@ final class Playback {
     @ObservationIgnored private var request: Task<Void,Never>?
     @ObservationIgnored private var watchPage: Task<Page?,Never>?
     @ObservationIgnored private var details: Task<Void,Never>?
+    @ObservationIgnored private var artworkRequest:Task<Void,Never>?
     @ObservationIgnored private var itemStatus: NSKeyValueObservation?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
@@ -210,12 +211,19 @@ final class Playback {
             do {
                 let media:MediaSource
                 var prepared:AVURLAsset?
-                if let cached, let resolved = try? await cached.source.value {
-                    media = resolved
-                    prepared = cached.prepared(resolved)
+                if let cached {
+                    do {
+                        let source = try await cached.source.value
+                        try Task.checkCancellation()
+                        prepared = cached.prepared(source)
+                        media = source
+                    } catch {
+                        try Task.checkCancellation()
+                        shortsCache.discard(clip.id)
+                        guard cached.speculative else { throw error }
+                        media = try await MediaSource.resolve(clip,audio:false,alternate:false,page:watchPage)
+                    }
                 } else {
-                    try Task.checkCancellation()
-                    if cached != nil { shortsCache.discard(clip.id) }
                     media = try await MediaSource.resolve(clip, audio:audioOnly && !inShorts,alternate:retry,page:watchPage)
                 }
                 guard token == generation, !Task.isCancelled else { return }
@@ -242,12 +250,15 @@ final class Playback {
     private func loadDetails(_ clip:Clip,cached:Task<Page?,Never>?) {
         let page = cached ?? Task { try? await Catalog.shared.page(.related(clip.id)) }
         watchPage = page
-        details = Task { [weak self] in
+        artworkRequest?.cancel()
+        artworkRequest = Task { [weak self] in
             if let url = clip.thumbnail, let (data, _) = try? await URLSession.shared.data(from: url),
                let image = UIImage(data: data), !Task.isCancelled, self?.current?.id == clip.id {
                 self?.artwork = Self.makeArtwork(image)
                 self?.nowPlaying()
             }
+        }
+        details = Task { [weak self] in
             if var result = await page.value, !Task.isCancelled, self?.current?.id == clip.id {
                 if let date = result.media?.published { self?.current?.published = date }
                 if let title = result.media?.title { self?.current?.title = title }
@@ -316,10 +327,14 @@ final class Playback {
         play(clip, at: 0, show: false)
     }
     private func finishLesson() {
-        if let current, current != .sample, lesson.skipped && !library.privateMode {
-            library.flow.record(.skip,clip:current)
+        defer { lesson = FlowWatch() }
+        guard let current, current != .sample, library.flow.enabled, !library.privateMode else { return }
+        if player.currentItem?.status == .readyToPlay {
+            lesson.sample(player.currentTime().seconds)
         }
-        lesson = FlowWatch()
+        if let event = lesson.signal(duration:duration,short:current.short,interrupted:error != nil || loading) {
+            library.flow.record(event,clip:current,description:related.description,tags:related.tags)
+        }
     }
     func close() {
         finishLesson()
@@ -329,7 +344,7 @@ final class Playback {
         picture.stop()
         pause()
         generation = UUID()
-        request?.cancel(); details?.cancel(); watchPage?.cancel(); watchPage = nil
+        request?.cancel(); artworkRequest?.cancel(); details?.cancel(); watchPage?.cancel(); watchPage = nil
         loadSegments(nil)
         itemStatus?.invalidate()
         itemStatus = nil
@@ -431,8 +446,10 @@ final class Playback {
                     if self.playing, let clip = self.current, clip != .sample && !self.library.privateMode {
                         if t > 0 && !self.library.data.seen(clip.id) { self.library.data.markSeen(clip.id) }
                         if self.library.flow.enabled {
-                            for event in self.lesson.tick(t - self.elapsed,duration:self.duration) {
-                                self.library.flow.record(event,clip:clip,description:self.related.description,tags:self.related.tags)
+                            self.lesson.sample(t)
+                            if !self.lesson.opened && !clip.short {
+                                self.lesson.opened = true
+                                self.library.flow.record(.open,clip:clip,description:self.related.description,tags:self.related.tags)
                             }
                         }
                     }
@@ -450,7 +467,10 @@ final class Playback {
                 Task { @MainActor in
                     guard let self, item === self.player.currentItem else { return }
                     if name == AVPlayerItem.failedToPlayToEndTimeNotification { self.failed(); return }
-                    if self.duration > 0 { self.elapsed = self.duration }
+                    if self.duration > 0 {
+                        self.elapsed = self.duration
+                        if self.library.flow.enabled && !self.library.privateMode { self.lesson.sample(self.duration) }
+                    }
                     self.savePosition()
                     self.endBoost()
                     if self.inShorts || self.repeatOne { self.seek(0); self.resume() }
