@@ -11,9 +11,11 @@ A SwiftUI video client for iOS 26 and later. The player runs signed out. Tuba ke
 
 ## First session
 
-Search by phrase or paste a watch, Shorts or youtu.be link into Search. Links can include a starting time. Tap a thumbnail to play, then swipe down on the watch sheet to continue browsing. Long-press a card to queue it or follow its channel. Create playlists in Library before adding videos to them.
+Search by phrase or paste a watch, Shorts or youtu.be link into Search. Links can include a starting time. Tap a thumbnail to play. Swipe down on the picture or tap the down arrow to keep listening in the mini-player. Tap the picture once for controls. Double-tap the left side to rewind or the center or right side to advance ten seconds. Hold the right side for 2× playback and release to restore your previous speed.
 
-The player menu includes speed, audio-only playback, repeat, autoplay, sleep timer and a resolution limit for adaptive playback. AVKit provides full screen, captions when available, AirPlay and Picture in Picture on compatible sources. For playback problems try **Settings → Play Apple test stream**. When a native stream is unavailable, tap **Web player** for a temporary, signed-out YouTube session inside Tuba. The website controls ads, playback and background behavior in this mode. If the sample works but YouTube fails, report the source type, app build, iOS version and an example public link. Never include temporary media URLs or credentials.
+Tap the title for the full description and chapters when available. **Save** toggles Watch Later. Hold **Save** to choose or create a local playlist. **More** includes queue actions, the web player, a timestamped YouTube link and Close player. The queue count appears when you add the first video. Autoplay sits beside Up next.
+
+Tap the gear for playback speed, audio only, repeat, sleep timer, available captions and a resolution limit on adaptive streams. Expand Details to see the format. Full screen keeps the same controls. AirPlay and Picture in Picture use system controls on compatible devices and streams. For playback problems try **Settings → Play Apple test stream**. When a native stream is unavailable, tap **Web player** for a temporary, signed-out YouTube session inside Tuba. The website controls ads, playback and background behavior in this mode. If the sample works but YouTube fails, report the source type, app build, iOS version and an example public link. Never include temporary media URLs or credentials.
 
 ## Feature coverage
 
@@ -38,7 +40,7 @@ On regular videos, double-tap the center or right for ten seconds forward and th
 
 1. Install the IPA, open **Settings → YouTube account** and copy the installed bundle ID. A signing tool may change it.
 2. In your Google Cloud project, enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com). Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview), add the read-only YouTube scope and include yourself as a test user if in testing.
-3. Create an **iOS** OAuth client in [Clients](https://console.cloud.google.com/auth/clients). Use the bundle ID that Tuba displayed. Paste only the public client ID ending in `.apps.googleusercontent.com` into Settings. There is no client secret to enter or rebuild required.
+3. Create an **iOS** OAuth client in [Clients](https://console.cloud.google.com/auth/clients). Use the bundle ID that Tuba displayed. Leave App Store ID and Team ID empty, and leave Firebase App Check and AI-powered agent unchecked. Paste only the public client ID ending in `.apps.googleusercontent.com` into Settings. There is no client secret to enter or rebuild required.
 4. Tap **Sign in with Google**. Confirm the account in Apple's authentication session. Open the account view from Settings or Library. Disconnect removes the local token and requests Google revocation. You can also manage [your Google permissions](https://myaccount.google.com/connections).
 
 The account view requests `youtube.readonly` via authorization code with PKCE. The client ID is a local preference. Refresh tokens live in the device Keychain and are used only for Google authorization. Access tokens stay in memory for calls to the YouTube Data API. Account data does not enter the native playback resolver, the web fallback, exports or SponsorBlock. The client does not sync likes, viewing history or queues to Google. Google's test mode can require renewed sign-in.

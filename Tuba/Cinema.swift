@@ -3,7 +3,7 @@ import AVKit
 
 // Keep the same render layer and PiP session through rotation, expansion and minimize.
 @MainActor @Observable
-final class VideoOutput: NSObject, AVPictureInPictureControllerDelegate {
+final class VideoOutput: NSObject, @MainActor AVPictureInPictureControllerDelegate {
     let layer = AVPlayerLayer()
     private var pip: AVPictureInPictureController?
     private var observation: NSKeyValueObservation?
