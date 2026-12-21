@@ -218,7 +218,7 @@ final class TubaUITests: XCTestCase {
         // like a real pull-to-refresh.
         let top = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.35))
         let bottom = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.85))
-        top.press(forDuration:0.05,thenDragTo:bottom,thenHoldForDuration:0.5)
+        top.press(forDuration:0.05,thenDragTo:bottom,withVelocity:.slow,thenHoldForDuration:0.5)
         XCTAssertTrue(app.buttons["Play Refreshed 0"].firstMatch.waitForExistence(timeout:8))
     }
 
