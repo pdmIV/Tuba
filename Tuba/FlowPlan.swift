@@ -466,6 +466,7 @@ extension FlowState {
                   continuing:Set<String> = [],subjects:[String:Set<String>] = [:],
                   reserve:FlowShortPager? = nil,suppressed:Set<String> = [],
                   graph:[String:FlowGraphHit] = [:],calendar:Calendar = .current,
+                  homeRanking:HomeRanking? = nil,
                   observe:((FlowLane,Clip,FlowFeatures)->Void)? = nil,
                   score:((String,Double)->Void)? = nil,
                   assembled:((FlowAssembly.Pools,[Clip],FlowPage)->Void)? = nil) -> FlowPage {
@@ -501,7 +502,7 @@ extension FlowState {
             if isShort && (lane == .related || lane == .explore || raw.count < 2) { continue }
             let floor = !isShort && (lane == .related || lane == .neighbours || lane == .discovery)
             let ranked = home.rank(raw,watched:watched,subscribed:subscribed,date:now,calendar:calendar,shortVector:shorts.general,
-                                     progress:progress,session:session,relevant:floor,inspect:{ c,f in
+                                      progress:progress,session:session,relevant:floor,homeRanking:homeRanking,inspect:{ c,f in
                                          observe?(lane,c,f)
                                          if !isShort {
                                              topics[c.id] = f.topics
@@ -603,7 +604,7 @@ extension FlowState {
             let catalog = valid.filter { origins[$0.id] == nil && !subscribed.contains($0.channelID) }
             if !catalog.isEmpty {
                 pools[.discovery] = home.rank(catalog,watched:watched,subscribed:subscribed,date:now,
-                    calendar:calendar,shortVector:shorts.general,progress:progress,session:session)
+                     calendar:calendar,shortVector:shorts.general,progress:progress,session:session,homeRanking:homeRanking)
                 page = FlowAssembly.home(pools,subs:!subscribed.isEmpty,count:home.interactions,yield:mix,onScreen:prior,cooldown:cooldown)
             }
         }

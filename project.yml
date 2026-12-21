@@ -26,6 +26,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.pdmiv.Tuba
         SWIFT_OBJC_BRIDGING_HEADER: Tuba/Snowball/FlowStem.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Tuba.entitlements
     info:
       path: Generated/Info.plist
       properties:

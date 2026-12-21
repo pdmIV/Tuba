@@ -18,6 +18,9 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
         let value = raw.count == 10 ? raw + "T00:00:00Z" : raw
         return try? Date.ISO8601FormatStyle().parse(value)
     }
+    func uploadAge(at now:Date) -> Double {
+        published.map { now.timeIntervalSince($0) } ?? Double(Following.age(detail))
+    }
     var ageLabel:String {
         if let published {
             let formatter = RelativeDateTimeFormatter()
@@ -88,12 +91,26 @@ struct VideoLink {
 }
 
 enum Feed: Hashable, Sendable {
-    case home, search(String), channel(String), channelShorts(String), related(String), shorts, live
+    case home, search(String), channel(String), channelShorts(String), related(String), shorts, shortSearch(String), live
+    case channelHome(String), channelStreams(String)
 }
 
 struct Chapter: Identifiable, Sendable {
     let id: Int
     let title: String
+}
+
+struct ChannelSection: Identifiable, Sendable {
+    let id:Int
+    let title:String
+    let clips:[Clip]
+    var links:[ChannelShowcaseLink] = []
+}
+
+struct ChannelShowcaseLink: Identifiable, Sendable {
+    let id:String
+    let title:String
+    let url:URL
 }
 
 struct Page: Sendable {
@@ -106,10 +123,14 @@ struct Page: Sendable {
     var creator:ChannelInfo?
     var clips: [Clip] = []
     var token: String?
+    var endpoint:String?
     var version = ""
     var visitor = ""
     var commentsToken: String?
+    var newestCommentsToken:String?
     var discussion: [DiscussionItem] = []
+    var banner:URL?
+    var sections:[ChannelSection] = []
 }
 
 enum CatalogError: LocalizedError {
@@ -145,13 +166,52 @@ enum FeedParser {
         return nil
     }
 
-    static func parse(_ data: Data) throws -> Page {
+    static func parse(_ data: Data, showcase:Bool = false) throws -> Page {
         let root = try JSONSerialization.jsonObject(with: data)
         var result = Page()
         var seen = Set<String>()
         var replyTokens = [String:String]()
+        var threadIDs = [String]()
+        let now = Date()
         let types = ["videoRenderer","compactVideoRenderer","gridVideoRenderer","videoWithContextRenderer",
-                     "reelItemRenderer","shortsLockupViewModel","lockupViewModel","playlistVideoRenderer"]
+                     "reelItemRenderer","shortsLockupViewModel","lockupViewModel","playlistVideoRenderer","videoViewModel"]
+        func count(_ value:Any?) -> Int? {
+            if let value = value as? Int { return value >= 0 ? value : nil }
+            let label = text(value).trimmingCharacters(in:.whitespacesAndNewlines).uppercased()
+            if let suffix = label.last,let unit = ["K":1_000.0,"M":1_000_000.0,"B":1_000_000_000.0][String(suffix)],
+               let value = Double(label.dropLast()),value >= 0,value < 1_000_000_000 {
+                return Int(value * unit)
+            }
+            return Int(label.replacingOccurrences(of:",",with:""))
+        }
+        func commentDate(_ value:Any?) -> Date? {
+            let label = text(value)
+            if let date = Clip.publication(label) { return date }
+            if label.localizedCaseInsensitiveContains("just now") { return now }
+            let age = Following.age(label)
+            return age == Int.max ? nil : now.addingTimeInterval(-Double(age))
+        }
+        func showcaseLinks(_ item:Any) -> [ChannelShowcaseLink] {
+            if let array = item as? [Any] { return array.flatMap(showcaseLinks) }
+            guard let map = item as? ObjectMap else { return [] }
+            for key in ["gridChannelRenderer","channelRenderer"] {
+                if let row = map[key] as? ObjectMap,let id = row["channelId"] as? String,
+                   id.range(of:#"^UC[A-Za-z0-9_-]{22}$"#,options:.regularExpression) != nil,
+                   let url = URL(string:"https://www.youtube.com/channel/" + id) {
+                    let title = text(row["title"])
+                    if !title.isEmpty { return [ChannelShowcaseLink(id:id,title:title,url:url)] }
+                }
+            }
+            for key in ["gridPlaylistRenderer","playlistRenderer","compactPlaylistRenderer","lockupViewModel"] {
+                guard let row = map[key] as? ObjectMap,let id = (row["playlistId"] ?? row["contentId"]) as? String,
+                      !Clip.valid(id),id.range(of:#"^[A-Za-z0-9_-]{2,100}$"#,options:.regularExpression) != nil,
+                      let url = URL(string:"https://www.youtube.com/playlist?list=" + id),
+                      row["playlistId"] != nil || (row["contentType"] as? String)?.contains("PLAYLIST") == true else { continue }
+                let title = text(row["title"] ?? first("title",in:row["metadata"]))
+                if !title.isEmpty { return [ChannelShowcaseLink(id:id,title:title,url:url)] }
+            }
+            return map.keys.sorted().flatMap { map[$0].map(showcaseLinks) ?? [] }
+        }
         func walk(_ item: Any, comments: Bool = false) {
             if let array = item as? [Any] {
                 for child in array { walk(child, comments: comments) }
@@ -175,11 +235,30 @@ enum FeedParser {
                     || k.hasPrefix("adslot") || k == "addisplayrenderer" || k == "adplacements"
                     || k == "infeedadlayoutrenderer"
             }) { return }
+            if let options = d["sortFilterSubMenuRenderer"] as? ObjectMap,
+               let items = options["subMenuItems"] as? [ObjectMap] {
+                for option in items where text(option["title"]).localizedCaseInsensitiveContains("newest") {
+                    result.newestCommentsToken = (first("continuationCommand",in:option) as? ObjectMap)?["token"] as? String
+                }
+                return
+            }
             if let thread = d["commentThreadRenderer"] as? ObjectMap {
-                if let id = first("commentId",in:thread["commentViewModel"] ?? thread["comment"]) as? String,
-                   let command = first("continuationCommand",in:thread["replies"]) as? ObjectMap,
-                   let token = command["token"] as? String { replyTokens[id] = token }
+                if let id = first("commentId",in:thread["commentViewModel"] ?? thread["comment"]) as? String {
+                    threadIDs.append(id)
+                    if let command = first("continuationCommand",in:thread["replies"]) as? ObjectMap,
+                       let token = command["token"] as? String { replyTokens[id] = token }
+                }
+                if let comment = thread["comment"] { walk(comment,comments:true) }
                 // Reply cursors belong to the thread, never the main page.
+                return
+            }
+            if let comment = d["commentRenderer"] as? ObjectMap,let id = comment["commentId"] as? String {
+                let body = text(comment["contentText"])
+                if !body.isEmpty {
+                    result.discussion.append(DiscussionItem(id:id,author:text(comment["authorText"]),text:body,
+                        replies:count(comment["replyCount"]) ?? 0,likes:count(comment["voteCount"]),
+                        dislikes:count(comment["dislikeCount"]),published:commentDate(comment["publishedTimeText"])))
+                }
                 return
             }
             if let comment = d["commentEntityPayload"] as? ObjectMap,
@@ -187,7 +266,13 @@ enum FeedParser {
                 let body = text(p["content"])
                 let name = text((comment["author"] as? ObjectMap)?["displayName"])
                 let id = p["commentId"] as? String ?? comment["key"] as? String ?? UUID().uuidString
-                if !body.isEmpty { result.discussion.append(DiscussionItem(id:id,author:name,text:body)) }
+                let bar = comment["toolbar"] as? ObjectMap
+                if !body.isEmpty {
+                    result.discussion.append(DiscussionItem(id:id,author:name,text:body,
+                        replies:count(bar?["replyCount"]) ?? 0,
+                        likes:count(bar?["likeCountNotliked"] ?? bar?["likeCount"] ?? bar?["likeCountA11y"]),
+                        dislikes:count(bar?["dislikeCount"]),published:commentDate(p["publishedTime"])))
+                }
                 return
             }
             if let c = d["continuationItemRenderer"], let cmd = first("continuationCommand", in: c) as? ObjectMap,
@@ -198,10 +283,11 @@ enum FeedParser {
             }
             for key in types {
                 guard let v = d[key] as? ObjectMap else { continue }
-                let short = key.contains("shorts") || key.hasPrefix("reel") || first("reelWatchEndpoint", in: v) != nil
+                let short = key.contains("shorts") || key.hasPrefix("reel") || first("reelWatchEndpoint", in: v) != nil ||
+                    (first("url",in:v["navigationEndpoint"]) as? String)?.hasPrefix("/shorts/") == true
                 let id = (v["videoId"] ?? v["contentId"] ?? first("videoId", in: v)) as? String ?? ""
                 guard Clip.valid(id), !seen.contains(id) else { return }
-                let meta = first("lockupMetadataViewModel", in: v) as? ObjectMap
+                let meta = (first("lockupMetadataViewModel", in: v) ?? v["metadata"]) as? ObjectMap
                 let rows = first("metadataRows", in: meta) as? [ObjectMap] ?? []
                 let lines = rows.map { row in
                     (row["metadataParts"] as? [ObjectMap] ?? []).map { text($0["text"]) }.joined(separator: " · ")
@@ -212,7 +298,7 @@ enum FeedParser {
                 let browse = first("browseId", in: by ?? meta) as? String ?? ""
                 let title = text(v["title"] ?? v["headline"] ?? meta?["title"] ?? first("primaryText", in: v))
                 guard !title.isEmpty else { return }
-                let badge = first("thumbnailBadgeViewModel", in: v) as? ObjectMap
+                let badge = (first("thumbnailBadgeViewModel", in: v) ?? first("thumbnailOverlayBadgeViewModel",in:v)) as? ObjectMap
                 let length = text(v["lengthText"] ?? badge?["text"])
                 let badges = v["badges"] as? [ObjectMap] ?? []
                 let overlays = v["thumbnailOverlays"] as? [ObjectMap] ?? []
@@ -241,10 +327,66 @@ enum FeedParser {
                 if let value = d[k] { walk(value, comments: isComments || k.lowercased().contains("comment")) }
             }
         }
-        walk(root)
+        if let header = (root as? ObjectMap)?["header"] as? ObjectMap {
+            if let banner = first("banner",in:header) ?? first("imageBannerViewModel",in:header) {
+                result.banner = ChannelInfo.parse(banner).photo
+            }
+            result.owner = text(first("title",in:header))
+        }
+        if let tabs = (first("twoColumnBrowseResultsRenderer",in:root) as? ObjectMap)?["tabs"] as? [ObjectMap],
+           let selected = tabs.compactMap({ $0["tabRenderer"] as? ObjectMap }).first(where:{ $0["selected"] as? Bool == true }),
+           let content = selected["content"] {
+            let layout = content as? ObjectMap
+            let sections = (layout?["sectionListRenderer"] ?? layout?["richGridRenderer"]) as? ObjectMap
+            if showcase,let items = sections?["contents"] as? [Any] {
+                var pending = [Clip]()
+                func section(_ item:Any) {
+                    let map = item as? ObjectMap
+                    if let group = map?["itemSectionRenderer"] as? ObjectMap,let contents = group["contents"] as? [Any] {
+                        contents.forEach(section)
+                        return
+                    }
+                    let start = result.clips.count
+                    walk(item)
+                    let clips = Array(result.clips.dropFirst(start))
+                    let shelf = first("shelfRenderer",in:item) ?? first("richShelfRenderer",in:item)
+                        ?? first("reelShelfRenderer",in:item) ?? first("channelFeaturedContentRenderer",in:item)
+                    let title = text(first("title",in:shelf))
+                    var linkIDs = Set<String>()
+                    let links = showcaseLinks(item).filter { linkIDs.insert($0.id).inserted }
+                    if shelf == nil && links.isEmpty {
+                        pending += clips
+                        return
+                    }
+                    if !pending.isEmpty {
+                        result.sections.append(ChannelSection(id:result.sections.count,title:"Featured",clips:pending))
+                        pending = []
+                    }
+                    if !clips.isEmpty || !links.isEmpty {
+                        result.sections.append(ChannelSection(id:result.sections.count,
+                            title:title.isEmpty ? "Featured" : title,clips:clips,links:links))
+                    }
+                }
+                for item in items {
+                    section(item)
+                }
+                if !pending.isEmpty { result.sections.append(ChannelSection(id:result.sections.count,title:"Featured",clips:pending)) }
+            } else { walk(content) }
+        } else { walk(root) }
+        if let secondary = first("secondaryResults",in:root),
+           let item = first("continuationItemRenderer",in:secondary),
+           let command = first("continuationCommand",in:item) as? ObjectMap,let token = command["token"] as? String {
+            result.token = token
+        }
         if result.creator == nil, let header = (root as? ObjectMap)?["header"] as? ObjectMap,
            header["pageHeaderRenderer"] != nil || header["c4TabbedHeaderRenderer"] != nil {
             result.creator = ChannelInfo.header(header)
+        }
+        var commentIDs = Set<String>()
+        result.discussion = result.discussion.filter { commentIDs.insert($0.id).inserted }
+        if !threadIDs.isEmpty {
+            let order = Dictionary(threadIDs.enumerated().map { ($0.element,$0.offset) },uniquingKeysWith:min)
+            result.discussion.sort { order[$0.id,default:Int.max] < order[$1.id,default:Int.max] }
         }
         for index in result.discussion.indices {
             let id = result.discussion[index].id
@@ -254,12 +396,12 @@ enum FeedParser {
         return result
     }
 
-    static func initial(_ html: String) throws -> Page {
+    static func initial(_ html: String,showcase:Bool = false) throws -> Page {
         for marker in ["var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = "] {
             guard let start = html.range(of: marker)?.upperBound,
                   let end = html.range(of: "</script>", range: start..<html.endIndex)?.lowerBound,
                   let close = html[start..<end].lastIndex(of: "}") else { continue }
-            if var page = try? parse(Data(html[start...close].utf8)) {
+            if var page = try? parse(Data(html[start...close].utf8),showcase:showcase) {
                 func field(_ key: String) -> String {
                     guard let r = html.range(of: "\"\(key)\":\"") else { return "" }
                     return String(html[r.upperBound...].prefix(while: { $0 != "\"" }).prefix(2048))
@@ -294,19 +436,26 @@ struct Catalog: Sendable {
             query += [.init(name:"search_query",value:"live"),.init(name:"sp",value:"EgJAAQ==")]
         case .channelShorts(let id): url.path = "/channel/\(id)/shorts"
         case .channel(let id): url.path = "/channel/\(id)/videos"
+        case .channelHome(let id): url.path = "/channel/\(id)/featured"
+        case .channelStreams(let id): url.path = "/channel/\(id)/streams"
         case .related(let id):
             url.path = "/watch"; endpoint = "next"; query.append(.init(name: "v", value: id))
         case .search(let term):
             url.path = "/results"; endpoint = "search"; query.append(.init(name: "search_query", value: term))
-        case .shorts:
-            url.path = "/results"; endpoint = "search"; query.append(.init(name: "search_query", value: "#shorts"))
+        case .shorts, .shortSearch:
+            let term:String
+            if case .shortSearch(let topic) = feed { term = topic + " #shorts" }
+            else { term = "#shorts" }
+            url.path = "/results"
+            endpoint = "search"
+            query += [.init(name:"search_query",value:term),.init(name:"sp",value:"EgIIBA==")]
         }
         url.queryItems = query
         guard let address = url.url else { throw CatalogError.incompatible }
         var request = URLRequest(url: address)
         if let last = previous {
             guard let token = comments ? last.commentsToken : last.token, !last.version.isEmpty else { throw CatalogError.noResults }
-            request.url = URL(string: "https://www.youtube.com/youtubei/v1/\(endpoint)?prettyPrint=false")
+            request.url = URL(string: "https://www.youtube.com/youtubei/v1/\(last.endpoint ?? endpoint)?prettyPrint=false")
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let client = ["clientName":"WEB","clientVersion":last.version,"hl":"en","visitorData":last.visitor]
@@ -330,11 +479,41 @@ struct Catalog: Sendable {
                 page.description = media?.description ?? ""
                 page.tags = media?.tags ?? []
                 page.media = media
-            } else { page = try FeedParser.initial(html) }
+            } else {
+                let showcase:Bool
+                if case .channelHome = feed { showcase = true } else { showcase = false }
+                page = try FeedParser.initial(html,showcase:showcase)
+                if showcase { page.token = nil }
+            }
         }
-        if feed == .home && page.clips.isEmpty { return try await self.page(.search("popular videos this week")) }
-        if feed == .shorts { page.clips = page.clips.filter(\.short) }
+        page.endpoint = previous?.endpoint ?? endpoint
+        if feed == .home && page.clips.isEmpty && previous == nil { return try await self.page(.search("popular videos this week")) }
+        switch feed {
+        case .shorts,.shortSearch:
+            let now = Date()
+            page.clips = page.clips.filter { $0.short && ($0.uploadAge(at:now) == Double(Int.max) || $0.uploadAge(at:now) <= 31 * 86400) }
+        default: break
+        }
         if feed == .live { page.clips = page.clips.filter { $0.live == true } }
         return page
+    }
+
+    func recentShorts(_ clips:[Clip],now:Date = Date()) async -> [Clip] {
+        let missing = Array(clips.filter { $0.uploadAge(at:now) == Double(Int.max) }.prefix(16))
+        var dates = [String:Date]()
+        for start in stride(from:0,to:missing.count,by:4) {
+            if Task.isCancelled { return [] }
+            await withTaskGroup(of:(String,Date?).self) { group in
+                for clip in missing.dropFirst(start).prefix(4) {
+                    group.addTask { (clip.id,try? await page(.related(clip.id)).media?.published) }
+                }
+                for await (id,date) in group { dates[id] = date }
+            }
+        }
+        return clips.compactMap { value in
+            var clip = value
+            if let date = dates[clip.id] { clip.published = date }
+            return clip.short && (-86400...31 * 86400).contains(clip.uploadAge(at:now)) ? clip : nil
+        }
     }
 }

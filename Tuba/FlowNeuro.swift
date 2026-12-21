@@ -538,7 +538,7 @@ struct FlowProfile:Codable,Sendable {
     }
     func rank(_ clips:[Clip],watched:Set<String>,subscribed:Set<String>,date:Date = Date(),calendar:Calendar = .current,
               shortVector:FlowWeights = FlowWeights(),progress:[String:Double] = [:],session:FlowSession? = nil,
-              relevant:Bool = false,inspect:(Clip,FlowFeatures)->Void = { _,_ in },
+              relevant:Bool = false,homeRanking:HomeRanking? = nil,inspect:(Clip,FlowFeatures)->Void = { _,_ in },
               trace:((String,Double)->Void)? = nil) -> [Clip] {
         let bucket = Self.slot(date,calendar:calendar)
         let context = times[bucket]
@@ -658,6 +658,7 @@ struct FlowProfile:Codable,Sendable {
             if clip.short,let last = shortSeen[clip.id] {
                 score *= 0.05 + 0.95 * ramp(date.timeIntervalSince(last)/604800)
             }
+            if let homeRanking { score *= homeRanking.multiplier(clip,age:age) }
             trace?(clip.id,score)
             scored.append(FlowCandidate(clip:clip,score:score,topic:features.dominant.map(FlowText.base) ?? "",
                                         unrelated:unrelated,weights:features.topics))
@@ -773,6 +774,7 @@ struct FlowState:Codable,Sendable {
     var home = FlowProfile()
     var shorts = FlowProfile()
     var music:FlowMusic?
+    var historySeeded:Bool?
     mutating func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = [],date:Date = Date(),calendar:Calendar = .current) {
         let features = FlowFeatures(clip,description:description,tags:tags,corpus:home.corpus ?? FlowCorpus(),learning:true)
         record(event,clip:clip,features:features,date:date,calendar:calendar)
@@ -873,18 +875,21 @@ final class FlowEngine {
     func drain() async { await work?.value }
 
     // Each operation starts with the previous committed snapshot, including impressions.
-    private func enqueue(_ change:@escaping @Sendable (inout FlowState,inout FlowSession?)->Void) {
-        guard enabled else { return }
+    private func enqueue(musicOnly:Bool = false,_ change:@escaping @Sendable (inout FlowState,inout FlowSession?)->Void) {
+        func allowed(_ engine:FlowEngine) -> Bool {
+            musicOnly ? !engine.paused && !engine.storageError && engine.defaults != nil : engine.enabled
+        }
+        guard allowed(self) else { return }
         let previous = work, generation = epoch
         work = Task { [weak self] in
             await previous?.value
-            guard let self,epoch == generation,enabled,!Task.isCancelled else { return }
+            guard let self,epoch == generation,allowed(self),!Task.isCancelled else { return }
             let result = await Task.detached(priority:.utility) { [state,session] in
                 var next = state, context = session
                 change(&next,&context)
                 return (next,context)
             }.value
-            guard epoch == generation,enabled,!Task.isCancelled else { return }
+            guard epoch == generation,allowed(self),!Task.isCancelled else { return }
             state = result.0
             revision &+= 1
             session = result.1
@@ -896,6 +901,14 @@ final class FlowEngine {
     }
     func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = []) {
         let now = Date(), lane = origins[clip.id]
+        if !enabled,clip.musicTrack,event == .like || event == .hide {
+            enqueue(musicOnly:true) { state,_ in
+                if state.music == nil { state.music = FlowMusic() }
+                if event == .like { state.music?.listen(clip,to:0,liked:true,now:now) }
+                else { state.music?.dislike(clip.artistKey,now:now) }
+            }
+            return
+        }
         enqueue { state,session in
             let features = FlowFeatures(clip,description:description,tags:tags,corpus:state.home.corpus ?? FlowCorpus(),learning:true)
             state.record(event,clip:clip,features:features,date:now)
@@ -911,7 +924,7 @@ final class FlowEngine {
     func listen(_ clip:Clip,fraction:Double,tags:[String]) {
         guard clip.musicTrack,fraction >= 0.15 else { return }
         let now = Date()
-        edit { state in
+        enqueue(musicOnly:true) { state,_ in
             if state.music == nil { state.music = FlowMusic() }
             let music = Set((FlowText.table.categories["Music"] ?? []).map { $0.lowercased() })
             let genre = tags.map { $0.lowercased() }.first { $0 != "music" && music.contains($0) }
@@ -965,7 +978,7 @@ final class FlowEngine {
         guard !paused else { return }
         enqueue { state,session in
             if kind == .music { state.music = incoming.music }
-            else { state.home = incoming.home; state.shorts = incoming.shorts; session = nil }
+            else { state.home = incoming.home; state.shorts = incoming.shorts; state.historySeeded = incoming.historySeeded; session = nil }
         }
     }
     func reset() {
@@ -983,7 +996,7 @@ enum FlowDiscovery {
         var sources:[(FlowLane,Feed)] = []
         if let seed = plan.seed { sources.append((.related,.related(seed))) }
         for topic in plan.queries where !topic.isEmpty && topic.count <= 100 {
-            sources.append((.discovery,.search(shorts ? topic+" #shorts" : topic)))
+            sources.append((.discovery,shorts ? .shortSearch(topic) : .search(topic)))
         }
         if let channel = plan.channel { sources.append((.memory,.channel(channel))) }
         if let neighbour = plan.neighbour { sources.append((.neighbours,.channel(neighbour))) }

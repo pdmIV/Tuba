@@ -31,8 +31,8 @@ struct AccountView: View {
                 if let error = account.message { Text(error).font(.callout).foregroundStyle(.orange) }
                 if account.connected {
                     Section("YouTube") {
-                        if let channel = account.channel,let url = channel.destination("channels") {
-                            Link(channel.snippet.title,destination:url)
+                        if let channel = account.channel {
+                            channelLink(channel.snippet.title,id:channel.id)
                         } else { Label("Connected",systemImage:"checkmark.circle") }
                         if !account.canWrite {
                             Button("Enable YouTube actions") { authorize() }
@@ -47,7 +47,7 @@ struct AccountView: View {
                     collection("Subscriptions",key:"subscriptions",entries:account.subscriptions)
                     collection("Playlists",key:"playlists",entries:account.playlists)
                     Section {
-                        Text("Tap an item to open it in YouTube. For You uses your subscriptions and likes. Your local library stays separate. Playback stays signed out.")
+                        Text("For You uses your subscriptions and ratings. Your local library stays separate. Playback stays signed out.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
@@ -59,7 +59,7 @@ struct AccountView: View {
                             .keyboardType(.asciiCapable).accessibilityIdentifier("oauth-client")
                         Button("Sign in with Google") { authorize() }.disabled(account.busy || !GoogleAuthorization.valid(input.trimmingCharacters(in:.whitespacesAndNewlines)))
                     } header: { Text("Google sign-in") } footer: {
-                        Text("Enter the public client ID ending in .apps.googleusercontent.com. Only enter your password on Google’s sign-in page.")
+                        Text("Enter the public client ID ending in .apps.googleusercontent.com. Tuba saves it in iCloud Keychain when available.")
                     }
                     Section("One-time setup") {
                         Link("1. Enable YouTube Data API v3",destination:URL(string:"https://console.cloud.google.com/apis/library/youtube.googleapis.com")!)
@@ -80,7 +80,8 @@ struct AccountView: View {
                 }
             }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
         }.oledList().navigationTitle("YouTube account").navigationBarTitleDisplayMode(.inline)
-            .task { input = account.client; if account.connected { await account.refresh() } }
+            .task { account.refreshClientID(); input = account.client; if account.connected { await account.refresh() } }
+            .onChange(of:account.client) { old,new in if input.isEmpty || input == old { input = new } }
             .refreshable { await account.refresh() }
             .confirmationDialog("Disconnect YouTube and revoke access for this app?",isPresented:$confirm) {
                 Button("Disconnect",role:.destructive) { Task { await account.disconnect() } }
@@ -93,13 +94,17 @@ struct AccountView: View {
             }
         }
     }
+    private func channelLink(_ name:String,id:String) -> some View {
+        NavigationLink(name) { ChannelView(owner:Clip(id:"",title:name,channel:name,channelID:id)) }
+    }
     private func collection(_ title:String,key:String,entries:[ChannelPage.Entry]) -> some View {
         Section(title) {
             if entries.isEmpty && !account.busy && account.message == nil {
                 Text("No items").foregroundStyle(.secondary)
             }
             ForEach(entries) { item in
-                if let url = item.destination(key) { Link(item.snippet.title,destination:url) }
+                if let id = item.snippet.resourceId?.channelId { channelLink(item.snippet.title,id:id) }
+                else if let url = item.destination(key) { Link(item.snippet.title,destination:url) }
             }
             if account.next[key] != nil {
                 Button("Load more") { Task { await account.refresh(more:key) } }.disabled(account.busy)

@@ -454,7 +454,16 @@ private struct FlowManager:View {
     var body:some View {
         List {
             Section {
-                Button("Use existing watch history") { bootstrap() }
+                Button { bootstrap() } label: {
+                    HStack {
+                        Text("Use existing watch history")
+                        Spacer()
+                        if library.flow.state.historySeeded == true {
+                            Image(systemName:"checkmark.circle.fill").foregroundStyle(.green)
+                                .accessibilityLabel("History imported successfully")
+                        }
+                    }
+                }.disabled(library.data.history.isEmpty && account.imported.isEmpty)
             } footer: {
                 Text("Use local history and up to 2,000 recent Takeout entries to learn title frequencies and recent interests. This copies data into the video profile until reset. No completion percentages are assumed.")
             }
@@ -492,12 +501,22 @@ private struct FlowManager:View {
     }
     private func bootstrap() {
         busy = true
-        let history = library.data.history, records = Array(account.imported.prefix(2000))
-        library.flow.edit { state in
-            let dated = Dictionary(records.map { ($0.id,$0.time) },uniquingKeysWith:max)
-            state.bootstrap(history+records.map(\.clip),dated:dated)
+        Task {
+            defer { busy = false }
+            await account.historyRestore?.value
+            let history = library.data.history, records = Array(account.imported.prefix(2000))
+            guard !history.isEmpty || !records.isEmpty else { return }
+            library.flow.edit { state in
+                let dated = Dictionary(records.map { ($0.id,$0.time) },uniquingKeysWith:max)
+                var ids = Set<String>()
+                let clips = (history + records.map(\.clip)).filter { ids.insert($0.id).inserted }
+                state.bootstrap(clips,dated:dated)
+                state.historySeeded = true
+            }
+            await library.flow.flush()
+            status = library.flow.state.historySeeded == true && !library.flow.storageError ?
+                "History processed locally." : "History couldn’t be processed."
         }
-        Task { await library.flow.flush(); busy = false; status = "History processed locally." }
     }
     private func export(_ type:FlowExchange.Kind) {
         busy = true

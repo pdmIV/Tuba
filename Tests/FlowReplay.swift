@@ -419,8 +419,8 @@ private struct Replay:Decodable {
         case .related:
             try await Task.sleep(for:.milliseconds(15))
             return [video,other]
-        case .search("jazz #shorts"): throw FlowArchive.Failure.invalid
-        case .search("guitar #shorts"): return [other]
+        case .shortSearch("jazz"): throw FlowArchive.Failure.invalid
+        case .shortSearch("guitar"): return [other]
         default: return []
         }
     }

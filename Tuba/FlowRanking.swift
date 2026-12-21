@@ -14,6 +14,32 @@
 // Swift port for Tuba. Flow Android Client https://github.com/Flow-Tube/Flow
 import Foundation
 
+struct HomeRanking:Sendable {
+    let refresh:UInt64
+
+    private func freshness(_ age:Double) -> Double {
+        guard age >= -86400 else { return 0 }
+        return exp(-max(0,age) / (7 * 86400))
+    }
+    private func variation(_ id:String) -> Double {
+        guard refresh != 0 else { return 0 }
+        var hash = refresh
+        for byte in id.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        hash ^= hash >> 33
+        hash = hash &* 0xff51afd7ed558ccd
+        hash ^= hash >> 33
+        return Double(hash % 1000) / 999 - 0.5
+    }
+    func multiplier(_ clip:Clip,age:Double) -> Double {
+        1 + 0.10 * freshness(age) + 0.12 * variation(clip.id)
+    }
+    func order(_ clips:[Clip],now:Date) -> [Clip] {
+        clips.enumerated().map { index,clip in
+            (clip,Double(index) - 2 * freshness(clip.uploadAge(at:now)) + 5 * variation(clip.id),index)
+        }.sorted { ($0.1,$0.2) < ($1.1,$1.2) }.map(\.0)
+    }
+}
+
 struct FlowPreferences:Codable,Sendable {
     var preferred = Set<String>()
     var blocked = Set<String>()

@@ -15,6 +15,7 @@ struct PublicMedia: Sendable {
     var combined: URL?
     var audio: URL?
     var live:Bool?
+    var captions:URL?
 
     static func parse(_ html:String, id:String) -> Self? {
         guard Clip.valid(id), let start = html.range(of:"ytInitialPlayerResponse = ")?.upperBound,
@@ -41,6 +42,17 @@ struct PublicMedia: Sendable {
         result.views = (details?["viewCount"] as? String).flatMap(Int.init)
         result.tags = details?["keywords"] as? [String] ?? []
         result.description = details?["shortDescription"] as? String
+        if let tracks = FeedParser.first("captionTracks",in:payload["captions"]) as? [ObjectMap] {
+            let language = Locale.current.language.languageCode?.identifier
+            let preferred = tracks.first { $0["languageCode"] as? String == language && $0["kind"] as? String != "asr" }
+                ?? tracks.first { $0["languageCode"] as? String == language } ?? tracks.first
+            if let raw = preferred?["baseUrl"] as? String,var url = URLComponents(string:raw),
+               url.scheme == "https",["www.youtube.com","youtube.com"].contains(url.host ?? ""),
+               url.path == "/api/timedtext",url.user == nil,url.password == nil,url.port == nil {
+                url.queryItems = (url.queryItems ?? []).filter { $0.name != "fmt" } + [.init(name:"fmt",value:"json3")]
+                result.captions = url.url
+            }
+        }
         guard let data = payload["streamingData"] as? ObjectMap else { return result }
         func trusted(_ value:Any?) -> URL? {
             guard let raw = value as? String, let url = URL(string:raw), url.scheme == "https",

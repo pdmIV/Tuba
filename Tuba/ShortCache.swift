@@ -12,7 +12,9 @@ final class ShortCache {
         let page:Task<Page?,Never>
         let source:Task<MediaSource,Error>
         private var asset:AVURLAsset?
+        private var item:AVPlayerItem?
         private var warm:Task<Void,Never>?
+        private var activated = false
 
         init(_ clip:Clip, speculative:Bool) {
             self.speculative = speculative
@@ -29,15 +31,28 @@ final class ShortCache {
             if speculative {
                 warm = Task(priority:.utility) { [weak self,source] in
                     guard let media = try? await source.value, !Task.isCancelled, let self else { return }
-                    _ = try? await self.prepared(media).load(.isPlayable)
+                    let asset = self.prepared(media)
+                    guard (try? await asset.load(.isPlayable)) == true,!Task.isCancelled,!self.activated else { return }
+                    self.item = self.makeItem(asset)
                 }
             }
         }
-        func prepared(_ media:MediaSource) -> AVURLAsset {
+        private func prepared(_ media:MediaSource) -> AVURLAsset {
             if let asset { return asset }
             let value = AVURLAsset(url:media.url)
             asset = value
             return value
+        }
+        private func makeItem(_ asset:AVURLAsset) -> AVPlayerItem {
+            let item = AVPlayerItem(asset:asset)
+            item.preferredForwardBufferDuration = 4
+            return item
+        }
+        func takeItem(_ media:MediaSource) -> AVPlayerItem {
+            activated = true
+            let nextItem = item ?? makeItem(prepared(media))
+            item = nil
+            return nextItem
         }
         func cancel() {
             warm?.cancel()
@@ -62,14 +77,18 @@ final class ShortCache {
 
     func move(_ clips:[Clip],at index:Int) {
         guard enabled,clips.indices.contains(index) else { clear(); return }
-        work?.cancel()
         let nearby = Self.window(clips,at:index)
         let keep = Set(nearby.map(\.id))
         activeID = clips[index].id
         for (id,entry) in entries where !keep.contains(id) || Date().timeIntervalSince(entry.created) > 180 {
             discard(id)
         }
-        adjacent = Array(clips.dropFirst(index + 1).prefix(2))
+        let next = Array(clips.dropFirst(index + 1).prefix(2))
+        if next != adjacent {
+            work?.cancel()
+            work = nil
+            adjacent = next
+        }
     }
 
     func current(_ clip:Clip) -> Entry? {
@@ -81,19 +100,16 @@ final class ShortCache {
     }
 
     func warmNeighbors() {
-        guard enabled,!ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        work?.cancel()
+        guard enabled,!ProcessInfo.processInfo.isLowPowerModeEnabled,work == nil,
+              adjacent.contains(where:{ entries[$0.id] == nil }) else { return }
         work = Task(priority:.utility) { [weak self,adjacent] in
+            do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
+            guard let self,!Task.isCancelled else { return }
             for clip in adjacent {
-                do { try await Task.sleep(for:.milliseconds(180)) } catch { return }
-                guard let self, !Task.isCancelled else { return }
                 guard self.entries[clip.id] == nil else { continue }
-                let entry = Entry(clip,speculative:true)
-                self.entries[clip.id] = entry
-                if (try? await entry.source.value) == nil, self.entries[clip.id] === entry {
-                    self.discard(clip.id)
-                }
+                self.entries[clip.id] = Entry(clip,speculative:true)
             }
+            self.work = nil
         }
     }
 
@@ -101,6 +117,7 @@ final class ShortCache {
 
     func trim() {
         work?.cancel()
+        work = nil
         adjacent = []
         for id in Array(entries.keys) where id != activeID { discard(id) }
     }

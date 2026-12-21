@@ -1,8 +1,12 @@
 import SwiftUI
 
+enum VideoRating: String, Decodable {
+    case like, dislike, none
+}
+
 extension YouTubeAccount {
     struct Ratings: Decodable {
-        struct Item: Decodable { let videoId:String; let rating:String }
+        struct Item: Decodable { let videoId:String; let rating:VideoRating }
         let items:[Item]
     }
     func checkRating(_ id:String) async throws {
@@ -10,7 +14,19 @@ extension YouTubeAccount {
         let data = try await api("videos/getRating",["id":id])
         let rows = try JSONDecoder().decode(Ratings.self,from:data)
         guard let row = rows.items.first(where:{ $0.videoId == id }) else { throw AccountError.invalidResponse }
-        if ratings[id] == nil { ratings[id] = row.rating == "like" }
+        if ratings[id] == nil { ratings[id] = row.rating }
+    }
+
+    func loadDislikes() async {
+        struct Result:Decodable {
+            struct Item:Decodable { let id:String }
+            let items:[Item]
+        }
+        guard let data = try? await api("videos",["part":"id","myRating":"dislike","maxResults":"50","fields":"items(id)"]),
+              let result = try? JSONDecoder().decode(Result.self,from:data) else { return }
+        for row in result.items where ratings[row.id] == nil && !pending.contains("rating:" + row.id) {
+            ratings[row.id] = .dislike
+        }
     }
 
     func checkSubscription(_ id:String) async throws {
@@ -24,13 +40,13 @@ extension YouTubeAccount {
         if memberships[id] == nil { memberships[id] = result.items.first?.id ?? "" }
     }
 
-    func rate(_ clip:Clip,like:Bool) async throws {
+    func rate(_ clip:Clip,rating:VideoRating) async throws {
         guard canWrite else { throw AccountError.upgrade }
         let key = "rating:" + clip.id
         guard pending.insert(key).inserted else { return }
         defer { pending.remove(key) }
-        _ = try await api("videos/rate",["id":clip.id,"rating":like ? "like" : "none"],method:"POST")
-        ratings[clip.id] = like
+        _ = try await api("videos/rate",["id":clip.id,"rating":rating.rawValue],method:"POST")
+        ratings[clip.id] = rating
     }
 
     func subscribe(_ clip:Clip,remove:Bool) async throws {
@@ -59,30 +75,41 @@ extension YouTubeAccount {
 struct RatingButton<Content:View>: View {
     @Environment(YouTubeAccount.self) private var account
     @Environment(Library.self) private var library
+    @Environment(Playback.self) private var player
     let clip:Clip
+    var rating:VideoRating = .like
     @ViewBuilder var label:(Bool) -> Content
     @State private var problem:String?
     var body: some View {
         let remote = account.connected && Clip.valid(clip.id)
-        let liked = remote ? account.ratings[clip.id] == true : library.data.liked.contains { $0.id == clip.id }
+        let current = remote ? account.ratings[clip.id] :
+            (library.data.disliked?.contains(clip.id) == true ? .dislike :
+                (library.data.liked.contains { $0.id == clip.id } ? .like : VideoRating.none))
+        let active = current == rating
         Button {
-            if remote {
-                Task {
-                    do {
-                        try await account.rate(clip,like:!liked)
-                        if !liked && !library.privateMode { library.flow.record(.like,clip:clip) }
+            let next:VideoRating = active ? .none : rating
+            let item = player.current.flatMap { $0.id == clip.id ? $0 : nil } ?? clip
+            let details = player.current?.id == clip.id ? player.related : Page()
+            Task {
+                do {
+                    if remote { try await account.rate(item,rating:next) }
+                    else { library.rate(item,rating:next) }
+                    if !library.privateMode {
+                        if current == .dislike && next != .dislike {
+                            library.flow.edit { $0.home.suppressedVideos?[item.id] = nil }
+                        }
+                        if next != .none {
+                            library.flow.record(next == .like ? .like : .hide,clip:item,
+                                                description:details.description,tags:details.tags)
+                        }
                     }
-                    catch { problem = error.localizedDescription }
-                }
-            } else {
-                library.toggle(clip,in:\.liked)
-                if !liked && !library.privateMode { library.flow.record(.like,clip:clip) }
+                } catch { problem = error.localizedDescription }
             }
-        } label: { label(liked) }
+        } label: { label(active) }
         .disabled(account.pending.contains("rating:" + clip.id))
-        .accessibilityHint(remote ? "Updates your YouTube likes" : "Updates likes on this device")
+        .accessibilityHint(remote ? "Updates your YouTube rating" : "Updates ratings on this device")
         .task(id:clip.id + account.sessionID.uuidString) {
-            if remote { try? await account.checkRating(clip.id) }
+            if remote && rating == .like { try? await account.checkRating(clip.id) }
         }
         .accountProblem($problem)
     }

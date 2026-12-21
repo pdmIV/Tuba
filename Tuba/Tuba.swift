@@ -4,11 +4,13 @@ import AVKit
 @main
 struct TubaApp: App {
     @AppStorage("accentRGB") private var accent = Palette.red
-    @State private var account = YouTubeAccount()
+    @State private var account:YouTubeAccount
     @State private var player: Playback
     @Environment(\.scenePhase) private var scene
     static let testing = ProcessInfo.processInfo.arguments.contains("-fixture") || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     init() {
+        let account = YouTubeAccount()
+        _account = State(initialValue:account)
         let library = Library(ephemeral: Self.testing)
         #if DEBUG && targetEnvironment(simulator)
         if Self.testing && ProcessInfo.processInfo.arguments.contains("-history") {
@@ -16,7 +18,7 @@ struct TubaApp: App {
             library.data.remember(Clip(id:"fixture",title:"Resume me"),at:15,duration:90)
         }
         #endif
-        _player = State(initialValue: Playback(library: library))
+        _player = State(initialValue: Playback(library:library,account:account))
     }
     var body: some Scene {
         WindowGroup {
@@ -29,7 +31,17 @@ struct TubaApp: App {
                     if account.connected && account.channel == nil && !account.busy { await account.refresh() }
                 }
                 .onChange(of: player.library.privateMode) { _, _ in player.historyModeChanged() }
-                .onChange(of: scene) { _, phase in if phase != .active { player.endBoost(); player.savePosition(); player.library.flush(); Task { await player.library.flow.flush() } } }
+                .onChange(of:scene) { _,phase in
+                    if phase == .active {
+                        account.refreshClientID()
+                        account.scheduleHistoryRestore()
+                    } else {
+                        player.endBoost()
+                        player.savePosition()
+                        player.library.flush()
+                        Task { await player.library.flow.flush() }
+                    }
+                }
         }
     }
 }
@@ -56,6 +68,8 @@ struct RootView: View {
     @State private var showHeader = true
     @State private var homeReturn = 0
     @State private var search = false
+    @State private var returnToShortsGallery = false
+    @State private var skipDirectShorts = false
     @AppStorage("directShorts") private var directShorts = false
     @State private var settings = false
     var body: some View {
@@ -73,7 +87,7 @@ struct RootView: View {
                 NavigationStack(path:$homePath) {
                     Browsing(feed:.home,homeReturn:homeReturn,headerVisibility:{ visible in
                         if visible != showHeader { withAnimation(.easeOut(duration:0.18)) { showHeader = visible } }
-                    })
+                    },allowPreviews:tab == 0 && !search && !settings && homePath.isEmpty && p.shortSession == nil)
                         .toolbar(.hidden,for:.navigationBar)
                         .navigationDestination(isPresented:$search) { SearchView() }
                         // Overlay keeps the scroll view's safe area fixed as the header hides.
@@ -92,11 +106,11 @@ struct RootView: View {
             }
             if !hideShorts {
                 Tab("Shorts", systemImage: "rectangle.portrait.on.rectangle.portrait.fill", value: 1) {
-                    NavigationStack { Browsing(feed:.shorts,autoPlayShorts:directShorts && tab == 1).navigationTitle("Shorts") }.modifier(LegacyMiniPlayerInset())
+                    NavigationStack { Browsing(feed:.shorts,autoPlayShorts:directShorts && tab == 1 && !skipDirectShorts).navigationTitle("Shorts") }.modifier(LegacyMiniPlayerInset())
                 }
             }
-            Tab("Following", systemImage: "play.rectangle.on.rectangle.fill", value: 2) {
-                NavigationStack { Following() }.modifier(LegacyMiniPlayerInset())
+            Tab("Music", systemImage: "music.note", value: 2) {
+                NavigationStack { MusicFeed() }.modifier(LegacyMiniPlayerInset())
             }
             Tab("Library", systemImage: "square.stack.fill", value: 3) {
                 NavigationStack { LibraryView(settings: $settings) }.modifier(LegacyMiniPlayerInset())
@@ -112,13 +126,20 @@ struct RootView: View {
                 search = false
                 homePath = NavigationPath()
                 showHeader = true
-                tab = 0
+                tab = returnToShortsGallery && !hideShorts ? 1 : 0
             }
-        }) { session in ShortsPlayer(session:session) }
+            returnToShortsGallery = false
+        }) { session in
+            ShortsPlayer(session:session) {
+                returnToShortsGallery = true
+                skipDirectShorts = true
+            }
+        }
         .sheet(isPresented: $settings) { Preferences() }
         .fullScreenCover(isPresented: $p.expanded) { WatchView() }
         .preferredColorScheme(theme == "Dark" || theme == "OLED Black" ? .dark : theme == "Light" ? .light : nil)
         .onChange(of: hideShorts) { _, hidden in if hidden && tab == 1 { tab = 0 } }
+        .onChange(of:tab) { old,new in if old == 1 && new != 1 { skipDirectShorts = false } }
     }
 }
 

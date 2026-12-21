@@ -21,6 +21,7 @@ struct LibraryData: Codable, Sendable {
     }
     var saved: [Clip] = []
     var liked: [Clip] = []
+    var disliked: Set<String>?
     var follows: [Clip] = []
     var hidden = Set<String>()
     var lists: [String:[Clip]] = [:]
@@ -59,6 +60,7 @@ struct LibraryData: Codable, Sendable {
 @MainActor @Observable
 final class Library {
     let flow:FlowEngine
+    let downloads:VideoDownloads
     private let container: ModelContainer?
     private let shelf: Shelf
     @ObservationIgnored private var pendingSave:Task<Void,Never>?
@@ -69,8 +71,10 @@ final class Library {
     }
     init(ephemeral: Bool = false) {
         flow = FlowEngine(ephemeral:ephemeral)
+        downloads = VideoDownloads(ephemeral:ephemeral)
         do {
-            let container = try ModelContainer(for: Shelf.self, configurations: ModelConfiguration(isStoredInMemoryOnly: ephemeral))
+            let container = try ModelContainer(for:Shelf.self,configurations:ModelConfiguration(
+                isStoredInMemoryOnly:ephemeral,cloudKitDatabase:.none))
             let existing = try container.mainContext.fetch(FetchDescriptor<Shelf>()).first
             let current = existing ?? Shelf()
             if existing == nil { container.mainContext.insert(current) }
@@ -125,6 +129,16 @@ final class Library {
             if key == \LibraryData.saved && !privateMode { flow.record(.save,clip:clip) }
         }
         data[keyPath:key] = items
+    }
+    func rate(_ clip:Clip,rating:VideoRating) {
+        var updated = data
+        updated.liked.removeAll { $0.id == clip.id }
+        var disliked = updated.disliked ?? []
+        disliked.remove(clip.id)
+        if rating == .like { updated.liked.insert(clip,at:0) }
+        if rating == .dislike { disliked.insert(clip.id) }
+        updated.disliked = disliked
+        data = updated
     }
     func clearHistory() {
         flow.reset()

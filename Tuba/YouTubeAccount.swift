@@ -107,6 +107,40 @@ private enum RefreshKey {
     }
 }
 
+private enum OAuthClientKey {
+    // This public configuration can sync. The OAuth grant uses a separate device-only entry.
+    private static var query:[String:Any] {
+        [kSecClass as String:kSecClassGenericPassword,
+         kSecAttrService as String:"io.github.pdmiv.Tuba.YouTubeOAuthClient",
+         kSecAttrAccount as String:Bundle.main.bundleIdentifier ?? "io.github.pdmiv.Tuba",
+         kSecAttrSynchronizable as String:true]
+    }
+
+    static func read() throws -> String? {
+        var fields = query
+        fields[kSecReturnData as String] = true
+        var value:CFTypeRef?
+        let status = SecItemCopyMatching(fields as CFDictionary,&value)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess,let data = value as? Data else { throw AccountError.storage }
+        return String(data:data,encoding:.utf8)
+    }
+
+    static func write(_ client:String) throws {
+        let value = [kSecValueData as String:Data(client.utf8)]
+        let status = SecItemUpdate(query as CFDictionary,value as CFDictionary)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw AccountError.storage }
+        var fields = query
+        fields[kSecValueData as String] = Data(client.utf8)
+        fields[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        let added = SecItemAdd(fields as CFDictionary,nil)
+        if added == errSecDuplicateItem,
+           SecItemUpdate(query as CFDictionary,value as CFDictionary) == errSecSuccess { return }
+        guard added == errSecSuccess else { throw AccountError.storage }
+    }
+}
+
 struct ChannelPage: Decodable, Sendable {
     struct Entry: Decodable, Identifiable, Sendable {
         struct Snippet: Decodable, Sendable {
@@ -135,15 +169,17 @@ final class YouTubeAccount {
         let refresh_token: String?
         let scope: String?
     }
-    private(set) var client = UserDefaults.standard.string(forKey:"iosOAuthClient") ?? ""
+    private(set) var client = ""
     private(set) var connected = false
     private(set) var canWrite = UserDefaults.standard.bool(forKey:"youtubeWriteGrant")
     private(set) var sessionID = UUID()
     @ObservationIgnored var historyRestore:Task<Void,Never>?
+    @ObservationIgnored var historyDate:Date?
+    var historyCloudAvailable:Bool?
     var imported = [WatchRecord]()
     var importedIDs = Set<String>()
     var feedID = UUID()
-    var ratings = [String:Bool]()
+    var ratings = [String:VideoRating]()
     var memberships = [String:String]()
     var pending = Set<String>()
     @ObservationIgnored private var refreshing: Task<Void,Error>?
@@ -169,8 +205,24 @@ final class YouTubeAccount {
     #endif
 
     init() {
+        let defaults = UserDefaults.standard
+        let previous = defaults.string(forKey:"iosOAuthClient") ?? ""
+        let grantClient = defaults.string(forKey:"youtubeGrantClient") ?? previous
+        let synced = try? OAuthClientKey.read()
+        if GoogleAuthorization.valid(grantClient),(try? RefreshKey.read(grantClient)) != nil {
+            client = grantClient
+        } else {
+            client = synced ?? previous
+        }
+        if GoogleAuthorization.valid(previous),synced != nil || (try? OAuthClientKey.write(previous)) != nil {
+            defaults.removeObject(forKey:"iosOAuthClient")
+            if client == grantClient { defaults.set(grantClient,forKey:"youtubeGrantClient") }
+        }
         if !client.isEmpty { connected = (try? RefreshKey.read(client)) != nil }
-        if connected { historyRestore = Task { await restoreImport() } }
+        if connected { scheduleHistoryRestore() }
+    }
+    func refreshClientID() {
+        if !connected && !busy,let value = try? OAuthClientKey.read(),GoogleAuthorization.valid(value) { client = value }
     }
     private func exchange(_ fields:[String:String]) async throws {
         var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/token")!,timeoutInterval:20)
@@ -194,7 +246,11 @@ final class YouTubeAccount {
             guard write,token.refresh_token != nil else { throw AccountError.denied }
         }
         if let value = token.refresh_token { try RefreshKey.write(value,client:client) }
-        if newGrant { resetSession() }
+        if newGrant {
+            if UserDefaults.standard.string(forKey:"legacyHistoryChannel") == nil { Self.removeLegacyImport() }
+            resetSession()
+        }
+        UserDefaults.standard.set(client,forKey:"youtubeGrantClient")
         canWrite = write
         UserDefaults.standard.set(write,forKey:"youtubeWriteGrant")
         access = token.access_token
@@ -209,8 +265,8 @@ final class YouTubeAccount {
         do {
             let auth = try GoogleAuthorization(id.trimmingCharacters(in:.whitespacesAndNewlines))
             guard !connected || client == auth.client else { throw AccountError.setup }
+            try OAuthClientKey.write(auth.client)
             client = auth.client
-            UserDefaults.standard.set(client,forKey:"iosOAuthClient")
             let result = try await authorize(auth.startURL(),auth.scheme)
             let code = try auth.code(from:result)
             try await exchange(["client_id":client,"redirect_uri":auth.redirect,"code":code,
@@ -221,7 +277,14 @@ final class YouTubeAccount {
     }
     private func resetSession() {
         sessionID = UUID()
-        clearImport()
+        UserDefaults.standard.removeObject(forKey:"youtubeHistoryOwner")
+        historyRestore?.cancel()
+        historyRestore = nil
+        historyDate = nil
+        historyCloudAvailable = nil
+        imported = []
+        importedIDs = []
+        feedID = UUID()
         refreshing?.cancel()
         refreshing = nil
         ratings = [:]
@@ -284,7 +347,11 @@ final class YouTubeAccount {
     }
     private func load() async throws {
         channel = try await fetch("channels").items.first
+        UserDefaults.standard.set(channel?.id,forKey:"youtubeHistoryOwner")
+        scheduleHistoryRestore()
+        async let savedRatings:Void = loadDislikes()
         for name in ["subscriptions","playlists"] { try await readPage(name,after:nil) }
+        await savedRatings
     }
     private func readPage(_ name:String, after cursor:String?) async throws {
         let result = try await fetch(name,page:cursor)
@@ -311,9 +378,11 @@ final class YouTubeAccount {
         message = nil
         let revoke = (try? RefreshKey.read(client)) ?? access
         do { try RefreshKey.remove(client) } catch { message = error.localizedDescription }
+        Self.removeLegacyImport()
         resetSession()
         canWrite = false
         UserDefaults.standard.removeObject(forKey:"youtubeWriteGrant")
+        UserDefaults.standard.removeObject(forKey:"youtubeGrantClient")
         connected = false
         access = nil
         expiry = .distantPast

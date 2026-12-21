@@ -9,7 +9,7 @@ final class TubaTests: XCTestCase {
     func testWatchLayoutAndTimes() {
         for width in [320,390,430] {
             let columns = WatchLayout.columns(.large)
-            XCTAssertEqual(columns,5)
+            XCTAssertEqual(columns,6)
             XCTAssertGreaterThanOrEqual((width-32)/columns,44)
         }
         XCTAssertEqual(WatchLayout.columns(.xxxLarge),3)
@@ -272,25 +272,28 @@ final class TubaTests: XCTestCase {
             default: throw AccountError.invalidResponse
             }
         })
-        try await account.rate(video,like:true)
-        XCTAssertEqual(account.ratings[video.id],true)
-        try await account.rate(video,like:false)
-        XCTAssertEqual(account.ratings[video.id],false)
+        try await account.rate(video,rating:.like)
+        XCTAssertEqual(account.ratings[video.id],.like)
+        try await account.rate(video,rating:.dislike)
+        XCTAssertEqual(account.ratings[video.id],.dislike)
+        try await account.rate(video,rating:.none)
+        XCTAssertEqual(account.ratings[video.id],VideoRating.none)
         try await account.subscribe(video,remove:false)
         XCTAssertEqual(account.memberships[video.channelID],"subscription-id")
         try await account.subscribe(video,remove:true)
         XCTAssertTrue(account.subscriptions.isEmpty)
         let reply = try await account.post(video:video.id,parent:"thread",text:"Test reply")
         XCTAssertEqual(reply.id,"posted")
-        XCTAssertEqual(calls.map { $0.httpMethod ?? "" },["POST","POST","POST","DELETE","POST"])
+        XCTAssertEqual(calls.map { $0.httpMethod ?? "" },["POST","POST","POST","POST","DELETE","POST"])
         XCTAssertTrue(calls.allSatisfy { $0.url?.host == "www.googleapis.com" })
         XCTAssertTrue(calls[0].url?.query?.contains("rating=like") == true)
-        XCTAssertTrue(calls[1].url?.query?.contains("rating=none") == true)
-        XCTAssertTrue(calls[3].url?.query?.contains("id=subscription-id") == true)
-        let payload = try JSONSerialization.jsonObject(with:XCTUnwrap(calls[2].httpBody))
+        XCTAssertTrue(calls[1].url?.query?.contains("rating=dislike") == true)
+        XCTAssertTrue(calls[2].url?.query?.contains("rating=none") == true)
+        XCTAssertTrue(calls[4].url?.query?.contains("id=subscription-id") == true)
+        let payload = try JSONSerialization.jsonObject(with:XCTUnwrap(calls[3].httpBody))
         XCTAssertEqual(FeedParser.first("channelId",in:payload) as? String,"UC_abc")
         let denied = YouTubeAccount(testResponse:{ _ in throw AccountError.api(403) })
-        do { try await denied.rate(video,like:true); XCTFail("Failed like saved") }
+        do { try await denied.rate(video,rating:.like); XCTFail("Failed like saved") }
         catch AccountError.api(403) {}
         XCTAssertTrue(denied.pending.isEmpty)
         XCTAssertNil(denied.ratings[video.id])
@@ -329,6 +332,28 @@ final class TubaTests: XCTestCase {
         let page = try FeedParser.parse(data)
         XCTAssertEqual(page.discussion.first?.token,"replies")
         XCTAssertEqual(page.token,"next")
+    }
+
+    func testFeaturedCommentUsesNearbyTimestamp() throws {
+        let top = DiscussionItem(id:"first",author:"Alex",text:"My favorite part was 1:05",likes:5)
+        let later = DiscussionItem(id:"second",author:"Jo",text:"See 1:02:03. Ignore 3:99 and x1:04.",likes:12)
+        let start = DiscussionStart(discussion:DiscussionPage(rows:[top,later]))
+        XCTAssertEqual(later.timestamps.map(\.seconds),[3723])
+        XCTAssertEqual(start.featured(at:300,duration:4000)?.id,top.id)
+        XCTAssertEqual(start.featured(at:3720,duration:4000)?.id,later.id)
+        XCTAssertEqual(DiscussionSort.likes.order([top,later]).map(\.id),[later.id,top.id])
+        XCTAssertTrue(later.linkedText().runs.contains { $0.link?.lastPathComponent == "3723" })
+    }
+
+    func testHomeRecencyIsABoostNotAChronologicalSort() {
+        let now = Date(timeIntervalSince1970:1_800_000_000)
+        let old = Clip(id:"old",title:"Old",published:now.addingTimeInterval(-90 * 86400))
+        let topical = Clip(id:"topic",title:"Topical",published:now.addingTimeInterval(-7 * 86400))
+        let recent = Clip(id:"recent",title:"Recent",published:now.addingTimeInterval(-3600))
+        let soon = Clip(id:"soon",title:"New",published:now.addingTimeInterval(-60))
+        let ranking = HomeRanking(refresh:0)
+        XCTAssertEqual(ranking.order([old,recent],now:now).map(\.id),["recent","old"])
+        XCTAssertEqual(ranking.order([topical,old,recent,soon],now:now).first?.id,"topic")
     }
 
     @MainActor func testRotationRestoresMode() {

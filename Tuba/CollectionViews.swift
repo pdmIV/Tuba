@@ -16,7 +16,7 @@ struct Following: View {
                         HStack {
                             ForEach(store.data.follows, id: \.channelID) { item in
                                 NavigationLink {
-                                    Browsing(feed:.channel(item.channelID),owner:item).navigationTitle(item.channel)
+                                     ChannelView(owner:item)
                                 } label: {
                                     VStack {
                                         Poster(clip:item).frame(width:62,height:62).clipShape(Circle())
@@ -126,20 +126,18 @@ struct LibraryView: View {
                     NavigationLink { ClipList(name:"Queue", clips:$store.data.queue) } label: { Label("Queue",systemImage:"text.line.first.and.arrowtriangle.forward") }
                     NavigationLink { ClipList(name:"Watch Later",clips:$store.data.saved) } label: { Label("Watch Later",systemImage:"bookmark") }
                     NavigationLink { ClipList(name:"Liked",clips:$store.data.liked) } label: { Label("Liked",systemImage:"hand.thumbsup") }
-                    NavigationLink {
-                        ClipList(name:"History",clips: Binding(get:{store.data.history}, set:{ items in
-                            let ids = Set(items.map(\.id))
-                            store.data.position = store.data.position.filter { ids.contains($0.key) }
-                            store.data.progress = store.data.progress.filter { ids.contains($0.key) }
-                            let removed = Set(store.data.history.map(\.id)).subtracting(ids)
-                            store.data.watchedIDs?.subtract(removed)
-                            store.data.history = items
-                        }))
-                    } label: { Label("History",systemImage:"clock.arrow.circlepath") }
+                    NavigationLink { Following() } label: { Label("Following",systemImage:"play.rectangle.on.rectangle") }
+                    NavigationLink { DownloadsView() } label: { Label("Downloads",systemImage:"arrow.down.circle") }
+                    NavigationLink { LibraryHistory() } label: { Label("History",systemImage:"clock.arrow.circlepath") }
                 } header: { Text("On this device") }
                 Section("YouTube") {
                     AccountLink()
                     if account.connected {
+                        if let channel = account.channel {
+                            NavigationLink {
+                                ChannelView(owner:Clip(id:"",title:channel.snippet.title,channel:channel.snippet.title,channelID:channel.id))
+                            } label: { Label("My channel",systemImage:"person.crop.circle") }
+                        }
                         NavigationLink { AccountHistory() } label: { Label("YouTube history",systemImage:"clock.arrow.circlepath") }
                     }
                 }
@@ -163,6 +161,73 @@ struct LibraryView: View {
                     if !key.isEmpty && store.data.lists[key] == nil { store.data.lists[key] = [] }
                 }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || store.data.lists[name] != nil)
             }
+    }
+}
+
+private struct LibraryHistory: View {
+    enum Format:String,CaseIterable { case all = "All", videos = "Videos", shorts = "Shorts" }
+
+    @AppStorage("theme") private var theme = "Dark"
+    @Environment(Library.self) private var library
+    @Environment(YouTubeAccount.self) private var account
+    @State private var format = Format.all
+    @State private var query = ""
+
+    var body:some View {
+        let local = library.data.history.filter(matches)
+        let localIDs = Set(library.data.history.map(\.id))
+        let imported = account.imported.filter { !localIDs.contains($0.id) && matches($0.clip) }
+        List {
+            Group {
+                Picker("Format",selection:$format) {
+                    ForEach(Format.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                if !local.isEmpty {
+                    Section("Watched in Tuba") {
+                        ForEach(local) { clip in
+                            historyRow(clip)
+                                .swipeActions { Button("Remove",role:.destructive) { remove(clip.id) } }
+                        }
+                    }
+                }
+                if !imported.isEmpty {
+                    Section("Google Takeout") {
+                        ForEach(imported) { row in
+                            VStack(alignment:.leading,spacing:6) {
+                                historyRow(row.clip)
+                                Text(row.time.formatted(date:.abbreviated,time:.shortened))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                if local.isEmpty && imported.isEmpty {
+                    ContentUnavailableView("No matching history",systemImage:"clock.arrow.circlepath")
+                }
+            }.listRowBackground(theme == "OLED Black" ? Color.black : nil)
+        }
+        .oledList()
+        .navigationTitle("History")
+        .searchable(text:$query,prompt:"Search watch history")
+    }
+
+    private func matches(_ clip:Clip) -> Bool {
+        (format == .all || clip.short == (format == .shorts)) &&
+            (query.isEmpty || clip.title.localizedCaseInsensitiveContains(query) || clip.channel.localizedCaseInsensitiveContains(query))
+    }
+    private func historyRow(_ clip:Clip) -> some View {
+        VStack(alignment:.leading,spacing:5) {
+            if clip.short { Label("Short",systemImage:"rectangle.portrait").font(.caption).foregroundStyle(.secondary) }
+            VideoCard(clip:clip,compact:true)
+        }
+    }
+    private func remove(_ id:String) {
+        var data = library.data
+        data.history.removeAll { $0.id == id }
+        data.position[id] = nil
+        data.progress[id] = nil
+        data.watchedIDs?.remove(id)
+        library.data = data
     }
 }
 
@@ -244,7 +309,7 @@ struct Preferences: View {
                                 }
                             }
                         }.disabled(store.data.hidden.isEmpty)
-                        Button("Clear watch and search history",role:.destructive) { confirm = true }
+                        Button("Clear local watch and search history",role:.destructive) { confirm = true }
                     } footer: { Text("New means unwatched in Tuba. Clearing history resets these badges. Private mode hides badges and stops saving playback history. YouTube actions still update your account.") }
                     Section("Diagnostics") {
                         Button("Play Apple test stream",systemImage:"waveform") {
@@ -265,7 +330,7 @@ struct Preferences: View {
             }.oledList().navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() } }
                 .onDisappear { if let exportURL { try? FileManager.default.removeItem(at:exportURL) } }
-                .confirmationDialog("Clear history and playback positions?",isPresented:$confirm) {
+                .confirmationDialog("Clear local history and playback positions?",isPresented:$confirm) {
                     Button("Clear history",role:.destructive) {
                         store.clearHistory()
                         if let exportURL { try? FileManager.default.removeItem(at:exportURL) }
@@ -286,7 +351,7 @@ private struct RecommendationSettings:View {
             Section {
                 Toggle("FlowNeuro",isOn:$enabled)
             } footer: {
-                Text("Use Tuba’s on-device adaptation of FlowNeuro on Home and Shorts. It learns from playback, likes, searches and hidden videos. Pausing history suspends learning and ranking.")
+                Text("Use Tuba’s on-device adaptation of FlowNeuro on Home and Shorts. It learns from playback, ratings, searches and hidden videos. Pausing history suspends learning and ranking.")
             }
             if enabled {
                 Section {

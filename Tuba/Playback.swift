@@ -25,6 +25,19 @@ struct MediaSource: Sendable {
             return try media.source(audioOnly:audio)
         }
     }
+    static func download(_ clip:Clip) async throws -> MediaSource {
+        guard Clip.valid(clip.id),clip.live != true else { throw DownloadError.unsupported }
+        let page = Task<Page?,Never> { try? await Catalog.shared.page(.related(clip.id)) }
+        defer { page.cancel() }
+        return try await withTaskCancellationHandler {
+            let source = try await resolve(clip,audio:false,alternate:true,page:page)
+            if !source.adaptive && source.live != true { return source }
+            if let media = await page.value?.media,media.live != true,let url = media.combined {
+                return MediaSource(url:url,title:media.title,label:"MP4",adaptive:false)
+            }
+            throw DownloadError.unsupported
+        } onCancel: { page.cancel() }
+    }
     private static func primary(_ clip: Clip, audio: Bool, alternate: Bool) async throws -> Self {
         #if DEBUG && targetEnvironment(simulator)
         if clip.id == "fixture" || clip.id == "shortA" || clip.id == "shortB" { return try await PlaybackFixture.makeMovie() }
@@ -102,6 +115,7 @@ final class Playback {
     }
 
     let library: Library
+    @ObservationIgnored private weak var account:YouTubeAccount?
     var current: Clip?
     var expanded = false
     var playing = false
@@ -122,6 +136,16 @@ final class Playback {
         didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") }
     }
     var related = Page()
+    var loadingUpNext = false
+    var upNext:[Clip] {
+        related.clips.filter { clip in
+            clip.id != current?.id && suggested(clip)
+        }
+    }
+    private func suggested(_ clip:Clip) -> Bool {
+        !clip.short && !library.data.hidden.contains(clip.id) &&
+            library.data.disliked?.contains(clip.id) != true && account?.ratings[clip.id] != .dislike
+    }
     var speed: Float = 1 {
         didSet { player.defaultRate = isLive ? 1 : speed; if playing { player.rate = player.defaultRate } }
     }
@@ -141,6 +165,7 @@ final class Playback {
     @ObservationIgnored private var request: Task<Void,Never>?
     @ObservationIgnored private var watchPage: Task<Page?,Never>?
     @ObservationIgnored private var details: Task<Void,Never>?
+    @ObservationIgnored private var suggestions: Task<Void,Never>?
     @ObservationIgnored private var artworkRequest:Task<Void,Never>?
     @ObservationIgnored private var itemStatus: NSKeyValueObservation?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -153,8 +178,9 @@ final class Playback {
     @ObservationIgnored private var lesson = FlowWatch()
     @ObservationIgnored private var lastSave = 0.0
 
-    init(library: Library) {
+    init(library: Library,account:YouTubeAccount? = nil) {
         self.library = library
+        self.account = account
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.allowsExternalPlayback = true
         player.actionAtItemEnd = .pause
@@ -189,6 +215,8 @@ final class Playback {
             if !inShorts { watchPage?.cancel() }
             watchPage = nil
             details?.cancel()
+            suggestions?.cancel()
+            loadingUpNext = Clip.valid(clip.id) && !clip.short
             loadSegments(clip.id)
             related = Page()
             artwork = nil
@@ -216,12 +244,14 @@ final class Playback {
             guard let self else { return }
             do {
                 let media:MediaSource
-                var prepared:AVURLAsset?
-                if let cached {
+                var prepared:AVPlayerItem?
+                if let local = library.downloads.file(for:clip.id) {
+                    media = MediaSource(url:local,title:nil,label:"Downloaded MP4",adaptive:false,live:false)
+                } else if let cached {
                     do {
                         let source = try await cached.source.value
                         try Task.checkCancellation()
-                        prepared = cached.prepared(source)
+                        prepared = cached.takeItem(source)
                         media = source
                     } catch {
                         try Task.checkCancellation()
@@ -237,11 +267,12 @@ final class Playback {
                 if let live = media.live { current?.live = live }
                 format = media.label
                 adaptive = media.adaptive
-                let item = AVPlayerItem(asset:prepared ?? AVURLAsset(url:media.url))
+                let item = prepared ?? AVPlayerItem(url:media.url)
                 if inShorts { item.preferredForwardBufferDuration = 4 }
                 observeItem(item, token: token)
                 player.replaceCurrentItem(with: item)
                 applyQuality()
+                if inShorts { shortsCache.warmNeighbors() }
                 if !isLive && start > 0 { item.seek(to: CMTime(seconds: start, preferredTimescale: 600), completionHandler: nil) }
                 resume()
             } catch {
@@ -282,6 +313,49 @@ final class Playback {
                 self?.related = result
                 self?.nowPlaying()
             }
+            guard let self,!Task.isCancelled,self.current?.id == clip.id else { return }
+            if self.loadingUpNext && self.upNext.isEmpty { self.retryUpNext(self.current ?? clip) }
+            else { self.loadingUpNext = false }
+        }
+    }
+    func discussionSource(for id:String) async -> Page {
+        guard current?.id == id else { return Page() }
+        if related.commentsToken != nil { return related }
+        return await watchPage?.value ?? related
+    }
+    func retryUpNext(_ clip:Clip) {
+        suggestions?.cancel()
+        loadingUpNext = true
+        let previous = related
+        suggestions = Task { [weak self] in
+            func usable(_ rows:[Clip]) -> [Clip] {
+                guard let self else { return [] }
+                return rows.filter { $0.id != clip.id && self.suggested($0) }
+            }
+            var rows = [Clip]()
+            if previous.token != nil && !previous.version.isEmpty,
+               let page = try? await Catalog.shared.page(.related(clip.id),after:previous) {
+                rows = usable(page.clips)
+            }
+            if rows.isEmpty,!Task.isCancelled,clip.channelID.hasPrefix("UC"),
+               let page = try? await Catalog.shared.page(.channel(clip.channelID)) {
+                rows = usable(page.clips).map { value in
+                    var item = value
+                    item.channel = clip.channel
+                    item.channelID = clip.channelID
+                    item.creator = page.creator ?? clip.creator
+                    return item
+                }
+            }
+            if rows.isEmpty,!Task.isCancelled {
+                let title = clip.title == "YouTube video" ? "" : clip.title
+                let query = String([clip.channel,title].filter { !$0.isEmpty }.joined(separator:" ").prefix(100))
+                if !query.isEmpty,let page = try? await Catalog.shared.page(.search(query)) { rows = usable(page.clips) }
+            }
+            guard let self,!Task.isCancelled,self.current?.id == clip.id else { return }
+            self.related.clips = Array(rows.prefix(20))
+            self.loadingUpNext = false
+            self.nowPlaying()
         }
     }
     func resume() {
@@ -335,7 +409,7 @@ final class Playback {
         library.data.queue = list
         nowPlaying()
     }
-    var nextClip: Clip? { inShorts ? nil : (library.data.queue.first ?? (autoplay ? related.clips.first { !library.data.hidden.contains($0.id) } : nil)) }
+    var nextClip: Clip? { inShorts ? nil : (library.data.queue.first ?? (autoplay ? upNext.first : nil)) }
     func next() {
         guard let clip = nextClip else { return }
         library.data.queue.removeAll { $0.id == clip.id }
@@ -348,13 +422,14 @@ final class Playback {
 
     private func finishLesson() {
         defer { lesson = FlowWatch() }
-        guard let current, current != .sample, library.flow.enabled, !library.privateMode else { return }
+        guard let current, current != .sample, !library.privateMode else { return }
         if player.currentItem?.status == .readyToPlay {
             lesson.sample(player.currentTime().seconds)
         }
         if !isLive,duration > 0 {
             library.flow.listen(current,fraction:lesson.peak/duration,tags:related.tags)
         }
+        guard library.flow.enabled else { return }
         if !isLive,let event = lesson.signal(duration:duration,short:current.short,interrupted:error != nil || loading) {
             library.flow.record(event,clip:current,description:related.description,tags:related.tags)
         }
@@ -367,7 +442,8 @@ final class Playback {
         picture.stop()
         pause()
         generation = UUID()
-        request?.cancel(); artworkRequest?.cancel(); details?.cancel(); watchPage?.cancel(); watchPage = nil
+        request?.cancel(); artworkRequest?.cancel(); details?.cancel(); suggestions?.cancel(); watchPage?.cancel(); watchPage = nil
+        loadingUpNext = false
         loadSegments(nil)
         itemStatus?.invalidate()
         itemStatus = nil
@@ -488,9 +564,9 @@ final class Playback {
                 if t.isFinite {
                     if self.playing, let clip = self.current, clip != .sample && !self.library.privateMode {
                         if t > 0 && !self.library.data.seen(clip.id) { self.library.data.markSeen(clip.id) }
+                        self.lesson.sample(t)
                         if self.library.flow.enabled {
-                            self.lesson.sample(t)
-                        self.completeShortIfNeeded()
+                            self.completeShortIfNeeded()
                             if !self.lesson.opened && !clip.short {
                                 self.lesson.opened = true
                                 self.library.flow.record(.open,clip:clip,description:self.related.description,tags:self.related.tags)

@@ -155,8 +155,8 @@ extension YouTubeAccount {
         return PersonalFeed.channels(subscriptions:subscriptions,liked:liked)
     }
 
-    func dates(_ clips:[Clip]) async -> [Clip] {
-        let missing = clips.filter { $0.published == nil && $0.live != true && Clip.valid($0.id) && $0.ageLabel.isEmpty }
+    func dates(_ clips:[Clip],includeRelative:Bool = false) async -> [Clip] {
+        let missing = clips.filter { $0.published == nil && $0.live != true && Clip.valid($0.id) && (includeRelative || $0.ageLabel.isEmpty) }
         guard !missing.isEmpty else { return clips }
         var byID = [String:Date]()
         for offset in stride(from:0,to:missing.count,by:50) {

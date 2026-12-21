@@ -22,6 +22,7 @@ struct ClipActions: View {
     let clip: Clip
     var body: some View {
         SaveButton(clip: clip)
+        DownloadButton(clip:clip)
         Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") { p.enqueue(clip, first: true) }
         Button("Add to queue", systemImage: "text.badge.plus") { p.enqueue(clip) }
         if !store.data.lists.isEmpty {
@@ -58,6 +59,8 @@ struct VideoCard: View {
     @AppStorage("progressRGB") private var progressRGB = Palette.red
     let clip: Clip
     var compact = false
+    var preview:HomePreview?
+    var visibility:((Bool) -> Void)?
     @Environment(Playback.self) var p
     @Environment(Library.self) var store
     var body: some View {
@@ -67,6 +70,11 @@ struct VideoCard: View {
             Button { p.play(clip) } label: {
                 Poster(clip: clip)
                     .aspectRatio(16/9, contentMode: .fit)
+                    .overlay {
+                        if let preview,preview.active == clip.id,let player = preview.player {
+                            HomePreviewPicture(preview:preview,player:player)
+                        }
+                    }
                     .overlay(alignment:.topTrailing) { UnwatchedBadge(clip:clip) }
                     .overlay(alignment: .bottomTrailing) {
                         if clip.live == true || !clip.length.isEmpty {
@@ -81,6 +89,17 @@ struct VideoCard: View {
                         }
                     }.clipShape(.rect(cornerRadius: compact ? 10 : 16))
             }.accessibilityLabel("Play " + clip.title).frame(width: compact ? 132 : nil)
+                .onScrollVisibilityChange(threshold:0.75) { visibility?($0) }
+                .overlay(alignment:.bottomLeading) {
+                    if let preview,preview.active == clip.id,preview.player != nil {
+                        Button(preview.muted ? "Unmute preview" : "Mute preview",
+                               systemImage:preview.muted ? "speaker.slash.fill" : "speaker.wave.2.fill") {
+                            preview.muted.toggle()
+                        }.labelStyle(.iconOnly).buttonStyle(.plain)
+                            .foregroundStyle(.white).frame(width:44,height:44)
+                            .background(.black.opacity(0.7),in:Circle()).padding(5)
+                    }
+                }
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     Button { p.play(clip) } label: {
@@ -90,7 +109,7 @@ struct VideoCard: View {
                     if !clip.channel.isEmpty {
                         if !clip.channelID.isEmpty {
                             NavigationLink {
-                                Browsing(feed: .channel(clip.channelID), owner: clip).navigationTitle(clip.channel)
+                                ChannelView(owner:clip)
                             } label: { ChannelIdentity(clip:clip,compact:true) }
                         } else { Text(clip.channel).foregroundStyle(.secondary).lineLimit(1) }
                     }
@@ -148,6 +167,13 @@ struct Browsing: View {
     var homeReturn = 0
     var headerVisibility:((Bool) -> Void)?
     var autoPlayShorts = false
+    var allowPreviews = false
+    var channelHeader:ChannelHeader?
+    var onChannelPage:((Page) -> Void)?
+    @State private var preview = HomePreview()
+    @State private var onScreen = Set<String>()
+    @State private var scrollIdle = true
+    @Environment(\.scenePhase) private var scenePhase
     @State private var scroll = HomeScroll()
     @State private var position = ScrollPosition(idType:String.self)
     @State private var pullUp = false
@@ -158,6 +184,7 @@ struct Browsing: View {
     @State private var message: String?
     @State private var category = "Explore"
     @State private var requestID = UUID()
+    @State private var refreshSeed:UInt64 = 0
     @State private var discoveryTask:Task<[(FlowLane,[Clip])],Never>?
     private let categories = ["Explore","Music","Gaming","Technology","News","Podcasts","Sports","Live"]
     private var topicButtons:[String] {
@@ -184,13 +211,23 @@ struct Browsing: View {
         FeedKey(session:account.sessionID,feed:source,account:forYou ? account.feedID : nil,flow:flowActive,discover:discovery)
     }
     private var history:WatchIndex { WatchIndex(library.data,imported:account.importedIDs) }
+    private var usesRatingFilter:Bool { feed == .home || feed == .shorts }
+    private var previewTarget:Clip? {
+        guard allowPreviews,scrollIdle,scenePhase == .active,p.current == nil,!busy,!TubaApp.testing else { return nil }
+        return visible.first { onScreen.contains($0.id) && !$0.short && $0.live != true && Clip.valid($0.id) }
+    }
     var visible:[Clip] {
         let hidden = library.data.hidden
+        let disliked = library.data.disliked ?? []
+        let ratings = account.ratings
+        let allowed = page.clips.filter {
+            !hidden.contains($0.id) && (!usesRatingFilter || (!disliked.contains($0.id) && ratings[$0.id] != .dislike))
+        }
         guard forYou else {
-            return hidden.isEmpty ? page.clips : page.clips.filter { !hidden.contains($0.id) }
+            return allowed
         }
         let watched = history
-        return page.clips.filter { !hidden.contains($0.id) && !watched.seen($0.id) }
+        return allowed.filter { !watched.seen($0.id) }
     }
     var body: some View {
         let rows = visible
@@ -217,7 +254,7 @@ struct Browsing: View {
                         }
                     }.scrollIndicators(.hidden)
                     let positions = library.data.position
-                    let ongoing = library.data.history.lazy.filter { (positions[$0.id] ?? 0) > 0 }.prefix(8)
+                    let ongoing = library.data.history.lazy.filter { !$0.short && (positions[$0.id] ?? 0) > 0 }.prefix(8)
                     if showContinue && category == "Explore" && !ongoing.isEmpty && !library.privateMode {
                         Text("Continue watching").font(.title3.bold())
                         ScrollView(.horizontal) {
@@ -228,14 +265,20 @@ struct Browsing: View {
                     }
                 }
                 if let notice = window.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                if let owner {
-                    HStack {
-                        ChannelIdentity(clip:owner)
-                        Spacer()
-                        ChannelButton(clip:owner)
+                if let channelHeader { channelHeader }
+                if !page.sections.isEmpty, case .channelHome = feed {
+                    ForEach(page.sections) { section in
+                        let ids = Set(section.clips.map(\.id))
+                        let clips = rows.filter { ids.contains($0.id) }
+                        if !clips.isEmpty || !section.links.isEmpty {
+                            Text(section.title).font(.title3.bold())
+                            ForEach(clips) { VideoCard(clip:$0,compact:true) }
+                            ForEach(section.links) { item in
+                                Link(destination:item.url) { Label(item.title,systemImage:"list.and.film") }
+                            }
+                        }
                     }
-                }
-                if feed == .shorts {
+                } else if feed == .shorts {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 16) {
                         ForEach(rows) { clip in
                             Button { p.shortSession = shortSession(rows,initial:clip.id) } label: {
@@ -256,7 +299,11 @@ struct Browsing: View {
                 } else {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 310), spacing: 18, alignment: .top)], spacing: 22) {
                         ForEach(rows) { clip in
-                            VideoCard(clip:clip).onAppear { impression(clip) }
+                            VideoCard(clip:clip,preview:feed == .home ? preview : nil,visibility:feed == .home ? { shown in
+                                if shown { onScreen.insert(clip.id) } else { onScreen.remove(clip.id) }
+                            } : nil)
+                            .onAppear { impression(clip) }
+                            .onDisappear { if feed == .home { onScreen.remove(clip.id) } }
                         }
                     }
                 }
@@ -269,7 +316,7 @@ struct Browsing: View {
                 }
                 if !busy && (hasReserve || (forYou && !window.channels.isEmpty) || (page.token != nil && !page.version.isEmpty)) {
                     Button("Load more") { Task { await load(more: true) } }.buttonStyle(.glass).frame(maxWidth:.infinity)
-                } else if rows.isEmpty && !busy && message == nil {
+                } else if rows.isEmpty && !page.sections.contains(where:{ !$0.links.isEmpty }) && !busy && message == nil {
                     ContentUnavailableView("No videos", systemImage:"play.rectangle", description: Text("Try a different search or refresh the feed."))
                 }
                 if feed == .home && !rows.isEmpty && !busy {
@@ -298,6 +345,7 @@ struct Browsing: View {
             if let show = scroll.update(y) { headerVisibility?(show) }
         }
         .onScrollPhaseChange { old,new,context in
+            scrollIdle = new == .idle
             // Require a deliberate drag past the end, never momentum alone.
             guard feed == .home, old == .interacting, new == .idle || new == .decelerating, !busy else { return }
             let g = context.geometry
@@ -320,7 +368,10 @@ struct Browsing: View {
             }
         }
         .onChange(of:key) { _,_ in discoveryTask?.cancel() }
-        .onDisappear { discoveryTask?.cancel() }
+        .onChange(of:feed) { _,_ in if channelHeader != nil { position.scrollTo(edge:.top) } }
+        .onChange(of:previewTarget,initial:true) { _,clip in preview.show(clip) }
+        .onDisappear { discoveryTask?.cancel(); preview.stop() }
+        .onAppear { preview.show(previewTarget) }
         .task(id:key) {
             if loadedKey != key || visible.isEmpty { await load() }
         }
@@ -355,9 +406,12 @@ struct Browsing: View {
         let personal = forYou, shorts = source == .shorts
         let known = more ? Set(page.clips.map(\.id)) : []
         let now = Date()
+        let homeRanking = source == .home ? HomeRanking(refresh:more ? 0 : refreshSeed) : nil
         let watched = history, hidden = library.data.hidden
+        let disliked = library.data.disliked ?? [], ratings = account.ratings, filterRatings = usesRatingFilter
         func eligible(_ clip:Clip) -> Bool {
-            !hidden.contains(clip.id) && !known.contains(clip.id) && watched.allows(clip.id,personal:personal)
+            !hidden.contains(clip.id) && (!filterRatings || (!disliked.contains(clip.id) && ratings[clip.id] != .dislike)) &&
+                !known.contains(clip.id) && watched.allows(clip.id,personal:personal)
         }
         guard flowActive && library.flow.enabled else {
             let items = input.filter(eligible)
@@ -365,11 +419,12 @@ struct Browsing: View {
                 let mixed = await Task.detached { music.mix(items,surface:.quick,now:now) }.value
                 return FlowResult(page:FlowPage(clips:mixed))
             }
-            return FlowResult(page:FlowPage(clips:items))
+            return FlowResult(page:FlowPage(clips:homeRanking?.order(items,now:now) ?? items))
         }
         let request = key
         let snapshot = library.flow.state, session = library.flow.session
-        let continuing = showContinue && !shorts ? Set(library.data.position.filter { $0.value > 0 }.keys) : []
+        let continuing = showContinue && !shorts ?
+            Set(library.data.history.filter { !$0.short && (library.data.position[$0.id] ?? 0) > 0 }.map(\.id)) : []
         let previous = page.clips, depth = more ? (window.recommendation?.depth ?? 0)+1 : 0
         let subscribed = Set(library.data.follows.map(\.channelID))
             .union(account.subscriptions.compactMap { $0.snippet.resourceId?.channelId })
@@ -401,7 +456,8 @@ struct Browsing: View {
             let batches = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             guard !task.isCancelled,key == request else { return FlowResult(page:FlowPage()) }
             var searches = plan.queries.filter { !$0.isEmpty && $0.count <= 100 }.makeIterator()
-            for (lane,clips) in batches {
+            for (lane,items) in batches {
+                let clips = shorts && lane == .related ? await Catalog.shared.recentShorts(items,now:now) : items
                 let query = lane == .discovery ? searches.next() : nil
                 if shorts,let query,clips.count >= 5 {
                     let fresh = clips.filter { clip in
@@ -426,7 +482,7 @@ struct Browsing: View {
         let ranked = await Task.detached(priority:.userInitiated) { [candidates,origins,subjects,graph] in
             snapshot.assemble(candidates,origins:origins,isShort:shorts,subscribed:subscribed,
                 progress:snapshot.home.progress ?? [:],session:session,previous:previous,more:more,now:now,
-                continuing:continuing,subjects:subjects,reserve:reserve,suppressed:suppressed,graph:graph)
+                 continuing:continuing,subjects:subjects,reserve:reserve,suppressed:suppressed,graph:graph,homeRanking:homeRanking)
         }.value
         return FlowResult(page:ranked,plan:plan,shorts:shorts,depth:depth)
     }
@@ -437,6 +493,7 @@ struct Browsing: View {
         let request = requested.feed
         let personal = requested.account != nil
         if more && (busy || loadedKey != requested) { return }
+        if !more { refreshSeed = loadedKey == requested ? UInt64.random(in:1...UInt64.max) : 0 }
         #if DEBUG
         let started = ContinuousClock.now
         let stage = more ? "next page" : (loadedKey == requested ? "refresh" : "initial")
@@ -464,7 +521,10 @@ struct Browsing: View {
             // A video may have started playing while the network request was in flight.
             let watched = history
             let hidden = library.data.hidden
-            result.page.clips.removeAll { hidden.contains($0.id) || !watched.allows($0.id,personal:personal) }
+            result.page.clips.removeAll {
+                hidden.contains($0.id) || !watched.allows($0.id,personal:personal) ||
+                    (usesRatingFilter && (library.data.disliked?.contains($0.id) == true || account.ratings[$0.id] == .dislike))
+            }
             let hasRows = !visible.isEmpty
             guard window.commit(result,more:more,hasVisibleRows:hasRows) else {
                 message = "No new videos found. Your current feed is still available."
@@ -472,6 +532,7 @@ struct Browsing: View {
             }
             if flowActive,let recommendation = result.recommendation { library.flow.commit(recommendation) }
             loadedKey = requested
+            if !more { onChannelPage?(result.page) }
             #if DEBUG
             if request == .home && !result.page.clips.isEmpty && !library.privateMode {
                 print("Home \(stage) data ready after \(started.duration(to:.now))")
@@ -503,6 +564,7 @@ struct Browsing: View {
 
         let pagingHome = more && request == .home && flowActive && library.flow.enabled
         var notice = more ? window.notice : nil
+        var remainingShortChannels = [FeedChannel]()
         if more,hasReserve,let last = window.recommendation,let pager = last.page.reserve {
             let exhausted = window.channels.isEmpty && (page.token == nil || page.version.isEmpty)
             let lane:FlowLane = personal && !window.channels.isEmpty ? .subscriptions : .explore
@@ -543,20 +605,24 @@ struct Browsing: View {
                 let watched = history
                 let hidden = library.data.hidden
                 let fresh = clips.filter { !known.contains($0.id) && !hidden.contains($0.id) && !watched.seen($0.id) }
-                batch += notice == nil && !library.privateMode ? await account.dates(fresh) : fresh
+                let dated = notice == nil && !library.privateMode ? await account.dates(fresh,includeRelative:request == .shorts) : fresh
+                batch += request == .shorts ? await Catalog.shared.recentShorts(dated) : dated
                 if pagingHome {
                     if FlowPagination(cards:batch.count,attempt:attempt,failed:false).step != .retry { break }
-                } else if !batch.isEmpty { break }
+                } else if request == .shorts ? batch.count >= 8 : !batch.isEmpty { break }
             }
             try Task.checkCancellation()
             let ordered = PersonalFeed.rank(batch,watched:history,hidden:library.data.hidden)
             let recommendation = await ranked(ordered,more:more)
             let rankedBatch = recommendation.page.clips
-            if !rankedBatch.isEmpty || more || !seeds.isEmpty {
+            if !rankedBatch.isEmpty || more || (!seeds.isEmpty && request != .shorts) {
                 if rankedBatch.isEmpty && !seeds.isEmpty { notice = "No unseen uploads here. Load more channels below." }
                 else if notice?.hasPrefix("No unseen uploads") == true { notice = nil }
-                return FeedWindow(page:Page(clips:rankedBatch),channels:seeds,notice:notice,recommendation:recommendation)
+                var result = more ? page : Page()
+                result.clips = rankedBatch
+                return FeedWindow(page:result,channels:seeds,notice:notice,recommendation:recommendation,fromReserve:more)
             }
+            if request == .shorts { remainingShortChannels = seeds }
             notice = notice ?? "No unseen uploads from subscriptions or liked channels. Showing Explore."
         }
         var result:Page
@@ -596,12 +662,16 @@ struct Browsing: View {
         let recommendation = await ranked(result.clips,more:more)
         result.clips = recommendation.page.clips
         if let owner {
+            let featured = request == .channelHome(owner.channelID)
             for index in result.clips.indices {
-                result.clips[index].channelID = owner.channelID
-                result.clips[index].channel = owner.channel
+                if !featured || result.clips[index].channelID == owner.channelID {
+                    result.clips[index].channelID = owner.channelID
+                    result.clips[index].channel = owner.channel
+                    result.clips[index].creator = result.creator ?? owner.creator
+                }
             }
         }
-        return FeedWindow(page:result,notice:notice,recommendation:recommendation)
+        return FeedWindow(page:result,channels:remainingShortChannels,notice:notice,recommendation:recommendation)
     }
 }
 

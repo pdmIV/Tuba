@@ -84,7 +84,7 @@ final class TubaUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Local movie"].exists)
         XCTAssertFalse(app.buttons["Queue 0"].exists)
         let more = app.buttons["More"].firstMatch
-        for name in ["Like","Comments","Share","Save","More"] {
+        for name in ["Like","Dislike","Comments","Share","Save","More"] {
             let action = app.buttons[name].firstMatch
             XCTAssertTrue(action.isHittable,name)
             XCTAssertGreaterThanOrEqual(action.frame.width,44)
@@ -166,10 +166,15 @@ final class TubaUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[changed],timeout:8),.completed)
         XCTAssertEqual(app.staticTexts.matching(identifier:"short-title").count,1)
         XCTAssertFalse(app.buttons["Close Shorts"].exists)
-        XCTAssertFalse(app.buttons["Fit video"].exists)
+        app.buttons["Fit video"].tap()
+        XCTAssertTrue(app.buttons["Fill screen"].exists)
         app.swipeDown()
         let back = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == 'First Short'"),object:title)
         XCTAssertEqual(XCTWaiter.wait(for:[back],timeout:8),.completed)
+        app.buttons["Shorts gallery"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout:8))
+        first.tap()
+        XCTAssertTrue(title.waitForExistence(timeout:8))
         app.buttons["shorts-home"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Play The art of sound"].firstMatch.waitForExistence(timeout:8))
     }

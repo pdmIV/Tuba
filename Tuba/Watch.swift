@@ -3,12 +3,16 @@ import SwiftUI
 struct WatchView: View {
     @Environment(Playback.self) private var p
     @Environment(Library.self) private var library
+    @Environment(YouTubeAccount.self) private var account
     @Environment(\.openURL) private var openURL
 
     @State private var web = false
     @State private var details = false
     @State private var queue = false
     @State private var comments = false
+    @State private var discussion:DiscussionStart?
+    @State private var discussionKey:String?
+    @State private var focusComment:String?
     @State private var playlists = false
 
     var body: some View {
@@ -42,7 +46,10 @@ struct WatchView: View {
                 .persistentSystemOverlays(fullScreen ? .hidden : .automatic)
                 .toolbar(.hidden,for:.navigationBar)
                 .sheet(isPresented:$web) { WebSheet(clip:clip,seconds:p.isLive ? 0 : Int(p.elapsed)) }
-                .sheet(isPresented:$comments) { CommentsView(clip:clip,source:p.related).id(clip.id) }
+                .sheet(isPresented:$comments) {
+                    CommentsView(clip:clip,source:p.related,initial:discussionKey == commentKey(clip) ? discussion : nil,
+                                 focusID:focusComment).id(clip.id)
+                }
                 .sheet(isPresented:$details) { VideoDetails(clip:clip) }
                 .sheet(isPresented:$playlists) { PlaylistPicker(clip:clip) }
                 .sheet(isPresented:$queue) {
@@ -81,22 +88,43 @@ struct WatchView: View {
                 if !clip.channel.isEmpty { channel(clip) }
                 if clip != .sample { actions(clip) }
                 else { Button("Close player",systemImage:"xmark") { p.close() } }
+                if discussionKey == commentKey(clip),let discussion {
+                    FeaturedComment(discussion:discussion) { id in
+                        focusComment = id
+                        comments = true
+                    }
+                }
                 if let date = p.sleepUntil {
                     Label("Pausing at \(date.formatted(date:.omitted,time:.shortened))",systemImage:"moon.zzz")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                if library.downloads.waiting.contains(where:{ $0.id == clip.id }) {
+                    ProgressView("Downloading…").font(.caption)
                 }
                 Divider()
                 UpNext(queue:$queue)
             }.padding(.horizontal,16).padding(.vertical,12)
         }.id(clip.id)
+            .task(id:commentKey(clip)) {
+                guard Clip.valid(clip.id),!clip.short else { return }
+                let key = commentKey(clip)
+                let source = await p.discussionSource(for:clip.id)
+                guard !Task.isCancelled else { return }
+                let result = try? await DiscussionStart.load(clip:clip,source:source,account:account)
+                guard !Task.isCancelled else { return }
+                discussion = result
+                discussionKey = key
+            }
     }
+
+    private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString }
 
     private func channel(_ clip:Clip) -> some View {
         HStack(spacing:10) {
             if clip.channelID.isEmpty { Text(clip.channel).font(.subheadline.bold()).lineLimit(2) }
             else {
                 NavigationLink {
-                    Browsing(feed:.channel(clip.channelID),owner:clip).navigationTitle(clip.channel)
+                     ChannelView(owner:clip)
                 } label: {
                     ChannelIdentity(clip:clip)
                         .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
@@ -114,7 +142,10 @@ struct WatchView: View {
             RatingButton(clip:clip) { liked in
                 action(liked ? "Liked" : "Like",liked ? "hand.thumbsup.fill" : "hand.thumbsup",active:liked)
             }
-            Button { comments = true } label: { action("Comments","bubble.left") }
+            RatingButton(clip:clip,rating:.dislike) { disliked in
+                action(disliked ? "Disliked" : "Dislike",disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown",active:disliked)
+            }
+            Button { focusComment = nil; comments = true } label: { action("Comments","bubble.left") }
             ShareLink(item:clip.link) { action("Share","square.and.arrow.up") }
             Button { library.toggle(clip,in:\.saved) } label: {
                 action(saved ? "Saved" : "Save",saved ? "bookmark.fill" : "bookmark",active:saved)
@@ -125,6 +156,7 @@ struct WatchView: View {
                 Button("Play next",systemImage:"text.line.first.and.arrowtriangle.forward") { p.enqueue(clip,first:true) }
                 Button("Add to queue",systemImage:"text.badge.plus") { p.enqueue(clip) }
                 playlistButton
+                DownloadButton(clip:clip)
                 Divider()
                 Button("Web player",systemImage:"globe") { p.pause(); web = true }
                 Button("Open in YouTube",systemImage:"arrow.up.right") {
@@ -151,10 +183,40 @@ struct WatchView: View {
     }
 }
 
+private struct FeaturedComment: View {
+    @Environment(Playback.self) private var playback
+    let discussion:DiscussionStart
+    let open:(String) -> Void
+
+    var body:some View {
+        if let row = discussion.featured(at:playback.elapsed,duration:playback.duration) {
+            VStack(alignment:.leading,spacing:7) {
+                Button { open(row.id) } label: {
+                    HStack {
+                        Text("Top comment").font(.subheadline.bold())
+                        Spacer()
+                        Image(systemName:"chevron.right").font(.caption)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Text(row.author).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(row.linkedText(thread:true)).font(.callout).lineLimit(3)
+                    .environment(\.openURL,OpenURLAction { url in
+                        if url.host == "thread" { open(row.id); return .handled }
+                        if url.host == "time",let seconds = Double(url.lastPathComponent) {
+                            playback.seek(seconds)
+                            return .handled
+                        }
+                        return .discarded
+                    })
+            }.padding(12).background(.quaternary, in:.rect(cornerRadius:14))
+        }
+    }
+}
+
 enum WatchLayout {
     static func columns(_ size:DynamicTypeSize) -> Int {
         if size.isAccessibilitySize { return size >= .accessibility3 ? 1 : 2 }
-        return size > .large ? 3 : 5
+        return size > .large ? 3 : 6
     }
 }
 
@@ -185,8 +247,15 @@ private struct UpNext: View {
                     .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).multilineTextAlignment(.leading)
             }
         }
-        ForEach(p.related.clips.filter { !library.data.hidden.contains($0.id) && $0.id != items.first?.id }) {
+        ForEach(p.upNext.filter { $0.id != items.first?.id }) {
             VideoCard(clip:$0,compact:true)
+        }
+        if p.upNext.isEmpty {
+            if p.loadingUpNext { ProgressView().frame(maxWidth:.infinity) }
+            else if let clip = p.current, Clip.valid(clip.id) {
+                Button("Retry suggestions",systemImage:"arrow.clockwise") { p.retryUpNext(clip) }
+                    .font(.subheadline).buttonStyle(.glass)
+            }
         }
     }
 }

@@ -9,20 +9,22 @@ struct ShortSession: Identifiable {
     var more:(@MainActor () async -> [Clip])? = nil
 }
 
-private struct ShortSurface: UIViewRepresentable {
+struct VideoSurface: UIViewRepresentable {
     let player: AVPlayer
+    var fill = false
+    var opaque = true
     final class Surface: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var video: AVPlayerLayer { layer as! AVPlayerLayer }
     }
     func makeUIView(context: Context) -> Surface {
         let view = Surface()
-        view.backgroundColor = .black
+        view.backgroundColor = opaque ? .black : .clear
         view.clipsToBounds = true
         return view
     }
     func updateUIView(_ view: Surface, context: Context) {
-        view.video.videoGravity = .resizeAspectFill
+        view.video.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         if view.video.player !== player { view.video.player = player }
     }
     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.video.player = nil }
@@ -30,6 +32,7 @@ private struct ShortSurface: UIViewRepresentable {
 
 struct ShortsPlayer: View {
     let session: ShortSession
+    let openGallery:() -> Void
     @State private var clips:[Clip]
     @State private var fetching = false
     @State private var retry = false
@@ -37,13 +40,15 @@ struct ShortsPlayer: View {
     @State private var discussion: Clip?
     @State private var webClip: Clip?
     @State private var started = false
+    @State private var immersive = true
     @Environment(Playback.self) private var p
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(session: ShortSession) {
+    init(session: ShortSession,openGallery:@escaping () -> Void) {
         self.session = session
+        self.openGallery = openGallery
         _clips = State(initialValue:session.clips)
         _index = State(initialValue:session.clips.firstIndex { $0.id == session.initial } ?? 0)
     }
@@ -54,8 +59,9 @@ struct ShortsPlayer: View {
                 let clip = clips[index]
                 // One clipped layer spans the entire display. No neighboring player
                 // or poster is rendered, including during bounce and rotation.
-                ShortSurface(player:p.player)
-                    .ignoresSafeArea()
+                VideoSurface(player:p.player,fill:immersive)
+                    .padding(immersive ? .init() : EdgeInsets(top:32,leading:18,bottom:66,trailing:18))
+                    .ignoresSafeArea(edges:immersive ? .all : [])
                     .overlay {
                         if p.loading || p.current?.id != clip.id {
                             Color.black.ignoresSafeArea()
@@ -100,6 +106,9 @@ struct ShortsPlayer: View {
                             RatingButton(clip:clip) { liked in
                                 Label(liked ? "Unlike" : "Like",systemImage:liked ? "hand.thumbsup.fill" : "hand.thumbsup")
                             }.id(clip.id)
+                            RatingButton(clip:clip,rating:.dislike) { disliked in
+                                Label(disliked ? "Remove dislike" : "Dislike",systemImage:disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                            }.id(clip.id)
                             Button("Comments",systemImage:"bubble.left") { discussion = clip }
                             SaveButton(clip:clip)
                             ShareLink(item:clip.link)
@@ -109,14 +118,30 @@ struct ShortsPlayer: View {
                         Button("Try loading more") { Task { await loadMore() } }.buttonStyle(.glass)
                     }
                     ShortProgress().padding(.horizontal,14)
-                    Button { dismiss() } label: {
-                        Label("Home",systemImage:"house.fill").font(.subheadline.weight(.semibold))
-                            .frame(minWidth:78,minHeight:30)
-                    }.buttonStyle(.glass).accessibilityIdentifier("shorts-home")
+                    HStack {
+                        Button { dismiss() } label: {
+                            Label("Home",systemImage:"house.fill").font(.subheadline.weight(.semibold))
+                                .frame(minWidth:78,minHeight:30)
+                        }.accessibilityIdentifier("shorts-home")
+                        Button(immersive ? "Fit video" : "Fill screen",
+                               systemImage:immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+                            immersive.toggle()
+                        }.labelStyle(.iconOnly).frame(minWidth:44,minHeight:44)
+                    }.buttonStyle(.glass)
                 }
             }
         }
-        .foregroundStyle(.white).preferredColorScheme(.dark).statusBarHidden(true)
+        .overlay(alignment:.topLeading) {
+            Button {
+                openGallery()
+                dismiss()
+            } label: {
+                Image(systemName:"chevron.left").font(.caption.weight(.semibold))
+                    .padding(7).background(.black.opacity(0.38),in:Circle())
+                    .frame(width:44,height:44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Shorts gallery")
+        }
+        .foregroundStyle(.white).preferredColorScheme(.dark).statusBarHidden(immersive)
         .onAppear {
             guard !started, clips.indices.contains(index) else { return }
             started = true
@@ -147,7 +172,10 @@ struct ShortsPlayer: View {
         let fresh = items.filter { ids.insert($0.id).inserted }
         clips += fresh
         retry = fresh.isEmpty
-        if !fresh.isEmpty { p.shortsCache.move(clips,at:index) }
+        if !fresh.isEmpty {
+            p.shortsCache.move(clips,at:index)
+            if p.player.currentItem?.status == .readyToPlay { p.shortsCache.warmNeighbors() }
+        }
     }
 
     private func advance(_ delta:Int) {

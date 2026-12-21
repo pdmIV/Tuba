@@ -6,6 +6,110 @@ struct DiscussionItem: Identifiable, Sendable {
     let text:String
     var replies = 0
     var token:String?
+    var likes:Int?
+    var dislikes:Int?
+    var published:Date?
+    let timestamps:[CommentTimestamp]
+
+    init(id:String,author:String,text:String,replies:Int = 0,token:String? = nil,likes:Int? = nil,
+         dislikes:Int? = nil,published:Date? = nil) {
+        self.id = id
+        self.author = author
+        self.text = text
+        self.replies = replies
+        self.token = token
+        self.likes = likes
+        self.dislikes = dislikes
+        self.published = published
+        timestamps = CommentTimestamp.matches(text)
+    }
+
+    func linkedText(thread:Bool = false) -> AttributedString {
+        var result = AttributedString()
+        var start = text.startIndex
+        for stamp in timestamps {
+            result += fragment(text[start..<stamp.range.lowerBound],thread:thread)
+            var link = AttributedString(String(text[stamp.range]))
+            link.link = URL(string:"tuba-comment://time/\(stamp.seconds)")
+            result += link
+            start = stamp.range.upperBound
+        }
+        result += fragment(text[start...],thread:thread)
+        return result
+    }
+    private func fragment(_ text:Substring,thread:Bool) -> AttributedString {
+        var value = AttributedString(String(text))
+        if thread {
+            value.link = URL(string:"tuba-comment://thread")
+            value.foregroundColor = .primary
+        }
+        return value
+    }
+}
+
+struct CommentTimestamp: Sendable {
+    let range:Range<String.Index>
+    let seconds:Int
+    private static let pattern = try! NSRegularExpression(pattern:#"(?<![\w:])(?:[0-9]{1,3}:)?[0-9]{1,3}:[0-5][0-9](?![\w:])"#)
+    static func matches(_ text:String) -> [Self] {
+        pattern.matches(in:text,range:NSRange(text.startIndex...,in:text)).compactMap { match in
+            guard let range = Range(match.range,in:text) else { return nil }
+            let parts = text[range].split(separator:":").compactMap { Int($0) }
+            guard parts.count != 3 || parts[1] < 60 else { return nil }
+            return Self(range:range,seconds:parts.reduce(0) { $0 * 60 + $1 })
+        }
+    }
+}
+
+enum DiscussionSort:String,CaseIterable {
+    case relevance = "Relevance", likes = "Likes", recent = "Recency"
+
+    func order(_ items:[DiscussionItem]) -> [DiscussionItem] {
+        switch self {
+        case .relevance: items
+        case .likes: items.sorted { ($0.likes ?? -1) > ($1.likes ?? -1) }
+        case .recent: items.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
+        }
+    }
+}
+
+struct DiscussionStart: Sendable {
+    let discussion:DiscussionPage
+    var page:Page?
+    var usePublic = false
+
+    @MainActor static func load(clip:Clip,source:Page,account:YouTubeAccount,sort:DiscussionSort = .relevance) async throws -> Self {
+        if TubaApp.testing && !Clip.valid(clip.id) {
+            return Self(discussion:DiscussionPage(rows:[DiscussionItem(id:"thread",author:"Tuba",text:"First comment",replies:1,token:"fixture")]))
+        }
+        if account.connected {
+            do {
+                return Self(discussion:try await account.discussion(video:clip.id,parent:nil,cursor:nil,sort:sort))
+            } catch AccountError.disabled { throw AccountError.disabled }
+            catch { try Task.checkCancellation() }
+        }
+        var base = source
+        if base.commentsToken == nil { base = try await Catalog.shared.page(.related(clip.id)) }
+        let next = try await Catalog.shared.page(.related(clip.id),after:base,comments:true)
+        if sort == .recent,let token = next.newestCommentsToken,next.commentsToken != token {
+            var sorted = next
+            sorted.commentsToken = token
+            if let result = try? await Catalog.shared.page(.related(clip.id),after:sorted,comments:true),!result.discussion.isEmpty {
+                return Self(discussion:DiscussionPage(rows:result.discussion,next:result.commentsToken),page:result,usePublic:true)
+            }
+        }
+        return Self(discussion:DiscussionPage(rows:next.discussion,next:next.commentsToken),page:next,usePublic:true)
+    }
+
+    func featured(at seconds:Double,duration:Double) -> DiscussionItem? {
+        let nearby = discussion.rows.enumerated().prefix(24).compactMap { index,row -> (DiscussionItem,Double)? in
+            let gap = row.timestamps.lazy.filter { duration <= 0 || Double($0.seconds) <= duration }
+                .map { abs(Double($0.seconds) - seconds) }.min() ?? .infinity
+            guard gap <= 20 else { return nil }
+            return (row,gap + Double(index) * 0.6)
+        }
+        return nearby.min { $0.1 < $1.1 }?.0 ?? discussion.rows.first
+    }
 }
 
 struct DiscussionPage: Sendable {
@@ -17,12 +121,16 @@ struct DiscussionPage: Sendable {
             let authorDisplayName:String?
             let textDisplay:String?
             let textOriginal:String?
+            let likeCount:Int?
+            let dislikeCount:Int?
+            let publishedAt:String?
         }
         let id:String
         let snippet:Snippet
         var row:DiscussionItem {
             DiscussionItem(id:id,author:snippet.authorDisplayName ?? "YouTube",
-                           text:snippet.textOriginal ?? snippet.textDisplay ?? "")
+                           text:snippet.textOriginal ?? snippet.textDisplay ?? "",likes:snippet.likeCount,
+                           dislikes:snippet.dislikeCount,published:snippet.publishedAt.flatMap(Clip.publication))
         }
     }
     private struct Thread:Decodable {
@@ -58,10 +166,10 @@ struct DiscussionPage: Sendable {
 }
 
 extension YouTubeAccount {
-    func discussion(video:String,parent:String?,cursor:String?) async throws -> DiscussionPage {
+    func discussion(video:String,parent:String?,cursor:String?,sort:DiscussionSort = .relevance) async throws -> DiscussionPage {
         var fields = ["part":"snippet","textFormat":"plainText","maxResults":"30"]
         if let parent { fields["parentId"] = parent }
-        else { fields["videoId"] = video; fields["order"] = "relevance" }
+        else { fields["videoId"] = video; fields["order"] = sort == .recent ? "time" : "relevance" }
         fields["pageToken"] = cursor
         let data = try await api(parent == nil ? "commentThreads" : "comments",fields)
         return try DiscussionPage.parse(data,replies:parent != nil)
@@ -82,6 +190,8 @@ struct CommentsView: View {
     @AppStorage("theme") private var rowTheme = "Dark"
     let clip:Clip
     let source:Page
+    var initial:DiscussionStart?
+    var focusID:String?
     @Environment(YouTubeAccount.self) private var account
     @Environment(\.dismiss) private var dismiss
     @State private var rows:[DiscussionItem] = []
@@ -94,35 +204,49 @@ struct CommentsView: View {
     @State private var posting = false
     @State private var disabled = false
     @State private var usePublic = false
+    @State private var started = false
+    @State private var sort = DiscussionSort.relevance
     @State private var posted:[String:[DiscussionItem]] = [:]
     @State private var postError:String?
     @FocusState private var focused:Bool
 
     var body: some View {
         NavigationStack {
-            List {
-                Group {
-                    if usePublic {
-                        Text("Showing public comments. YouTube account actions are temporarily unavailable.").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    ForEach(rows) { item in
-                        ThreadView(clip:clip,item:item,base:page ?? source,usePublic:usePublic,posted:posted[item.id] ?? []) {
-                            target = item
-                            focused = true
-                        }.disabled(posting)
-                    }
-                    if busy { ProgressView() }
-                    else if let problem {
-                        Text(problem).foregroundStyle(.secondary)
-                        if !disabled { Button("Try again") { Task { await load() } } }
-                    } else if cursor != nil {
-                        Button("More comments") { Task { await load() } }
-                    } else if rows.isEmpty { Text("No comments yet").foregroundStyle(.secondary) }
-                    Link("View conversation in YouTube",destination:clip.link)
-                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            ScrollViewReader { reader in
+                List {
+                    Group {
+                        Picker("Sort comments",selection:$sort) {
+                            ForEach(DiscussionSort.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).disabled(busy || posting)
+                        if sort == .likes {
+                            Text("Sorted by likes among loaded comments.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if usePublic && account.connected {
+                            Text("Showing public comments. YouTube account actions are temporarily unavailable.").font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(sort.order(rows)) { item in
+                            ThreadView(clip:clip,item:item,base:page ?? source,usePublic:usePublic,posted:posted[item.id] ?? []) {
+                                target = item
+                                focused = true
+                            }.disabled(posting).id(item.id)
+                        }
+                        if busy { ProgressView() }
+                        else if let problem {
+                            Text(problem).foregroundStyle(.secondary)
+                            if !disabled { Button("Try again") { Task { await load() } } }
+                        } else if cursor != nil {
+                            Button("More comments") { Task { await load() } }
+                        } else if rows.isEmpty { Text("No comments yet").foregroundStyle(.secondary) }
+                        Link("View conversation in YouTube",destination:clip.link)
+                    }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                }
+                .onChange(of:rows.count) { old,_ in
+                    if old == 0,sort == .relevance,let focusID { reader.scrollTo(focusID,anchor:.top) }
+                }
+                .oledList()
+                .scrollDismissesKeyboard(.interactively)
             }
-            .oledList()
-            .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge:.bottom) {
                 if account.connected && !disabled && !usePublic {
                     if account.canWrite { composer }
@@ -131,7 +255,18 @@ struct CommentsView: View {
             }
             .navigationTitle("Comments").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.disabled(posting) }
-            .task { if rows.isEmpty { await load() } }
+            .task(id:sort == .recent) {
+                cursor = nil
+                rows = []
+                page = nil
+                started = false
+                usePublic = false
+                if sort != .recent,let initial {
+                    apply(initial)
+                    rows = initial.discussion.rows
+                    cursor = initial.discussion.next
+                } else { await load() }
+            }
             .accountProblem($postError)
         }
         .interactiveDismissDisabled(posting)
@@ -183,18 +318,21 @@ struct CommentsView: View {
         defer { busy = false }
         do {
             let result:DiscussionPage
-            if TubaApp.testing && !Clip.valid(clip.id) {
-                result = DiscussionPage(rows:[DiscussionItem(id:"thread",author:"Tuba",text:"First comment",replies:1,token:"fixture")])
-            } else if account.connected && !usePublic {
-                result = try await account.discussion(video:clip.id,parent:nil,cursor:cursor)
+            if !started {
+                let first = try await DiscussionStart.load(clip:clip,source:source,account:account,sort:sort)
+                try Task.checkCancellation()
+                apply(first)
+                result = first.discussion
+            } else if !usePublic {
+                result = try await account.discussion(video:clip.id,parent:nil,cursor:cursor,sort:sort)
             } else {
-                var base = page ?? source
-                if base.commentsToken == nil { base = try await Catalog.shared.page(.related(clip.id)) }
-                guard base.commentsToken != nil else { throw CatalogError.noResults }
+                guard let base = page,base.commentsToken != nil else { return }
                 let next = try await Catalog.shared.page(.related(clip.id),after:base,comments:true)
+                try Task.checkCancellation()
                 page = next
                 result = DiscussionPage(rows:next.discussion,next:next.commentsToken)
             }
+            try Task.checkCancellation()
             var seen = Set(rows.map(\.id))
             rows += result.rows.filter { seen.insert($0.id).inserted }
             cursor = cursor == result.next ? nil : result.next
@@ -202,14 +340,14 @@ struct CommentsView: View {
             disabled = true
             problem = AccountError.disabled.localizedDescription
         } catch {
-            if account.connected && !usePublic && rows.isEmpty && !Task.isCancelled {
-                usePublic = true
-                busy = false
-                await load()
-            } else {
-                problem = account.connected && !usePublic ? error.localizedDescription : "Comments unavailable. Try opening YouTube."
-            }
+            if !Task.isCancelled { problem = "Comments unavailable. Try opening YouTube." }
         }
+    }
+
+    private func apply(_ start:DiscussionStart) {
+        started = true
+        page = start.page
+        usePublic = start.usePublic
     }
 }
 
@@ -221,6 +359,8 @@ private struct ThreadView: View {
     let posted:[DiscussionItem]
     let reply:() -> Void
     @Environment(YouTubeAccount.self) private var account
+    @Environment(Playback.self) private var playback
+    @Environment(\.dismiss) private var dismiss
     @State private var expanded = false
     @State private var rows:[DiscussionItem] = []
     @State private var cursor:String?
@@ -265,7 +405,20 @@ private struct ThreadView: View {
     private func comment(_ row:DiscussionItem) -> some View {
         VStack(alignment:.leading,spacing:4) {
             Text(row.author).font(.caption.bold()).foregroundStyle(.secondary)
-            Text(row.text).font(.callout).textSelection(.enabled)
+            Text(row.linkedText()).font(.callout)
+                .environment(\.openURL,OpenURLAction { url in
+                    guard url.scheme == "tuba-comment",url.host == "time",
+                          let seconds = Double(url.lastPathComponent),playback.current?.id == clip.id else { return .discarded }
+                    playback.seek(seconds)
+                    dismiss()
+                    return .handled
+                })
+            HStack(spacing:14) {
+                Label(row.likes?.formatted() ?? "—",systemImage:"hand.thumbsup")
+                    .accessibilityLabel(row.likes.map { "\($0) likes" } ?? "Like count unavailable")
+                Label(row.dislikes?.formatted() ?? "—",systemImage:"hand.thumbsdown")
+                    .accessibilityLabel(row.dislikes.map { "\($0) dislikes" } ?? "Dislike count unavailable")
+            }.font(.caption).foregroundStyle(.secondary)
         }
     }
     private func load() async {

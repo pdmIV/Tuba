@@ -43,10 +43,12 @@ enum Takeout {
         catch is DecodingError { throw Failure.invalidJSON }
         let precise = Date.ISO8601FormatStyle(includingFractionalSeconds:true)
         var newest = [String:WatchRecord]()
+        var shorts = Set<String>()
         for case let entry? in entries {
             guard let raw = entry.titleUrl,let link = VideoLink(raw),let stamp = entry.time,
                   let date = (try? precise.parse(stamp)) ?? Clip.publication(stamp) else { continue }
             var clip = link.clip
+            if clip.short { shorts.insert(clip.id) }
             if let old = newest[clip.id],old.time >= date { continue }
             if var title = entry.title {
                 if title.hasPrefix("Watched ") { title.removeFirst(8) }
@@ -60,12 +62,19 @@ enum Takeout {
             newest[clip.id] = WatchRecord(clip:clip,time:date)
         }
         guard !newest.isEmpty else { throw Failure.empty }
-        return newest.values.sorted { $0.time > $1.time }
+        return newest.values.map { record in
+            var clip = record.clip
+            clip.short = shorts.contains(clip.id)
+            return WatchRecord(clip:clip,time:record.time)
+        }.sorted { $0.time > $1.time }
     }
     static func read(_ url:URL) throws -> [WatchRecord] {
+        try parse(bytes(url))
+    }
+    static func bytes(_ url:URL) throws -> Data {
         let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
         guard size < 100_000_000 else { throw Failure.large }
-        return try parse(Data(contentsOf:url,options:.mappedIfSafe))
+        return try Data(contentsOf:url,options:.mappedIfSafe)
     }
     static func store(_ rows:[WatchRecord],target:URL) throws {
         let dir = target.deletingLastPathComponent()
@@ -79,49 +88,183 @@ enum Takeout {
     }
 }
 
+private actor TakeoutSync {
+    static let shared = TakeoutSync()
+    struct Snapshot:Sendable {
+        let rows:[WatchRecord]
+        let ids:Set<String>
+        let date:Date
+    }
+    struct Result:Sendable {
+        var snapshot:Snapshot?
+        var cloudAvailable = false
+        var downloading = false
+    }
+
+    func replace(_ file:URL?,channel:String) throws -> Result {
+        let data = try file.map(Takeout.bytes) ?? Data()
+        let rows = try file == nil ? [] : Takeout.parse(data)
+        try Task.checkCancellation()
+        let local = Self.local(channel)
+        let stamp = Date()
+        try Self.save(data,to:local,date:stamp,local:true)
+        return try latest(channel:channel,since:nil,known:Self.snapshot(rows,at:Self.date(local) ?? stamp))
+    }
+
+    func latest(channel:String,since:Date?,known:Snapshot? = nil) throws -> Result {
+        let local = Self.local(channel)
+        var current = Self.date(local)
+        var result = Result(snapshot:known)
+        let folder = Self.cloudFolder()
+        defer { if folder?.scoped == true { folder?.url.stopAccessingSecurityScopedResource() } }
+        if let folder {
+            let cloud = folder.url.appending(path:"watch-history-\(channel).json")
+            do {
+                try FileManager.default.createDirectory(at:cloud.deletingLastPathComponent(),withIntermediateDirectories:true)
+                let flags = try? cloud.resourceValues(forKeys:[.ubiquitousItemDownloadingStatusKey])
+                if let status = flags?.ubiquitousItemDownloadingStatus,status != .current {
+                    try FileManager.default.startDownloadingUbiquitousItem(at:cloud)
+                    result.downloading = true
+                } else {
+                    var coordinationError:NSError?
+                    var fileError:(any Error)?
+                    NSFileCoordinator(filePresenter:nil).coordinate(writingItemAt:cloud,options:.forReplacing,error:&coordinationError) { url in
+                        do {
+                            let remote = Self.date(url)
+                            if let remote,current.map({ remote > $0 }) ?? true {
+                                let bytes = try Takeout.bytes(url)
+                                let rows = try bytes.isEmpty ? [] : Takeout.parse(bytes)
+                                try Self.save(bytes,to:local,date:remote,local:true)
+                                if since != remote { result.snapshot = Self.snapshot(rows,at:remote) }
+                                current = remote
+                            } else if let stamp = current,remote.map({ stamp > $0 }) ?? true {
+                                try Self.save(Takeout.bytes(local),to:url,date:stamp,local:false)
+                            }
+                        } catch { fileError = error }
+                    }
+                    if let error = coordinationError { throw error }
+                    if let error = fileError { throw error }
+                    result.cloudAvailable = true
+                }
+            } catch { result.cloudAvailable = false }
+        }
+        if result.snapshot == nil,let current,current != since {
+            let bytes = try Takeout.bytes(local)
+            result.snapshot = Self.snapshot(try bytes.isEmpty ? [] : Takeout.parse(bytes),at:current)
+        }
+        return result
+    }
+
+    private static func snapshot(_ rows:[WatchRecord],at date:Date) -> Snapshot {
+        Snapshot(rows:rows,ids:Set(rows.map(\.id)),date:date)
+    }
+    private static func cloudFolder() -> (url:URL,scoped:Bool)? {
+        let defaults = UserDefaults.standard
+        if let bookmark = defaults.data(forKey:"takeoutCloudFolder") {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData:bookmark,options:[.withoutUI],
+                                  relativeTo:nil,bookmarkDataIsStale:&stale),url.startAccessingSecurityScopedResource() {
+                if stale,let new = try? url.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil) {
+                    defaults.set(new,forKey:"takeoutCloudFolder")
+                }
+                return (url,true)
+            }
+        }
+        return FileManager.default.url(forUbiquityContainerIdentifier:nil).map { ($0.appending(path:"WatchHistory"),false) }
+    }
+    private static func local(_ channel:String) -> URL {
+        URL.applicationSupportDirectory.appending(path:"Takeout").appending(path:"watch-history-\(channel).json")
+    }
+    private static func date(_ url:URL) -> Date? {
+        try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate
+    }
+    private static func save(_ data:Data,to url:URL,date:Date,local:Bool) throws {
+        if local { try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true) }
+        try data.write(to:url,options:local ? [.atomic,.completeFileProtection] : [.atomic])
+        try FileManager.default.setAttributes([.modificationDate:date],ofItemAtPath:url.path)
+        if local {
+            var location = url
+            var flags = URLResourceValues()
+            flags.isExcludedFromBackup = true
+            try location.setResourceValues(flags)
+        }
+    }
+}
+
 extension YouTubeAccount {
-    private static var importLocation:URL? {
+    private static var legacyImport:URL? {
         guard let key = UserDefaults.standard.string(forKey:"historySnapshot"),let uuid = UUID(uuidString:key) else { return nil }
         return URL.applicationSupportDirectory.appending(path:uuid.uuidString + ".json")
     }
-    func restoreImport() async {
-        guard connected,let target = Self.importLocation else { return }
+    private var historyChannel:String? {
+        guard connected,let id = channel?.id ?? UserDefaults.standard.string(forKey:"youtubeHistoryOwner"),
+              id.range(of:"^UC[A-Za-z0-9_-]{22}$",options:.regularExpression) != nil else { return nil }
+        return id
+    }
+    func scheduleHistoryRestore() {
+        guard let channel = historyChannel,historyRestore == nil,!pending.contains("history") else { return }
         let session = sessionID
-        let snapshot = await Task.detached(priority:.utility) { () -> ([WatchRecord],Set<String>)? in
-            guard let rows = try? JSONDecoder().decode([WatchRecord].self,from:Data(contentsOf:target)) else { return nil }
-            return (rows,Set(rows.map(\.id)))
-        }.value
-        guard session == sessionID,target == Self.importLocation,let snapshot else { return }
-        importedIDs = snapshot.1
-        imported = snapshot.0
+        historyRestore = Task {
+            defer { if session == sessionID && !Task.isCancelled { historyRestore = nil } }
+            for attempt in 0..<6 {
+                guard let result = try? await TakeoutSync.shared.latest(channel:channel,since:historyDate),
+                      !Task.isCancelled,session == sessionID else { return }
+                acceptHistory(result)
+                let legacyOwner = UserDefaults.standard.string(forKey:"legacyHistoryChannel")
+                if historyDate == nil,imported.isEmpty,(legacyOwner == nil || legacyOwner == channel),let target = Self.legacyImport {
+                    let rows = await Task.detached(priority:.utility) {
+                        try? JSONDecoder().decode([WatchRecord].self,from:Data(contentsOf:target))
+                    }.value
+                    guard !Task.isCancelled,session == sessionID else { return }
+                    if let rows {
+                        UserDefaults.standard.set(channel,forKey:"legacyHistoryChannel")
+                        imported = rows
+                        importedIDs = Set(rows.map(\.id))
+                        feedID = UUID()
+                    }
+                }
+                guard result.downloading,attempt < 5 else { return }
+                do { try await Task.sleep(for:.seconds(1)) } catch { return }
+            }
+        }
     }
-    func clearImport() {
-        if let target = Self.importLocation { try? FileManager.default.removeItem(at:target) }
+
+    static func removeLegacyImport() {
+        if let target = legacyImport { try? FileManager.default.removeItem(at:target) }
         UserDefaults.standard.removeObject(forKey:"historySnapshot")
-        importedIDs = []
-        imported = []
-        feedID = UUID()
+        UserDefaults.standard.removeObject(forKey:"legacyHistoryChannel")
     }
-    func importHistory(_ url:URL) async throws {
-        guard connected, pending.insert("history").inserted else { throw AccountError.session }
+    func chooseHistoryFolder(_ folder:URL) throws {
+        guard folder.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+        defer { folder.stopAccessingSecurityScopedResource() }
+        let bookmark = try folder.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
+        UserDefaults.standard.set(bookmark,forKey:"takeoutCloudFolder")
+        historyRestore?.cancel()
+        historyRestore = nil
+        scheduleHistoryRestore()
+    }
+    func importHistory(_ url:URL?) async throws {
+        guard let channel = historyChannel,pending.insert("history").inserted else { throw AccountError.session }
         defer { pending.remove("history") }
         let session = sessionID
-        let uuid = UUID().uuidString
-        let target = URL.applicationSupportDirectory.appending(path:uuid + ".json")
-        do {
-            let (rows,ids) = try await Task.detached(priority:.userInitiated) {
-                let records = try Takeout.read(url)
-                try Takeout.store(records,target:target)
-                return (records,Set(records.map(\.id)))
-            }.value
-            guard connected,session == sessionID else { throw AccountError.session }
-            clearImport()
-            UserDefaults.standard.set(uuid,forKey:"historySnapshot")
-            importedIDs = ids
-            imported = rows
-        } catch {
-            try? FileManager.default.removeItem(at:target)
-            throw error
+        historyRestore?.cancel()
+        historyRestore = nil
+        let result = try await TakeoutSync.shared.replace(url,channel:channel)
+        guard session == sessionID else { throw AccountError.session }
+        Self.removeLegacyImport()
+        acceptHistory(result)
+        if result.downloading {
+            pending.remove("history")
+            scheduleHistoryRestore()
+        }
+    }
+    private func acceptHistory(_ result:TakeoutSync.Result) {
+        historyCloudAvailable = result.cloudAvailable
+        if let snapshot = result.snapshot {
+            historyDate = snapshot.date
+            importedIDs = snapshot.ids
+            imported = snapshot.rows
+            feedID = UUID()
         }
     }
 }
@@ -130,6 +273,7 @@ struct AccountHistory:View {
     @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(YouTubeAccount.self) private var account
     @State private var picking = false
+    @State private var pickingFolder = false
     @State private var confirm = false
     @State private var problem:String?
     @State private var search = ""
@@ -159,10 +303,16 @@ struct AccountHistory:View {
                         }
                     }
                     if let problem {
-                        Text("Import failed: \(problem)").font(.footnote).foregroundStyle(.orange)
+                        Text(problem).font(.footnote).foregroundStyle(.orange)
                     }
+                    if account.historyCloudAvailable == false {
+                        Label("iCloud Drive unavailable. History is saved on this device.",systemImage:"icloud.slash")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("Choose iCloud Drive folder",systemImage:"folder") { pickingFolder = true }
+                        .disabled(account.pending.contains("history"))
                 } footer: {
-                    Text("YouTube does not share live watch history with Tuba. This device saves the latest watch per video from the file you choose. Matched videos lose their New badge and are excluded from For You. The copy stays out of library exports and is removed on disconnect.")
+                    Text("Tuba keeps the latest Takeout JSON for this YouTube channel in iCloud Drive when available, and a copy on this device. Matched videos are excluded from For You. The snapshot stays out of library exports.")
                 }
                 if !account.imported.isEmpty {
                     Section("Imported · \(account.imported.count) videos") {
@@ -179,13 +329,20 @@ struct AccountHistory:View {
         .oledList()
         .navigationTitle("YouTube history")
         .searchable(text:$search,prompt:"Search imported videos")
+        .task { account.scheduleHistoryRestore() }
         .sheet(isPresented:$picking) {
             HistoryFilePicker(onPick:importSelection)
         }
-        .confirmationDialog("Remove this device’s copy? YouTube history will stay intact.",isPresented:$confirm) {
+        .fileImporter(isPresented:$pickingFolder,allowedContentTypes:[.folder]) { selection in
+            do { try account.chooseHistoryFolder(try selection.get()); problem = nil }
+            catch { problem = error.localizedDescription }
+        }
+        .confirmationDialog("Remove the Takeout snapshot from Tuba and iCloud?",isPresented:$confirm) {
             Button("Remove copy",role:.destructive) {
-                account.clearImport()
-                problem = nil
+                Task {
+                    do { try await account.importHistory(nil); problem = nil }
+                    catch { problem = error.localizedDescription }
+                }
             }
         }
     }
