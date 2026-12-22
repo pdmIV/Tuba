@@ -14,6 +14,12 @@ struct CaptionCue: Decodable, Sendable {
         return URLSession(configuration:config)
     }()
 
+    fileprivate static func raw(_ request:URLRequest) async throws -> (Data,URLResponse) {
+        let result = try await network.data(for:request)
+        try Task.checkCancellation()
+        return result
+    }
+
     var text:String {
         segs?.map(\.utf8).joined().trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
     }
@@ -24,9 +30,10 @@ struct CaptionCue: Decodable, Sendable {
 
     static func download(_ source:URLRequest) async throws -> [Self] {
         var request = source
-        request.setValue(Catalog.userAgent,forHTTPHeaderField:"User-Agent")
-        let (data,response) = try await network.data(for:request)
-        try Task.checkCancellation()
+        if request.value(forHTTPHeaderField:"User-Agent") == nil {
+            request.setValue(Catalog.userAgent,forHTTPHeaderField:"User-Agent")
+        }
+        let (data,response) = try await raw(request)
         guard let http = response as? HTTPURLResponse,http.statusCode == 200 else {
             throw TranscriptError.captionHTTP((response as? HTTPURLResponse)?.statusCode ?? 0)
         }
@@ -71,7 +78,104 @@ struct CaptionCue: Decodable, Sendable {
 }
 
 struct VideoTranscript: Sendable {
+    private struct PlayerClient: Sendable {
+        let name:String
+        let version:String
+        let id:String
+        let userAgent:String
+        let deviceModel:String?
+    }
+
+    // Mobile InnerTube player responses expose timedtext URLs without the web
+    // watch page's exp=xpe requirement, and avoid the gated web get_transcript call.
+    private static let playerClients:[PlayerClient] = [
+        PlayerClient(name:"IOS",version:"20.10.4",id:"5",
+                     userAgent:"com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                     deviceModel:"iPhone16,2"),
+        PlayerClient(name:"ANDROID",version:"20.10.38",id:"3",
+                     userAgent:"com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+                     deviceModel:nil)
+    ]
+
     let text:String
+
+    static func loadFromPlayer(
+        id:String,
+        transport:@Sendable (URLRequest) async throws -> (Data,URLResponse) = CaptionCue.raw
+    ) async throws -> Self {
+        guard Clip.valid(id) else { throw TranscriptError.watchPage }
+        var failure:TranscriptError = .noCaptions
+        let playerURL = URL(string:"https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!
+        for client in playerClients {
+            try Task.checkCancellation()
+            var info:[String:String] = ["clientName":client.name,"clientVersion":client.version,"hl":"en"]
+            if let deviceModel = client.deviceModel { info["deviceModel"] = deviceModel }
+            var request = URLRequest(url:playerURL)
+            request.httpMethod = "POST"
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.setValue(client.userAgent,forHTTPHeaderField:"User-Agent")
+            request.setValue(client.id,forHTTPHeaderField:"X-YouTube-Client-Name")
+            request.setValue(client.version,forHTTPHeaderField:"X-YouTube-Client-Version")
+            request.httpBody = try JSONSerialization.data(withJSONObject:["context":["client":info],"videoId":id] as ObjectMap)
+            let media:PublicMedia
+            do {
+                let (data,response) = try await transport(request)
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse,http.statusCode == 200 else {
+                    failure = .captionHTTP((response as? HTTPURLResponse)?.statusCode ?? 0)
+                    continue
+                }
+                guard data.count <= 4_000_000,
+                      let root = try? JSONSerialization.jsonObject(with:data) as? ObjectMap,
+                      let parsed = PublicMedia.parse(payload:root,id:id) else {
+                    failure = .captionFormat
+                    continue
+                }
+                guard parsed.status == "OK" else {
+                    failure = .watchPage
+                    continue
+                }
+                if parsed.live == true { throw TranscriptError.noCaptions }
+                media = parsed
+            } catch let error as TranscriptError {
+                throw error
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failure = .captionNetwork
+                continue
+            }
+            if media.captionTracks.isEmpty {
+                failure = .noCaptions
+                continue
+            }
+            for track in media.captionTracks {
+                try Task.checkCancellation()
+                var captionRequest = URLRequest(url:track)
+                captionRequest.setValue(client.userAgent,forHTTPHeaderField:"User-Agent")
+                captionRequest.setValue("https://www.youtube.com/watch?v=\(id)",forHTTPHeaderField:"Referer")
+                do {
+                    let (data,response) = try await transport(captionRequest)
+                    try Task.checkCancellation()
+                    guard let http = response as? HTTPURLResponse,http.statusCode == 200 else {
+                        failure = .captionHTTP((response as? HTTPURLResponse)?.statusCode ?? 0)
+                        continue
+                    }
+                    let cues = try CaptionCue.decode(data)
+                    if let transcript = Self(cues:cues) { return transcript }
+                    failure = .emptyCaptions
+                } catch let error as TranscriptError {
+                    failure = error
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    failure = .captionNetwork
+                }
+            }
+        }
+        try Task.checkCancellation()
+        throw failure
+    }
 
     static func load(id:String,page:Page,
                      fetch:@Sendable (URLRequest) async throws -> [CaptionCue] = CaptionCue.download) async throws -> Self {

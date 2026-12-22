@@ -229,6 +229,12 @@ enum FlowExchange {
             obj["artistAffinity"] = m.artists.mapValues { a -> [String:Any] in
                 ["plays":a.plays,"score":a.score,"lastPlayed":ms(a.lastPlayed),"liked":a.liked,"display":a.display]
             }
+            if let seeds = m.seedTracks,!seeds.isEmpty {
+                obj["seedTracks"] = seeds.map { track in
+                    ["title":track.title,"artist":track.artist,"plays":track.plays,
+                     "lastPlayed":track.lastPlayed.map(ms) ?? 0] as [String:Any]
+                }
+            }
             obj["trackMeta"] = m.tracks.mapValues {
                 ["title":$0.title,"artist":$0.channel,"artistKey":$0.artistKey,"thumbnail":m.thumbnails?[$0.id] ?? $0.thumbnail?.absoluteString ?? ""]
             }
@@ -284,6 +290,8 @@ enum FlowExchange {
         var seenArtists,blockedArtists:Set<String>?
         var lastRotationDecay:Int64?
         var dislikedArtists:[String:Int64]?
+        struct SeedTrack:Decodable { var title,artist:String; var plays:Int?; var lastPlayed:Int64? }
+        var seedTracks:[SeedTrack]?
     }
     static func read(_ data:Data,_ kind:Kind) throws -> FlowState {
         guard data.count <= 16*1024*1024 else { throw FlowArchive.Failure.invalid }
@@ -373,6 +381,12 @@ enum FlowExchange {
             m.blocked = v.blockedArtists ?? []
             m.dislikes = (v.dislikedArtists ?? [:]).mapValues(date)
             m.lastDecay = v.lastRotationDecay.map(date)
+            if let seeds = v.seedTracks,!seeds.isEmpty {
+                m.seedTracks = Array(seeds.prefix(200).map {
+                    FlowMusic.SeedTrack(title:$0.title,artist:$0.artist,plays:max(0,min(1_000_000,$0.plays ?? 0)),
+                                        lastPlayed:$0.lastPlayed.flatMap { $0 > 0 ? date($0) : nil })
+                })
+            }
             state.music = m
         }
         return try state.checked()

@@ -5,12 +5,14 @@ import AVKit
 struct TubaApp: App {
     @AppStorage("accentRGB") private var accent = Palette.red
     @State private var account:YouTubeAccount
+    @State private var spotify:SpotifyAccount
     @State private var player: Playback
     @Environment(\.scenePhase) private var scene
     static let testing = ProcessInfo.processInfo.arguments.contains("-fixture") || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     init() {
         let account = YouTubeAccount()
         _account = State(initialValue:account)
+        _spotify = State(initialValue:SpotifyAccount(ephemeral: Self.testing))
         let library = Library(ephemeral: Self.testing)
         #if DEBUG && targetEnvironment(simulator)
         if Self.testing && ProcessInfo.processInfo.arguments.contains("-history") {
@@ -26,6 +28,7 @@ struct TubaApp: App {
                 .environment(player)
                 .environment(player.library)
                 .environment(account)
+                .environment(spotify)
                 .tint(Palette.color(accent))
                 .task(id:account.sessionID) {
                     if account.connected && account.channel == nil && !account.busy { await account.refresh() }
@@ -34,6 +37,7 @@ struct TubaApp: App {
                 .onChange(of:scene) { _,phase in
                     if phase == .active {
                         account.refreshClientID()
+                        spotify.refreshClientID()
                         account.scheduleHistoryRestore()
                     } else {
                         player.endBoost()

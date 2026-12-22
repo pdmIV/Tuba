@@ -31,6 +31,13 @@ extension Clip {
     }
 }
 
+struct SpotifyPlayEvent: Sendable {
+    let artist:String
+    let track:String
+    let playedAt:Date
+    let msPlayed:Int?
+}
+
 struct FlowMusic:Codable,Sendable {
     struct Artist:Codable,Sendable {
         var display = ""
@@ -39,6 +46,14 @@ struct FlowMusic:Codable,Sendable {
         var liked = false
         var lastPlayed = Date.distantPast
     }
+    struct SeedTrack:Codable,Hashable,Sendable {
+        var title:String
+        var artist:String
+        var plays:Int
+        var lastPlayed:Date?
+        var artistKey:String { artist.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() }
+        var query:String { artist.isEmpty ? title : "\(artist) - \(title)" }
+    }
     var artists:[String:Artist] = [:]
     var rotation:[String:Double] = [:]
     var genreAffinity:[String:Double] = [:]
@@ -46,6 +61,7 @@ struct FlowMusic:Codable,Sendable {
     var genres:[String:String]?
     var history:[String:[Date]] = [:]
     var tracks:[String:Clip] = [:]
+    var seedTracks:[SeedTrack]?
     var graph:[String:Double] = [:]
     var related:[String:[String]]?
     var backfilled:Bool?
@@ -196,6 +212,133 @@ struct FlowMusic:Codable,Sendable {
         rotation[id] = nil
         artists[id]?.liked = false
         artists[id]?.score = 0
+    }
+
+    private func resolvedArtistKey(for rawName:String) -> String {
+        let lower = rawName.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return "" }
+        if artists[lower] != nil { return lower }
+        if let match = artists.first(where:{ entry in
+            var display = entry.value.display.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            if display.hasSuffix(" - topic") { display = String(display.dropLast(8)) }
+            return display == lower
+        }) {
+            return match.key
+        }
+        return lower
+    }
+
+    mutating func mergeSpotifyArtists(_ entries:[(name:String,weight:Double,lastPlayed:Date?)],now:Date = Date()) {
+        for entry in entries {
+            let clean = entry.name.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            let key = resolvedArtistKey(for:clean)
+            guard !key.isEmpty,!blocked.contains(key) else { continue }
+            var artist = artists[key,default:Artist()]
+            if artist.display.isEmpty { artist.display = clean }
+            let w = min(0.95,max(0.1,entry.weight))
+            artist.score = max(artist.score,w)
+            if let date = entry.lastPlayed,date > artist.lastPlayed { artist.lastPlayed = date }
+            if w >= 0.4 { seen.insert(key) }
+            artists[key] = artist
+        }
+        if artists.count > 600 {
+            artists = Dictionary(uniqueKeysWithValues:artists.sorted { $0.value.score > $1.value.score }.prefix(500).map { ($0.key,$0.value) })
+        }
+        if seen.count > 3000 { seen = Set(seen.sorted().suffix(2500)) }
+    }
+
+    @discardableResult
+    mutating func mergeSpotifyPlays(_ events:[SpotifyPlayEvent],now:Date = Date()) -> (plays:Int,artists:Int,tracks:Int) {
+        let valid = events.filter { event in
+            let artist = event.artist.trimmingCharacters(in:.whitespacesAndNewlines)
+            let track = event.track.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !artist.isEmpty,!track.isEmpty else { return false }
+            if let ms = event.msPlayed,ms < 30_000 { return false }
+            return event.playedAt.timeIntervalSince1970 > 0
+        }.sorted { $0.playedAt < $1.playedAt }
+        guard !valid.isEmpty else { return (0,0,0) }
+
+        var aggregated = Dictionary(uniqueKeysWithValues:(seedTracks ?? []).map { item in
+            ("\(item.artistKey)\t\(item.title.lowercased())",item)
+        })
+        var touchedArtists = Set<String>()
+        var touchedTracks = Set<String>()
+        var priorKey:String?
+        var priorDate:Date?
+
+        for event in valid {
+            let artistName = event.artist.trimmingCharacters(in:.whitespacesAndNewlines)
+            let trackName = event.track.trimmingCharacters(in:.whitespacesAndNewlines)
+            let key = resolvedArtistKey(for:artistName)
+            guard !key.isEmpty,!blocked.contains(key) else { continue }
+            var artist = artists[key,default:Artist()]
+            if artist.display.isEmpty { artist.display = artistName }
+            artist.plays += 1
+            let ageDays = max(0,now.timeIntervalSince(event.playedAt)/86400)
+            let boost = ageDays <= 30 ? 0.10 : ageDays <= 180 ? 0.06 : 0.03
+            artist.score = min(0.95,max(artist.score,0.20) + (0.95 - max(artist.score,0.20)) * boost)
+            if event.playedAt > artist.lastPlayed { artist.lastPlayed = event.playedAt }
+            artists[key] = artist
+            seen.insert(key)
+            touchedArtists.insert(key)
+            plays += 1
+
+            let recency = pow(0.85,ageDays)
+            if recency >= 0.02 {
+                rotation[key] = min(1.0,rotation[key,default:0] + 0.35 * recency)
+            }
+            if let prev = priorKey,prev != key,let prevDate,
+               event.playedAt.timeIntervalSince(prevDate) < 1800,
+               event.playedAt >= prevDate {
+                graph[pair(key,prev),default:0] += 1
+            }
+            priorKey = key
+            priorDate = event.playedAt
+
+            let trackID = "\(artistName.lowercased())\t\(trackName.lowercased())"
+            touchedTracks.insert(trackID)
+            var seed = aggregated[trackID] ?? SeedTrack(title:trackName,artist:artistName,plays:0,lastPlayed:nil)
+            seed.plays += 1
+            if let existing = seed.lastPlayed {
+                if event.playedAt > existing { seed.lastPlayed = event.playedAt }
+            } else { seed.lastPlayed = event.playedAt }
+            aggregated[trackID] = seed
+        }
+
+        seedTracks = Array(aggregated.values.sorted { a,b in
+            if a.plays != b.plays { return a.plays > b.plays }
+            return (a.lastPlayed ?? .distantPast) > (b.lastPlayed ?? .distantPast)
+        }.prefix(200))
+
+        if artists.count > 600 {
+            artists = Dictionary(uniqueKeysWithValues:artists.sorted { $0.value.score > $1.value.score }.prefix(500).map { ($0.key,$0.value) })
+        }
+        if rotation.count > 400 { rotation = rotation.strongest(300) }
+        if graph.count > 2000 { graph = graph.strongest(1500) }
+        if seen.count > 3000 { seen = Set(seen.sorted().suffix(2500)) }
+        return (valid.count,touchedArtists.count,touchedTracks.count)
+    }
+
+    func seedArtistNames(limit:Int = 20) -> [String] {
+        var result = [String]()
+        var seenNames = Set<String>()
+        let ranked = artists.filter { !blocked.contains($0.key) && $0.value.score > 0.1 }
+            .sorted { a,b in a.value.score == b.value.score ? a.key < b.key : a.value.score > b.value.score }
+        for (key,artist) in ranked {
+            let candidate = artist.display.trimmingCharacters(in:.whitespacesAndNewlines)
+            let label = candidate.isEmpty ? (key.hasPrefix("UC") ? "" : key) : candidate
+            guard !label.isEmpty,seenNames.insert(label.lowercased()).inserted else { continue }
+            result.append(label)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
+    func seedTrackQueries(limit:Int = 20) -> [SeedTrack] {
+        Array((seedTracks ?? []).filter { track in
+            !track.title.isEmpty && !track.artist.isEmpty && !blocked.contains(resolvedArtistKey(for:track.artist))
+        }.prefix(limit))
     }
 
     func activation(_ id:String,_ now:Date) -> Double {

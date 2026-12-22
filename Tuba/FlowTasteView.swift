@@ -343,6 +343,7 @@ private struct FlowMusicView:View {
                 }
                 LabeledContent("Plays",value:String(m.plays))
                 ProgressView(value:m.appetite) { Text("Discovery appetite") }
+                NavigationLink("Spotify taste & history import") { SpotifyView() }
                 let top = max(0.001,m.genreAffinity.values.max() ?? 1)
                 ForEach(m.genreAffinity.sortedByWeight.prefix(8).map(\.key),id:\.self) { genre in
                     ProgressView(value:max(0,m.genreAffinity[genre,default:0]/top)) { Text(genre.capitalized) }

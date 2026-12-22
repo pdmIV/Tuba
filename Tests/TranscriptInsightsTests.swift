@@ -47,6 +47,66 @@ final class TranscriptInsightsTests:XCTestCase {
         } catch TranscriptError.noCaptions {}
     }
 
+    func testMobilePlayerTranscriptAndFallback() async throws {
+        let id = "abcdefghijk"
+        let response:@Sendable (URLRequest,Int) -> HTTPURLResponse = { request,status in
+            HTTPURLResponse(url:request.url!,statusCode:status,httpVersion:nil,headerFields:nil)!
+        }
+        let playerJSON = Data(#"{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abcdefghijk"},"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?v=abcdefghijk&sig=a%2Bb%3D&fmt=srv3","languageCode":"en"}]}}}"#.utf8)
+        let captionJSON = Data(#"{"events":[{"tStartMs":0,"dDurationMs":1500,"segs":[{"utf8":"From mobile player"}]}]}"#.utf8)
+        // Primary iOS client fails with 400; Android fallback succeeds with fmt=json3.
+        let transcript = try await VideoTranscript.loadFromPlayer(id:id) { request in
+            if request.url?.path == "/youtubei/v1/player" {
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(request.httpBody)) as? ObjectMap)
+                let client = try XCTUnwrap((body["context"] as? ObjectMap)?["client"] as? ObjectMap)
+                if client["clientName"] as? String == "IOS" {
+                    return (Data(),response(request,status:400))
+                }
+                XCTAssertEqual(client["clientName"] as? String,"ANDROID")
+                XCTAssertEqual(body["videoId"] as? String,id)
+                return (playerJSON,response(request,status:200))
+            }
+            XCTAssertEqual(request.url?.absoluteString,"https://www.youtube.com/api/timedtext?v=abcdefghijk&sig=a%2Bb%3D&fmt=json3")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Referer"),"https://www.youtube.com/watch?v=\(id)")
+            return (captionJSON,response(request,status:200))
+        }
+        XCTAssertEqual(transcript.text,"From mobile player")
+
+        // Mismatched videoId in player payload is rejected cleanly.
+        let wrongVideo = Data(#"{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"zzzzzzzzzzz"}}"#.utf8)
+        do {
+            _ = try await VideoTranscript.loadFromPlayer(id:id) { request in
+                (wrongVideo,response(request,status:200))
+            }
+            XCTFail("Expected captionFormat rejection for mismatched video ID")
+        } catch TranscriptError.captionFormat {}
+
+        // Live video in player payload stops immediately with noCaptions.
+        let liveVideo = Data(#"{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abcdefghijk","isLive":true}}"#.utf8)
+        do {
+            _ = try await VideoTranscript.loadFromPlayer(id:id) { request in
+                (liveVideo,response(request,status:200))
+            }
+            XCTFail("Expected noCaptions for live video")
+        } catch TranscriptError.noCaptions {}
+    }
+
+    func testRegionalCaptionPriority() throws {
+        let id = "abcdefghijk"
+        let html = #"""
+        <script>ytInitialPlayerResponse={"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abcdefghijk"},"captions":{"captionTracks":[
+        {"baseUrl":"https://www.youtube.com/api/timedtext?v=abcdefghijk&lang=ar","languageCode":"ar"},
+        {"baseUrl":"https://www.youtube.com/api/timedtext?v=abcdefghijk&lang=en-US","languageCode":"en-US"}
+        ]}};</script>
+        """#
+        let media = try XCTUnwrap(PublicMedia.parse(html,id:id))
+        if Locale.current.language.languageCode?.identifier == "en" {
+            XCTAssertEqual(media.captionTracks.first?.query?.contains("lang=en-US"),true)
+        } else {
+            XCTAssertEqual(media.captionTracks.count,2)
+        }
+    }
+
     func testCaptionEventsWithPartialData() throws {
         let data = Data(#"{"events":[null,{"tStartMs":"0","segs":[{},{"utf8":"Welcome"}]},{"tStartMs":1000,"segs":[{"utf8":"back"}]}]}"#.utf8)
         let cues = try CaptionCue.decode(data)

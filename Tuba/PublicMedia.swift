@@ -20,7 +20,12 @@ struct PublicMedia: Sendable {
 
     static func parse(_ html:String, id:String) -> Self? {
         guard Clip.valid(id), let data = FeedParser.scriptObject("ytInitialPlayerResponse",in:html),
-              let payload = try? JSONSerialization.jsonObject(with:data) as? ObjectMap,
+              let payload = try? JSONSerialization.jsonObject(with:data) as? ObjectMap else { return nil }
+        return parse(payload:payload,id:id)
+    }
+
+    static func parse(payload:ObjectMap, id:String) -> Self? {
+        guard Clip.valid(id),
               let availability = payload["playabilityStatus"] as? ObjectMap,
               let status = availability["status"] as? String else { return nil }
         let details = payload["videoDetails"] as? ObjectMap
@@ -44,8 +49,13 @@ struct PublicMedia: Sendable {
         if let tracks = FeedParser.first("captionTracks",in:payload["captions"]) as? [ObjectMap] {
             let language = Locale.current.language.languageCode?.identifier
             func priority(_ track:ObjectMap) -> Int {
-                guard track["languageCode"] as? String == language else { return 2 }
-                return track["kind"] as? String == "asr" ? 1 : 0
+                let code = track["languageCode"] as? String ?? ""
+                let auto = track["kind"] as? String == "asr"
+                if let language {
+                    if code == language { return auto ? 1 : 0 }
+                    if code.hasPrefix(language + "-") { return auto ? 3 : 2 }
+                }
+                return auto ? 5 : 4
             }
             for track in tracks.sorted(by:{ priority($0) < priority($1) }) {
                 guard let raw = track["baseUrl"] as? String,var url = URLComponents(string:raw),

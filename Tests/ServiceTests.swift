@@ -39,4 +39,8 @@ final class ServiceTests: XCTestCase {
         let playable = try await AVURLAsset(url:media.url).load(.isPlayable)
         XCTAssertTrue(playable)
     }
+    func testPublicTranscript() async throws {
+        let transcript = try await VideoTranscript.loadFromPlayer(id:"jNQXAC9IVRw")
+        XCTAssertFalse(transcript.text.isEmpty)
+    }
 }

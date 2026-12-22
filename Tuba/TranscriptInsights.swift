@@ -235,8 +235,13 @@ final class TranscriptInsights {
     }
 
     private nonisolated static func transcript(_ clip:Clip,watchPage:Task<Page?,Never>?) async throws -> VideoTranscript {
-        // A prefetched watch page can outlive its signed caption URL. Refresh
-        // once on failure, and never analyze a different video's captions.
+        // Mobile InnerTube player responses avoid the web watch page's exp=xpe
+        // timedtext gating and HTTP 400 errors from get_transcript.
+        let playerError:TranscriptError?
+        do { return try await VideoTranscript.loadFromPlayer(id:clip.id) }
+        catch is CancellationError { throw CancellationError() }
+        catch { playerError = error as? TranscriptError }
+        // Fall back to the watch page (prefetched, then refreshed once) if needed.
         if let cached = await watchPage?.value,
            let result = try? await VideoTranscript.load(id:clip.id,page:cached) { return result }
         try Task.checkCancellation()
@@ -244,7 +249,11 @@ final class TranscriptInsights {
         do { page = try await Catalog.shared.page(.related(clip.id)) }
         catch is CatalogError { throw TranscriptError.watchPage }
         catch { throw TranscriptError.captionNetwork }
-        return try await VideoTranscript.load(id:clip.id,page:page)
+        do { return try await VideoTranscript.load(id:clip.id,page:page) }
+        catch TranscriptError.captionHTTP(400) {
+            if case .noCaptions = playerError { throw TranscriptError.noCaptions }
+            throw TranscriptError.captionHTTP(400)
+        }
     }
 
     static func appleSummary(_ transcript:VideoTranscript) async throws -> (TranscriptSummary,Bool) {

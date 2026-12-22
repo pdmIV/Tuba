@@ -261,6 +261,10 @@ struct Preferences: View {
                         } label: { Label("Import watch-history.json",systemImage:"square.and.arrow.down") }
                             .accessibilityIdentifier("settings-watch-history")
                         AccountLink()
+                        NavigationLink {
+                            SpotifyView()
+                        } label: { Label("Spotify taste",systemImage:"music.note.list") }
+                            .accessibilityIdentifier("settings-spotify-taste")
                         if flowNeuro {
                             NavigationLink { FlowTasteView() } label: {
                                 let persona = store.flow.state.home.persona
