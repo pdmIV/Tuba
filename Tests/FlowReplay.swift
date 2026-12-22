@@ -407,6 +407,7 @@ private struct Replay:Decodable {
     let other = Clip(id:"abcd1234567",title:"Coffee roasting",channelID:"UC2",short:true)
     await transcriptLearningTests(video:video,other:other,check:check)
     engine.pause(true)
+    engine.recordMusicImpressions([video.id])
     engine.record(.open,clip:video)
     engine.expose(video.id)
     engine.listen(video,fraction:1,tags:[])
@@ -433,6 +434,14 @@ private struct Replay:Decodable {
     let state = restored.state
     check(state.home.interactions == 109 && state.shorts.interactions == 2 && state.home.impressions[video.id]?.count == 1,"event queue + relaunch")
     check(state.music?.plays == 2 && state.music?.genreAffinity["jazz"] != nil,"separate music events")
+    check(state.music?.shown?.isEmpty != false,"unseen songs have no impressions")
+    let visibleAt = Date()
+    restored.recordMusicImpressions([video.id],now:visibleAt)
+    await restored.drain()
+    restored.recordMusicImpressions([video.id],now:visibleAt.addingTimeInterval(10))
+    await restored.drain()
+    check(restored.state.music?.shown == [video.id:visibleAt] && restored.state.music?.plays == 2,
+          "music visibility counts once without adding plays")
     for kind in FlowExchange.Kind.allCases {
         let export = try FlowExchange.export(state,kind)
         let copy = try FlowExchange.read(export,kind)

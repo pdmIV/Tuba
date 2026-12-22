@@ -24,6 +24,7 @@ struct TranscriptInsightsSettings: View {
                 }.disabled(insights.runningVideo != nil)
                 if insights.provider == .apple {
                     LabeledContent("On-device model",value:insights.appleStatus)
+                    AppleTranscriptTest().disabled(!insights.canAnalyze)
                 } else if insights.provider == .openAI {
                     LabeledContent("OpenAI model",value:OpenAITranscript.model)
                 }
@@ -31,28 +32,30 @@ struct TranscriptInsightsSettings: View {
                 Text("Apple Intelligence runs on this device. Remote providers receive captions only when you tap Analyze. FlowNeuro can use topics from the selected provider when you watch or rate a video. Discover related videos can use learned topics in YouTube searches.")
             }
 
+            if insights.keychainError && (insights.provider == .compatible || insights.provider == .openAI) {
+                Text("Couldn’t check Keychain. Unlock the device and try again.").foregroundStyle(.secondary)
+                Button("Check Keychain again") { insights.refreshKeyStatus() }
+            }
             if insights.provider == .compatible {
                 CompatibleTranscriptSettings(insights:insights)
-            } else if insights.provider == .openAI || insights.hasAPIKey {
+            } else if insights.provider == .openAI {
                 Section {
                     SecureField(insights.hasAPIKey ? "Replace API key" : "OpenAI API key",text:$apiKey)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .disabled(insights.runningVideo != nil)
                     Button("Save API key",systemImage:"key") { saveKey(apiKey) }
                         .disabled(apiKey.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || insights.runningVideo != nil)
-                    if insights.hasAPIKey {
-                        Label("API key saved",systemImage:"checkmark.circle.fill").foregroundStyle(.green)
-                        Button("Remove API key",role:.destructive) { saveKey(nil) }
-                            .disabled(insights.runningVideo != nil)
+                    if let location = insights.openAIStorage {
+                        TranscriptKeyControls(insights:insights,account:"OpenAI",location:location)
                     }
                     if let error { Text(error).foregroundStyle(.secondary).font(.footnote) }
                     Link("OpenAI API keys",destination:URL(string:"https://platform.openai.com/api-keys")!)
                 } header: { Text("OpenAI credentials") } footer: {
-                    Text("Your key stays in this device’s Keychain. API billing is separate from a ChatGPT subscription.")
+                    Text("New keys stay on this device unless you enable iCloud Keychain for them. API billing is separate from a ChatGPT subscription.")
                 }
             }
 
-            if insights.provider != .compatible {
+            if insights.provider == .openAI {
                 Section {
                     let usage = insights.meter
                     LabeledContent("Estimated spend",value:usage.spent.formatted(.currency(code:"USD").precision(.fractionLength(2...6))))
@@ -95,7 +98,11 @@ struct TranscriptInsightsSettings: View {
                 }
             }
         }.oledList().navigationTitle("Transcript Insights").navigationBarTitleDisplayMode(.inline)
-            .task { insights.refreshKeyStatus() }
+            .task(id:insights.provider) {
+                apiKey = ""
+                error = nil
+                insights.refreshKeyStatus()
+            }
             .onChange(of:phase) { _,value in if value == .active { insights.refreshKeyStatus() } }
             .confirmationDialog("Clear local OpenAI usage?",isPresented:$confirmClear,titleVisibility:.visible) {
                 Button("Clear usage",role:.destructive) { insights.clearMeter() }
@@ -135,11 +142,11 @@ private struct CompatibleTranscriptSettings: View {
             if let endpoint = insights.custom {
                 LabeledContent("Saved server",value:endpoint.url.host ?? "")
                 LabeledContent("API",value:endpoint.usesResponses ? "Responses" : "Chat Completions")
-                Button("Remove endpoint and key",role:.destructive) { save { try insights.saveEndpoint(nil) } }
+                Button("Forget endpoint",role:.destructive) { save { try insights.saveEndpoint(nil) } }
             }
             if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
         } header: { Text("OpenAI-compatible server") } footer: {
-            Text("Use a trusted HTTPS API base URL or a full URL ending in /chat/completions or /responses. Changing the endpoint removes its saved key. Custom requests are excluded from the OpenAI usage meter.")
+            Text("Use a trusted HTTPS API base URL or a full URL ending in /chat/completions or /responses. Keys are tied to the exact URL. Forgetting an endpoint keeps its key until you delete it. Custom requests are excluded from the OpenAI usage meter.")
         }
         .disabled(insights.runningVideo != nil)
         .onAppear { reload() }
@@ -149,14 +156,27 @@ private struct CompatibleTranscriptSettings: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Save server key") { save { try insights.saveAPIKey(apiKey,forCustom:true) } }
                     .disabled(apiKey.isEmpty)
-                if insights.hasCustomKey {
-                    Label("Server key saved",systemImage:"checkmark.circle.fill").foregroundStyle(.green)
-                    Button("Remove server key",role:.destructive) {
-                        save { try insights.saveAPIKey(nil,forCustom:true) }
-                    }
+                if let location = insights.customStorage {
+                    TranscriptKeyControls(insights:insights,account:endpoint.account,location:location).id(endpoint.account)
                 }
             } header: { Text("Credentials for \(endpoint.url.host ?? "")") } footer: {
-                Text("This key is stored in the device Keychain separately from your OpenAI key. Leave it blank for a server without authentication.")
+                Text("This key is saved separately from your OpenAI key. Leave it blank for a server without authentication.")
+            }.disabled(insights.runningVideo != nil)
+        }
+        if !insights.otherServerAccounts.isEmpty {
+            Section {
+                ForEach(insights.otherServerAccounts,id:\.self) { account in
+                    let url = String(account.dropFirst("Compatible:".count))
+                    Text(verbatim:url).font(.footnote)
+                    Button("Use saved server URL") {
+                        address = url
+                        model = ""
+                        apiKey = ""
+                    }
+                    TranscriptKeyControls(insights:insights,account:account,location:nil)
+                }
+            } header: { Text("Other saved server keys") } footer: {
+                Text("Choose a URL, enter its model ID and save the endpoint to reuse its key.")
             }.disabled(insights.runningVideo != nil)
         }
     }
@@ -171,6 +191,48 @@ private struct CompatibleTranscriptSettings: View {
             reload()
             error = nil
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct TranscriptKeyControls: View {
+    let insights:TranscriptInsights
+    let account:String
+    let location:TranscriptAPIKey.Storage?
+    @State private var deleting = false
+    @State private var syncing = false
+    @State private var error:String?
+
+    var body:some View {
+        if let location {
+            Label(location == .cloud ? "Saved for iCloud Keychain" : "Saved on this device",systemImage:"key.fill")
+                .foregroundStyle(.secondary)
+            if location == .device {
+                Button("Move to iCloud Keychain") { syncing = true }
+                    .disabled(insights.runningVideo != nil)
+                    .confirmationDialog("Move this key to iCloud Keychain?",isPresented:$syncing,titleVisibility:.visible) {
+                        Button("Move to iCloud Keychain") {
+                            update { try insights.syncKey(account:account) }
+                        }
+                    } message: {
+                        Text("With iCloud Keychain enabled, Tuba can recover this key after reinstalling and use it on your other devices. This replaces any synced key for the same account.")
+                    }
+            }
+        }
+        Button("Delete API key",role:.destructive) { deleting = true }
+            .disabled(insights.runningVideo != nil)
+            .confirmationDialog("Delete this API key?",isPresented:$deleting,titleVisibility:.visible) {
+                Button("Delete key",role:.destructive) {
+                    update { try insights.removeKey(account:account) }
+                }
+            } message: {
+                Text("This removes the key for \(account) from this device and iCloud Keychain, including synced devices. It won’t revoke the key at the provider.")
+            }
+        if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+    }
+
+    private func update(_ operation:() throws -> Void) {
+        do { try operation(); error = nil }
+        catch { self.error = error.localizedDescription }
     }
 }
 
@@ -199,6 +261,35 @@ private struct CreditBar: View {
     }
 }
 
+private struct AppleTranscriptTest: View {
+    @State private var testing = false
+    @State private var message:String?
+
+    var body: some View {
+        Button("Test Apple Intelligence") {
+            message = nil
+            testing = true
+        }.disabled(testing)
+        if testing {
+            ProgressView("Summarizing a sample on this device…")
+                .task {
+                    defer { testing = false }
+                    let sample = "A guitarist demonstrates a blues progression. She repeats the melody and then improvises a solo."
+                    guard let transcript = VideoTranscript(cues:[.init(tStartMs:0,dDurationMs:6000,segs:[.init(utf8:sample)])]) else { return }
+                    do {
+                        let (result,_) = try await TranscriptInsights.appleSummary(transcript)
+                        guard !Task.isCancelled else { return }
+                        message = "On-device sample summary\n" + result.summary
+                    } catch {
+                        if !Task.isCancelled { message = TranscriptInsights.appleProblem(error) }
+                    }
+                }
+        } else if let message {
+            Text(verbatim:message).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct TranscriptInsightSection: View {
     @Environment(Library.self) private var library
     @Environment(Playback.self) private var player
@@ -210,6 +301,8 @@ struct TranscriptInsightSection: View {
             if library.privateMode {
                 Text("Transcript analysis is paused while history is paused.").foregroundStyle(.secondary)
             } else if let saved = insights.summary(for:clip.id) {
+                Label("Saved summary · \(saved.provider.rawValue)",systemImage:"internaldrive")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text(verbatim:saved.result.summary).textSelection(.enabled)
                 if !saved.result.topics.isEmpty {
                     VStack(alignment:.leading,spacing:4) {
@@ -217,12 +310,12 @@ struct TranscriptInsightSection: View {
                         Text(verbatim:saved.result.topics.joined(separator:" · "))
                     }
                 } else {
-                    Text("The model found no topics for FlowNeuro.").font(.caption).foregroundStyle(.secondary)
+                    Text("No topics were returned for FlowNeuro.").font(.caption).foregroundStyle(.secondary)
                 }
                 Label(saved.sampled ? "Based on excerpts from across the transcript" : "Based on the available transcript",
                       systemImage:"text.alignleft").font(.caption).foregroundStyle(.secondary)
             } else if insights.runningVideo == clip.id {
-                ProgressView("Analyzing transcript…")
+                ProgressView("Analyzing with \(insights.provider.rawValue)…")
             } else {
                 if let message = insights.problem(for:clip.id) {
                     Text(message).font(.footnote).foregroundStyle(.secondary)

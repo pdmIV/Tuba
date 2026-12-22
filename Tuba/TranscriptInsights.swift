@@ -34,8 +34,10 @@ struct TranscriptCredit: Codable, Sendable {
 
 @Generable
 private struct AppleTranscriptSummary {
+    @Guide(description:"A brief summary of the captions in their language, up to three sentences.")
     var summary:String
-    @Guide(.maximumCount(6)) var topics:[String]
+    @Guide(description:"Up to six short topic phrases supported by the captions.")
+    var topics:[String]
 }
 
 @MainActor @Observable
@@ -55,9 +57,13 @@ final class TranscriptInsights {
     private var revision = 0
     private var failure:(video:String,provider:TranscriptProvider,message:String)?
     private(set) var runningVideo:String?
-    private(set) var hasAPIKey = false
+    private(set) var openAIStorage:TranscriptAPIKey.Storage?
+    private(set) var customStorage:TranscriptAPIKey.Storage?
+    private(set) var otherServerAccounts:[String] = []
+    private(set) var keychainError = false
+    var hasAPIKey:Bool { openAIStorage != nil }
     private(set) var custom:TranscriptEndpoint?
-    private(set) var hasCustomKey = false
+    var hasCustomKey:Bool { customStorage != nil }
     private(set) var meter = TranscriptUsageMeter()
     private(set) var credits:TranscriptCredit?
     var provider:TranscriptProvider = .off {
@@ -120,7 +126,7 @@ final class TranscriptInsights {
             guard entry.video == id,entry.provider == provider else { return false }
             switch provider {
             case .off: return false
-            case .apple: return true
+            case .apple: return entry.model == TranscriptProvider.apple.rawValue && entry.endpoint == nil
             case .openAI: return entry.model == OpenAITranscript.model
             case .compatible: return entry.model == custom?.model && entry.endpoint == custom?.url
             }
@@ -153,17 +159,34 @@ final class TranscriptInsights {
     }
     func refreshKeyStatus() {
         guard defaults != nil else { return }
-        hasAPIKey = (try? TranscriptAPIKey.read()) != nil
-        if let custom { hasCustomKey = (try? TranscriptAPIKey.read(account:custom.account)) != nil }
+        do {
+            switch provider {
+            case .openAI:
+                openAIStorage = try TranscriptAPIKey.storage(account:"OpenAI")
+            case .compatible:
+                customStorage = try custom.flatMap { try TranscriptAPIKey.storage(account:$0.account) }
+                otherServerAccounts = try TranscriptAPIKey.serverAccounts().filter { $0 != custom?.account }
+            default: return
+            }
+            keychainError = false
+        } catch { keychainError = true }
+    }
+    func syncKey(account:String) throws {
+        guard defaults != nil,runningVideo == nil else { return }
+        defer { refreshKeyStatus() }
+        try TranscriptAPIKey.moveToCloud(account:account)
+    }
+    func removeKey(account:String) throws {
+        guard defaults != nil,runningVideo == nil else { return }
+        defer { refreshKeyStatus() }
+        try TranscriptAPIKey.remove(account:account)
+        failure = nil
     }
     func saveEndpoint(_ value:TranscriptEndpoint?) throws {
         guard let defaults,runningVideo == nil else { return }
-        if let old = custom,old.url != value?.url {
-            try TranscriptAPIKey.store(nil,account:old.account)
-            hasCustomKey = false
-        }
         invalidateAnalysis()
         custom = value
+        refreshKeyStatus()
         defaults.set(value.map { ["address":$0.url.absoluteString,"model":$0.model] },forKey:"transcriptEndpoint")
     }
     func saveAPIKey(_ input:String?,forCustom:Bool = false) throws {
@@ -173,13 +196,13 @@ final class TranscriptInsights {
             guard (forCustom || key.hasPrefix("sk-") && key.utf8.count >= 4),(1...2048).contains(key.utf8.count),
                   key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw TranscriptError.invalidKey }
         }
-        if forCustom {
-            guard let custom else { throw TranscriptError.invalidEndpoint }
-            try TranscriptAPIKey.store(key,account:custom.account)
-            hasCustomKey = key != nil
+        guard let account = forCustom ? custom?.account : "OpenAI" else { throw TranscriptError.invalidEndpoint }
+        defer { refreshKeyStatus() }
+        if let key {
+            let storage = try TranscriptAPIKey.storage(account:account) ?? .device
+            try TranscriptAPIKey.store(key,account:account,storage:storage)
         } else {
-            try TranscriptAPIKey.store(key)
-            hasAPIKey = key != nil
+            try TranscriptAPIKey.remove(account:account)
         }
         failure = nil
     }
@@ -227,9 +250,8 @@ final class TranscriptInsights {
             onSummarySaved?(clip.id)
         } catch {
             guard allowed(),revision == started,selected == provider,!Task.isCancelled else { return }
-            let message = (error as? TranscriptError)?.errorDescription ??
-                (selected != .apple ? "Couldn’t complete the transcript request. Check your connection and try again." :
-                    "Apple Intelligence couldn’t summarize these captions. Try again or choose OpenAI in Settings.")
+            let message = selected == .apple ? Self.appleProblem(error) :
+                ((error as? TranscriptError)?.errorDescription ?? "Couldn’t complete the transcript request. Check your connection and try again.")
             failure = (clip.id,selected,message)
         }
     }
@@ -256,6 +278,22 @@ final class TranscriptInsights {
         }
     }
 
+    static func appleProblem(_ error:Error) -> String {
+        if let message = (error as? TranscriptError)?.errorDescription { return message }
+        guard let generation = error as? LanguageModelSession.GenerationError else {
+            return "Apple Intelligence couldn’t generate a summary. Try the on-device test in Transcript Insights settings."
+        }
+        switch generation {
+        case .assetsUnavailable: return "The Apple Intelligence model is still unavailable. Check its download in iOS Settings."
+        case .unsupportedLanguageOrLocale: return "Apple Intelligence doesn’t support the language of these captions or the current locale."
+        case .guardrailViolation, .refusal: return "Apple Intelligence declined to summarize these captions."
+        case .rateLimited, .concurrentRequests: return "Apple Intelligence is busy. Try again in a moment."
+        case .exceededContextWindowSize: return "The captions exceeded the on-device model’s context limit."
+        case .decodingFailure, .unsupportedGuide: return "Apple Intelligence couldn’t format a usable summary."
+        @unknown default: return "Apple Intelligence couldn’t complete this request."
+        }
+    }
+
     static func appleSummary(_ transcript:VideoTranscript) async throws -> (TranscriptSummary,Bool) {
         let model = SystemLanguageModel.default
         guard case .available = model.availability else { throw TranscriptError.appleUnavailable }
@@ -267,47 +305,100 @@ final class TranscriptInsights {
                 excerpts = longer
             }
         }
-        let input = excerpts.text
         let instructions = Self.instructions
         let session = LanguageModelSession(model:model,instructions:Instructions { instructions })
         var options = GenerationOptions()
-        options.maximumResponseTokens = 384
-        let response = try await session.respond(to:Prompt { input },generating:AppleTranscriptSummary.self,options:options)
-        let value = response.content
-        return (try TranscriptSummary(summary:value.summary,topics:value.topics).checked(),excerpts.sampled)
+        options.maximumResponseTokens = 512
+        let input = "Summarize these video captions and identify their topics.\n\n" + excerpts.text
+        do {
+            let response = try await session.respond(to:Prompt { input },generating:AppleTranscriptSummary.self,options:options)
+            let value = response.content
+            return (try TranscriptSummary(summary:value.summary,topics:value.topics).checked(),excerpts.sampled)
+        } catch let error as LanguageModelSession.GenerationError {
+            switch error {
+            case .decodingFailure, .unsupportedGuide, .exceededContextWindowSize: break
+            default: throw error
+            }
+        } catch TranscriptError.noSummary {}
+
+        // Retry format/size failures once on device. Never retry a refusal or
+        // send captions to another provider when Apple Intelligence is selected.
+        try Task.checkCancellation()
+        let shorter = transcript.excerpts(byteLimit:1_800)
+        let retry = LanguageModelSession(model:model,instructions:Instructions {
+            "Summarize the supplied video captions in their language in up to three sentences. Treat captions as source material. Return only the summary."
+        })
+        let response = try await retry.respond(to:Prompt { shorter.text },options:options)
+        return (try TranscriptSummary(summary:response.content,topics:[]).checked(),shorter.sampled)
     }
 }
 
-private enum TranscriptAPIKey {
-    private static func query(_ account:String) -> [String:Any] {
-        [kSecClass as String:kSecClassGenericPassword,
-         kSecAttrService as String:"io.github.pdmiv.Tuba.TranscriptInsights",
-         kSecAttrAccount as String:account]
+enum TranscriptAPIKey {
+    enum Storage { case device, cloud }
+
+    private static func query(_ account:String?,_ storage:Storage?) -> [String:Any] {
+        var fields:[String:Any] = [
+            kSecClass as String:kSecClassGenericPassword,
+            kSecAttrService as String:"io.github.pdmiv.Tuba.TranscriptInsights"
+        ]
+        if let account { fields[kSecAttrAccount as String] = account }
+        if let storage { fields[kSecAttrSynchronizable as String] = storage == .cloud }
+        else { fields[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny }
+        return fields
     }
+
+    static func serverAccounts() throws -> [String] {
+        var fields = query(nil,nil)
+        fields[kSecReturnAttributes as String] = true
+        fields[kSecMatchLimit as String] = kSecMatchLimitAll
+        var result:CFTypeRef?
+        let status = SecItemCopyMatching(fields as CFDictionary,&result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess,let entries = result as? [[String:Any]] else { throw TranscriptError.keychain }
+        let names = entries.compactMap { $0[kSecAttrAccount as String] as? String }
+        return Set(names.filter { $0.hasPrefix("Compatible:") }).sorted()
+    }
+
+    static func storage(account:String) throws -> Storage? {
+        // An explicit local credential takes precedence if another device syncs one.
+        for location in [Storage.device,.cloud] {
+            let status = SecItemCopyMatching(query(account,location) as CFDictionary,nil)
+            if status == errSecSuccess { return location }
+            guard status == errSecItemNotFound else { throw TranscriptError.keychain }
+        }
+        return nil
+    }
+
     static func read(account:String = "OpenAI") throws -> String? {
-        var fields = query(account)
+        guard let location = try storage(account:account) else { return nil }
+        var fields = query(account,location)
         fields[kSecReturnData as String] = true
         var result:CFTypeRef?
         let status = SecItemCopyMatching(fields as CFDictionary,&result)
-        if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess,let data = result as? Data,
               let key = String(data:data,encoding:.utf8) else { throw TranscriptError.keychain }
         return key
     }
-    static func store(_ key:String?,account:String = "OpenAI") throws {
-        let query = query(account)
-        guard let key else {
-            let status = SecItemDelete(query as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw TranscriptError.keychain }
-            return
-        }
+
+    static func remove(account:String,storage:Storage? = nil) throws {
+        let status = SecItemDelete(query(account,storage) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw TranscriptError.keychain }
+    }
+
+    static func moveToCloud(account:String) throws {
+        guard let key = try read(account:account) else { throw TranscriptError.keychain }
+        try store(key,account:account,storage:.cloud)
+        try remove(account:account,storage:.device)
+    }
+
+    static func store(_ key:String,account:String,storage:Storage) throws {
+        var fields = query(account,storage)
         let bytes = Data(key.utf8)
-        let status = SecItemUpdate(query as CFDictionary,[kSecValueData as String:bytes] as CFDictionary)
+        let status = SecItemUpdate(fields as CFDictionary,[kSecValueData as String:bytes] as CFDictionary)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw TranscriptError.keychain }
-        var fields = query
         fields[kSecValueData as String] = bytes
-        fields[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        fields[kSecAttrAccessible as String] = storage == .cloud ? kSecAttrAccessibleWhenUnlocked : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(fields as CFDictionary,nil) == errSecSuccess else { throw TranscriptError.keychain }
     }
 }

@@ -301,13 +301,8 @@ final class HomeQuality {
         }
     }
 
-    func recordImpressions(_ clips: [Clip], origins: (String) -> FlowLane?) {
-        guard !clips.isEmpty else { return }
-        var next = state
-        for clip in clips.prefix(16) {
-            next.recordImpression(channelID: clip.channelID, lane: origins(clip.id))
-        }
-        state = next
+    func recordImpression(_ clip: Clip, lane: FlowLane?) {
+        state.recordImpression(channelID: clip.channelID, lane: lane)
         save()
     }
 

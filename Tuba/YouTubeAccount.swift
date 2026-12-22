@@ -163,6 +163,7 @@ struct ChannelPage: Decodable, Sendable {
 
 @MainActor @Observable
 final class YouTubeAccount {
+    let homeSession = YouTubeHomeSession()
     private struct Token: Decodable {
         let access_token: String
         let expires_in: Int
@@ -278,6 +279,7 @@ final class YouTubeAccount {
         catch { message = error.localizedDescription }
     }
     private func resetSession() {
+        homeSession.disconnect()
         sessionID = UUID()
         UserDefaults.standard.removeObject(forKey:"youtubeHistoryOwner")
         historyRestore?.cancel()

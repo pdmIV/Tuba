@@ -55,6 +55,28 @@ struct ClipActions: View {
     }
 }
 
+// Lazy stacks construct offscreen cards ahead of time. Only count sustained
+// visibility, and cancel the wait on fast scrolls, navigation or backgrounding.
+struct FeedImpression: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+    @State private var visible = false
+    let enabled: Bool
+    let record: () -> Void
+
+    func body(content: Content) -> some View {
+        let watching = enabled && visible && phase == .active
+        content
+            .onScrollVisibilityChange(threshold: 0.6) { visible = $0 }
+            .task(id: watching) {
+                guard watching else { return }
+                do { try await Task.sleep(for: .milliseconds(600)) }
+                catch { return }
+                guard !Task.isCancelled, visible, phase == .active else { return }
+                record()
+            }
+    }
+}
+
 struct VideoCard: View {
     @AppStorage("progressRGB") private var progressRGB = Palette.red
     let clip: Clip
@@ -155,6 +177,7 @@ struct Browsing: View {
     @Environment(YouTubeAccount.self) private var account
     @AppStorage("flowNeuro") private var flowNeuro = false
     @AppStorage("flowDiscovery") private var discovery = false
+    @AppStorage("signedInHomeMode") private var homeMode = HomeMode.hybrid
     @State private var personalized = true
     @State private var window = FeedWindow()
     @State private var loadedKey:FeedKey?
@@ -163,7 +186,8 @@ struct Browsing: View {
         flowActive && source == .shorts && window.recommendation?.page.reserve?.hasItems == true
     }
     private var canLoadMore:Bool {
-        hasReserve || (forYou && !window.channels.isEmpty) || (page.token != nil && !page.version.isEmpty)
+        if window.youtubeHome { return page.token != nil }
+        return hasReserve || (forYou && !window.channels.isEmpty) || (page.token != nil && !page.version.isEmpty)
     }
     let feed: Feed
     var owner: Clip?
@@ -175,6 +199,7 @@ struct Browsing: View {
     var onChannelPage:((Page) -> Void)?
     @State private var preview = HomePreview()
     @State private var onScreen = Set<String>()
+    @State private var homeImpressions = Set<String>()
     @State private var scrollIdle = true
     @Environment(\.scenePhase) private var scenePhase
     @State private var scroll = HomeScroll()
@@ -200,9 +225,12 @@ struct Browsing: View {
         feed == .home && !personalized ? .explore : feed
     }
     var flowActive:Bool { flowNeuro && !library.privateMode && (source == .home || source == .shorts) }
-    var forYou:Bool { account.connected && personalized && (source == .home || source == .shorts) }
+    var forYou:Bool { account.connected && personalized && ((source == .home && !library.privateMode) || source == .shorts) }
     private var key:FeedKey {
-        FeedKey(session:account.sessionID,feed:source,account:forYou ? account.feedID : nil,flow:flowActive,discover:discovery)
+        let mode = HomeMode.active(homeMode,feed:source,connected:account.connected,paused:library.privateMode)
+        return FeedKey(session:account.sessionID,feed:source,account:forYou ? account.feedID : nil,
+                       flow:flowActive,discover:discovery,homeMode:mode,
+                       homeProfile:mode?.usesYouTube == true ? account.homeSession.identifier : nil)
     }
     private var history:WatchIndex { WatchIndex(library.data,imported:account.importedIDs) }
     private var usesRatingFilter:Bool { feed == .home || feed == .shorts || channelHeader?.tab == .recommended }
@@ -275,7 +303,7 @@ struct Browsing: View {
                                     }.overlay(alignment:.topTrailing) { UnwatchedBadge(clip:clip) }
                                     .clipShape(.rect(cornerRadius: 16))
                             }.accessibilityLabel("Play Short " + clip.title)
-                                .onAppear { if !autoPlayShorts { impression(clip) } }
+                                .modifier(FeedImpression(enabled: flowActive && !autoPlayShorts) { impression(clip) })
                         }
                     }
                 } else {
@@ -284,8 +312,8 @@ struct Browsing: View {
                             VideoCard(clip:clip,preview:feed == .home ? preview : nil,visibility:feed == .home ? { shown in
                                 if shown { onScreen.insert(clip.id) } else { onScreen.remove(clip.id) }
                             } : nil)
+                            .modifier(FeedImpression(enabled: source == .home && !library.privateMode) { impression(clip) })
                             .onAppear {
-                                impression(clip)
                                 if feed == .home, canLoadMore, !busy, message == nil,
                                    rows.count >= 4, index >= rows.count - 3 {
                                     Task { await load(more: true) }
@@ -362,7 +390,11 @@ struct Browsing: View {
         .onChange(of:key) { _,_ in discoveryTask?.cancel() }
         .onChange(of:feed) { _,_ in if channelHeader != nil { position.scrollTo(edge:.top) } }
         .onChange(of:previewTarget,initial:true) { _,clip in preview.show(clip) }
-        .onDisappear { discoveryTask?.cancel(); preview.stop() }
+        .onDisappear {
+            discoveryTask?.cancel()
+            preview.stop()
+            if feed == .home { account.homeSession.stopReading() }
+        }
         .onAppear { preview.show(previewTarget) }
         .task(id:key) {
             if loadedKey != key || visible.isEmpty { await load() }
@@ -374,8 +406,11 @@ struct Browsing: View {
     }
 
     private func impression(_ clip:Clip) {
-        guard flowActive, !TubaApp.testing else { return }
-        library.flow.expose(clip.id)
+        guard !library.privateMode, !TubaApp.testing else { return }
+        if flowActive { library.flow.expose(clip.id) }
+        if source == .home, homeImpressions.insert(clip.id).inserted {
+            library.homeQuality.recordImpression(clip, lane: library.flow.origin(for:clip.id))
+        }
     }
 
     private func launchFirst() {
@@ -420,6 +455,15 @@ struct Browsing: View {
         }
         guard flowActive && library.flow.enabled else {
             let items = input.filter(eligible)
+            if personal && source == .home && !library.privateMode {
+                // With learning off, use FlowNeuro's cold-start ranker without
+                // accessing a saved profile or creating new learning events.
+                let subscriptions = Set(account.subscriptions.compactMap { $0.snippet.resourceId?.channelId })
+                let ordered = await Task.detached(priority:.userInitiated) {
+                    FlowProfile().rank(items,watched:[],subscribed:subscriptions,date:now,homeRanking:homeRanking)
+                }.value
+                return FlowResult(page:FlowPage(clips:ordered))
+            }
             return FlowResult(page:FlowPage(clips:homeRanking?.order(items,now:now) ?? items))
         }
         let request = key
@@ -505,6 +549,7 @@ struct Browsing: View {
         busy = true
         defer { if id == requestID { busy = false } }
         if let old = loadedKey,old.feed != request || old.session != requested.session ||
+            old.homeMode != requested.homeMode || old.homeProfile != requested.homeProfile ||
             old.flow != requested.flow || (old.discover && !requested.discover) ||
             (old.account == nil) != (requested.account == nil) {
             window = FeedWindow()
@@ -521,7 +566,8 @@ struct Browsing: View {
         do {
             var result = try await fetch(request,personal:personal,more:more,previousIDs:previousIDs)
             guard !Task.isCancelled,id == requestID,requested == key else { return }
-            if request == .home,!library.privateMode,!TubaApp.testing {
+            let preserveOrder = result.youtubeHome && requested.homeMode == .youtube
+            if request == .home,!preserveOrder,!library.privateMode,!TubaApp.testing {
                 try await applyHomeQuality(&result.page,more:more,personal:personal)
                 guard !Task.isCancelled,id == requestID,requested == key else { return }
             }
@@ -532,7 +578,7 @@ struct Browsing: View {
                 hidden.contains($0.id) || !watched.allows($0.id,personal:personal) ||
                     (usesRatingFilter && (library.data.disliked?.contains($0.id) == true || account.ratings[$0.id] == .dislike))
             }
-            if feed == .home,!more,refreshSeed != 0 {
+            if feed == .home,!preserveOrder,!more,refreshSeed != 0 {
                 var refreshed = HomeRanking.refreshed(result.page.clips,previous:previousRows)
                 if let firstPrevious = previousRows.first?.id,refreshed.first?.id == firstPrevious,refreshed.count > 1 {
                     let fresh = refreshed.filter { !previousIDs.contains($0.id) }
@@ -553,10 +599,7 @@ struct Browsing: View {
                 return
             }
             if flowActive,let recommendation = result.recommendation { library.flow.commit(recommendation) }
-            if request == .home,!more,!library.privateMode,!TubaApp.testing {
-                let flow = library.flow
-                library.homeQuality.recordImpressions(result.page.clips,origins:{ flow.origin(for:$0) })
-            }
+            if !more { homeImpressions.removeAll() }
             loadedKey = requested
             if !more { onChannelPage?(result.page) }
             #if DEBUG
@@ -589,6 +632,43 @@ struct Browsing: View {
                 Clip(id:"fixture",title:"The art of sound",channel:"Tuba",length:"3:12")]))
         }
 
+        let requested = key
+        if let mode = requested.homeMode, mode.usesYouTube, !more || window.youtubeHome {
+            if let profile = requested.homeProfile {
+                do {
+                    let known = more ? Set(page.clips.map(\.id)) : []
+                    let watched = history
+                    let blocked = library.data.hidden.union(library.membersOnly).union(library.data.disliked ?? [])
+                    let ratings = account.ratings
+                    var result = try await InnerTubeHome.load(after:more ? page.token : nil,excluding:known) { clip in
+                        !watched.seen(clip.id) && !blocked.contains(clip.id) && ratings[clip.id] != .dislike
+                    } fetch: { cursor in
+                        guard key == requested else { throw CancellationError() }
+                        return try await account.homeSession.page(profile:profile,channel:account.channel?.id,after:cursor)
+                    }
+                    guard key == requested else { throw CancellationError() }
+                    if mode == .youtube { return FeedWindow(page:result,youtubeHome:true) }
+                    var recommendation = await ranked(result.clips,more:more)
+                    guard !recommendation.page.clips.isEmpty else { throw CatalogError.noResults }
+                    result.clips = HomeMode.blend(youtube:result.clips,local:recommendation.page.clips)
+                    recommendation.page.clips = result.clips
+                    return FeedWindow(page:result,recommendation:recommendation,youtubeHome:true)
+                } catch {
+                    try Task.checkCancellation()
+                    guard key == requested else { throw CancellationError() }
+                }
+            }
+            // A web cursor cannot be used with the public catalog or the local channel pager.
+            var local = try await fetchLocal(request,personal:personal,more:false,previousIDs:previousIDs)
+            let reason = requested.homeProfile == nil ? "Connect YouTube Home in Settings → Recommendations." :
+                "YouTube Home unavailable. Refresh to retry."
+            local.notice = ["Using FlowNeuro. " + reason,local.notice].compactMap { $0 }.joined(separator:" ")
+            return local
+        }
+        return try await fetchLocal(request,personal:personal,more:more,previousIDs:previousIDs)
+    }
+
+    private func fetchLocal(_ request:Feed,personal:Bool,more:Bool,previousIDs:Set<String>) async throws -> FeedWindow {
         let pagingHome = more && request == .home && flowActive && library.flow.enabled
         var notice = more ? window.notice : nil
         var remainingShortChannels = [FeedChannel]()
@@ -675,7 +755,7 @@ struct Browsing: View {
         // A failed continuation still leaves a usable first page.
         if feed == .home,!more,refreshSeed != 0 {
             let old = Set(page.clips.map(\.id)).union(previousIDs)
-            let cursor = page.token != nil && !page.version.isEmpty ? page : result
+            let cursor = !window.youtubeHome && page.token != nil && !page.version.isEmpty ? page : result
             if result.clips.prefix(18).filter({ !old.contains($0.id) }).count < 12,
                cursor.token != nil,!cursor.version.isEmpty,
                let extra = try? await Catalog.shared.page(request,after:cursor) {

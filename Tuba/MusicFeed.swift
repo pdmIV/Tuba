@@ -1,12 +1,15 @@
 import SwiftUI
 
 struct MusicFeed: View {
-    private struct Request: Hashable {
-        let surface: FlowMusic.Surface
-        let personal: Bool
-        let seed: String
-        let revision: Int
-        let salt: Int
+    private typealias Request = MusicRequest
+    private struct ResultPage: Sendable {
+        let source: Request.Source
+        let page: Page
+        var relatedID: String? {
+            if case .related(let id) = source.feed { return id }
+            return nil
+        }
+        var token: String? { page.version.isEmpty ? nil : page.token }
     }
 
     @Environment(Library.self) private var library
@@ -15,9 +18,13 @@ struct MusicFeed: View {
     @AppStorage("flowDiscovery") private var discovery = false
     @State private var surface = FlowMusic.Surface.quick
     @State private var radioSeed = ""
-    @State private var refreshSalt = 0
+    @State private var rotations: [Request:Int] = [:]
+    // Freeze prior impressions so this load cannot demote its own results.
+    @State private var priorShown: [Request:[String:Date]] = [:]
+    @State private var pendingImpressions = Set<String>()
+    @State private var stations: [Request:FlowMusic.RadioConsensus] = [:]
     @State private var pages: [Request:[Clip]] = [:]
-    @State private var continuations: [Request:[Page]] = [:]
+    @State private var continuations: [Request:[ResultPage]] = [:]
     @State private var pageDepth: [Request:Int] = [:]
     @State private var exhausted: Set<Request> = []
     @State private var loading: Request?
@@ -34,36 +41,36 @@ struct MusicFeed: View {
     private var personalActive: Bool { discovery && !library.privateMode }
 
     private var request: Request {
-        let activeSeed = surface == .radio ? radioSeed : ""
-        return Request(
-            surface: surface,
-            personal: personalActive,
-            seed: activeSeed,
-            revision: personalActive ? library.flow.revision : 0,
-            salt: refreshSalt
-        )
+        Request(surface: surface, personal: personalActive, seed: radioSeed, model: model)
     }
 
-    private func canLoadMore(_ requested: Request, hasSeeds: Bool) -> Bool {
+    private func canLoadMore(_ requested: Request) -> Bool {
         guard !exhausted.contains(requested), !TubaApp.testing else { return false }
         let hasCursors = !(continuations[requested] ?? []).isEmpty
-        let canRotate = requested.personal && hasSeeds && (pageDepth[requested] ?? 0) < maxSeedDepth
+        let canRotate = requested.hasSeeds && (pageDepth[requested] ?? 0) < maxSeedDepth
         return hasCursors || canRotate
     }
 
     var body: some View {
-        let current = model
+        let activeRequest = request
+        var current = model
+        if let shown = priorShown[activeRequest] { current.shown = shown }
         let seedArtists = current.seedArtistNames(limit: 12)
         let hasSeeds = !seedArtists.isEmpty || !(current.seedTracks ?? []).isEmpty
         let disliked = library.data.disliked ?? []
         var seen = Set<String>()
         let history = library.privateMode ? [] : library.data.liked + library.data.saved + library.data.history
         let now = Date()
-        let catalog = pages[request] ?? []
+        let catalog = pages[activeRequest] ?? []
         let local = current.tracks.values.sorted { $0.id < $1.id } + history.filter(\.musicTrack)
         let candidates: [Clip] = switch surface {
         case .quick: current.heavy(now: now) + catalog + local
-        case .radio: catalog + current.daily(now: now).flatMap { $0 } + local
+        case .radio:
+            if activeRequest.seed.isEmpty {
+                catalog + current.daily(now: now).flatMap { $0 } + local
+            } else {
+                catalog + local.filter { $0.matchesMusicArtist(activeRequest.seed) }
+            }
         case .discover: catalog + local
         }
         let items = current.deduplicateSongs(candidates.filter {
@@ -72,18 +79,18 @@ struct MusicFeed: View {
                 seen.insert($0.id).inserted
         })
         let unheard = items.filter { current.history[$0.id]?.isEmpty != false }
-        let ranked = current.mix(surface == .discover && unheard.count >= 6 ? unheard : items, surface: surface, now: now)
+        let ranked = current.mix(surface == .discover && unheard.count >= 6 ? unheard : items, surface: surface, now: now,
+                                 radio: stations[activeRequest] ?? .init())
         let diversified = FlowMusic.diversifyArtists(ranked, surface: surface)
         let tracks = current.demoteShownAndSkipped(diversified, surface: surface, now: now)
-        let activeRequest = request
-        let moreAvailable = canLoadMore(activeRequest, hasSeeds: hasSeeds)
+        let moreAvailable = canLoadMore(activeRequest)
 
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 8) {
                     Image(systemName: surface.symbol).font(.system(size: 30, weight: .medium)).accessibilityHidden(true)
                     Text(surface.rawValue).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text(subtitle(for: surface, radioSeed: radioSeed, hasSeeds: hasSeeds && personalActive))
+                    Text(subtitle(for: surface, radioSeed: activeRequest.seed, hasSeeds: hasSeeds && personalActive))
                         .font(.subheadline).foregroundStyle(.white.opacity(0.86))
                 }.foregroundStyle(.white).padding(22).frame(maxWidth: .infinity, alignment: .leading)
                     .background(LinearGradient(colors: surface.gradient, startPoint: .topLeading, endPoint: .bottomTrailing),
@@ -94,7 +101,7 @@ struct MusicFeed: View {
                 }.pickerStyle(.segmented).accessibilityIdentifier("music-mix")
 
                 if surface == .radio && personalActive && !seedArtists.isEmpty {
-                    radioChipBar(artists: Array(seedArtists.prefix(8)))
+                    radioChipBar(artists: Array(seedArtists.prefix(8)), selection: activeRequest.seed)
                 }
 
                 if !hasSeeds && !spotify.connected && !TubaApp.testing {
@@ -122,15 +129,18 @@ struct MusicFeed: View {
                     }.buttonStyle(.plain)
                 }
 
-                if loading == activeRequest && catalog.isEmpty {
+                if catalog.isEmpty && failed != activeRequest {
                     ProgressView("Finding \(surface.rawValue.lowercased())…").frame(maxWidth: .infinity)
                 } else {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { index, clip in
                         VideoCard(clip: clip, compact: true)
+                            .modifier(FeedImpression(enabled: !library.privateMode && !TubaApp.testing) {
+                                if !library.privateMode { pendingImpressions.insert(clip.id) }
+                            })
                             .onAppear {
                                 if moreAvailable, loading == nil, !loadingMore,
                                    tracks.count >= 4, index >= tracks.count - 3 {
-                                    Task { await loadMore(for: activeRequest, hasSeeds: hasSeeds) }
+                                    Task { await loadMore(for: activeRequest) }
                                 }
                             }
                     }
@@ -138,7 +148,7 @@ struct MusicFeed: View {
                         ProgressView().frame(maxWidth: .infinity)
                     } else if moreAvailable && !tracks.isEmpty && loading == nil {
                         Button("Load more") {
-                            Task { await loadMore(for: activeRequest, hasSeeds: hasSeeds) }
+                            Task { await loadMore(for: activeRequest) }
                         }.buttonStyle(.glass).frame(maxWidth: .infinity)
                     }
                 }
@@ -152,35 +162,40 @@ struct MusicFeed: View {
         }
         .navigationTitle("Music")
         .oledCanvas()
-        .task(id: request) { await refresh(request) }
+        .task(id: pendingImpressions.isEmpty) {
+            guard !pendingImpressions.isEmpty else { return }
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { return }
+            flushImpressions()
+        }
+        .onDisappear { flushImpressions() }
+        .onChange(of: library.privateMode) { _, _ in pendingImpressions.removeAll() }
+        .task(id: activeRequest) { await refresh(activeRequest) }
         .refreshable {
-            let nextSalt = refreshSalt &+ 1
-            refreshSalt = nextSalt
-            let next = Request(
-                surface: surface,
-                personal: personalActive,
-                seed: surface == .radio ? radioSeed : "",
-                revision: personalActive ? library.flow.revision : 0,
-                salt: nextSalt
-            )
-            let task = Task { await refresh(next, force: true) }
-            await task.value
+            rotations[activeRequest, default: 0] += 1
+            await refresh(activeRequest, force: true)
         }
     }
 
-    private func radioChipBar(artists: [String]) -> some View {
+    private func flushImpressions() {
+        if !library.privateMode && !pendingImpressions.isEmpty {
+            library.flow.recordMusicImpressions(pendingImpressions)
+        }
+        pendingImpressions.removeAll()
+    }
+
+    private func radioChipBar(artists: [String], selection: String) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                seedChip(title: "Your mix", value: "")
+                seedChip(title: "Your mix", value: "", active: selection.isEmpty)
                 ForEach(artists, id: \.self) { artist in
-                    seedChip(title: artist, value: artist)
+                    seedChip(title: artist, value: artist, active: selection == artist)
                 }
             }
         }
     }
 
-    private func seedChip(title: String, value: String) -> some View {
-        let active = radioSeed == value
+    private func seedChip(title: String, value: String, active: Bool) -> some View {
         return Button {
             radioSeed = value
         } label: {
@@ -206,135 +221,44 @@ struct MusicFeed: View {
         }
     }
 
-    private func rotated<T>(_ items: [T], count: Int, offset: Int) -> [T] {
-        guard !items.isEmpty, count > 0 else { return [] }
-        let take = min(count, items.count)
-        let start = abs(offset) % items.count
-        return (0..<take).map { items[(start + $0) % items.count] }
-    }
-
-    private func feeds(for requested: Request, depth: Int = 0) -> [Feed] {
-        guard requested.personal, let current = library.flow.state.music else {
-            return depth == 0 ? [.search(requested.surface.catalogQuery)] : []
-        }
-        let now = Date()
-        let taste = current.taste(now: now)
-        let artists = current.seedArtistNames(limit: 24)
-        let seedTracks = current.seedTrackQueries(limit: 24)
-        guard !artists.isEmpty || !seedTracks.isEmpty else {
-            return depth == 0 ? [.search(requested.surface.catalogQuery)] : []
-        }
-
-        let offsetBase = requested.salt + depth
-        var queries = [Feed]()
-        switch requested.surface {
-        case .quick:
-            let picks = rotated(seedTracks, count: 2, offset: offsetBase * 2)
-            for track in picks {
-                queries.append(.search(String("\(track.artist) \(track.title)".prefix(75)) + " official audio"))
-            }
-            let artistPick = rotated(artists, count: max(1, 3 - queries.count), offset: offsetBase)
-            for artist in artistPick {
-                queries.append(.search(String(artist.prefix(75)) + " official audio"))
-            }
-        case .radio:
-            if !requested.seed.isEmpty {
-                if depth == 0 {
-                    let target = requested.seed.lowercased()
-                    if let local = current.tracks.values.first(where: {
-                        !current.blocked.contains($0.artistKey) &&
-                            $0.channel.lowercased().contains(target) &&
-                            Clip.valid($0.id)
-                    }) {
-                        queries.append(.related(local.id))
-                    }
-                    queries.append(.search(String(requested.seed.prefix(70)) + " similar artists songs"))
-                    queries.append(.search(String(requested.seed.prefix(75)) + " official audio"))
-                } else {
-                    queries.append(.search(String(requested.seed.prefix(70)) + " radio mix songs"))
-                }
-            } else {
-                if depth == 0 {
-                    let localSeed = current.heavy(now: now).first ?? current.tracks.values
-                        .filter { !current.blocked.contains($0.artistKey) }
-                        .max { (current.history[$0.id]?.last ?? .distantPast) < (current.history[$1.id]?.last ?? .distantPast) }
-                    if let localSeed, Clip.valid(localSeed.id) {
-                        queries.append(.related(localSeed.id))
-                    }
-                }
-                for artist in rotated(artists, count: queries.isEmpty ? 3 : 2, offset: offsetBase * 2) {
-                    queries.append(.search(String(artist.prefix(70)) + " similar artists songs"))
+    private func fetchPages(_ targets: [Request.Source], after cursors: [ResultPage] = []) async -> [ResultPage] {
+        await withTaskGroup(of: (Int, ResultPage?).self) { group in
+            for (index, source) in targets.enumerated() {
+                let previous = cursors.isEmpty ? nil : cursors[index].page
+                group.addTask {
+                    let page = try? await Catalog.shared.page(source.feed, after: previous)
+                    return (index, page.map { ResultPage(source: source, page: $0) })
                 }
             }
-        case .discover:
-            if depth == 0, let genre = taste.topGenres[FlowProfile.slot(now)].first {
-                queries.append(.search("new " + String(genre.prefix(70)) + " official music"))
-            }
-            let start = offsetBase * 2 + 1
-            let anchors = rotated(artists, count: 2, offset: start)
-            for anchor in anchors {
-                let neighbours = current.relatedArtists(for: anchor, limit: 4)
-                if let neighbour = rotated(neighbours, count: 1, offset: offsetBase).first {
-                    queries.append(.search(String(neighbour.prefix(70)) + " official audio"))
-                } else {
-                    queries.append(.search("artists like " + String(anchor.prefix(65)) + " official audio"))
-                }
-            }
-            if queries.count < 3, let extra = rotated(artists, count: 1, offset: start + 2).first {
-                queries.append(.search("artists like " + String(extra.prefix(65)) + " official audio"))
-            }
-        }
-        return queries.isEmpty && depth == 0 ? [.search(requested.surface.catalogQuery)] : queries
-    }
-
-    private func fetchPages(_ targets: [Feed]) async -> [Page] {
-        await withTaskGroup(of: (Int, Feed, Page?).self) { group in
-            for (index, feed) in targets.enumerated() {
-                group.addTask { (index, feed, try? await Catalog.shared.page(feed)) }
-            }
-            var parts = [(Int, Feed, Page)]()
-            for await (index, feed, page) in group {
-                if let page { parts.append((index, feed, page)) }
-            }
-            let ordered = parts.sorted { $0.0 < $1.0 }
-            for (_, feed, page) in ordered {
-                if !library.privateMode, case .related(let seedID) = feed,
-                   let seed = library.flow.state.music?.tracks[seedID] {
-                    library.flow.recordRelatedMusic(seed, related: page.clips)
-                }
-            }
-            return ordered.map(\.2)
-        }
-    }
-
-    private func fetchContinuations(_ cursors: [Page]) async -> [Page] {
-        await withTaskGroup(of: (Int, Page?).self) { group in
-            for (index, previous) in cursors.prefix(3).enumerated() {
-                group.addTask { (index, try? await Catalog.shared.page(.home, after: previous)) }
-            }
-            var parts = [(Int, Page)]()
-            for await (index, page) in group {
-                if let page { parts.append((index, page)) }
+            var parts = [(Int, ResultPage)]()
+            for await (index, result) in group {
+                if let result { parts.append((index, result)) }
             }
             return parts.sorted { $0.0 < $1.0 }.map(\.1)
         }
     }
 
-    private func musicClips(from fetched: [Page], model current: FlowMusic) -> [Clip] {
+    private func musicClips(from fetched: [ResultPage], model current: FlowMusic,
+                            station: inout FlowMusic.RadioConsensus) -> [Clip] {
         var seen = Set<String>()
-        let filtered = fetched.flatMap { page in
-            page.clips.filter { !$0.short && $0.live != true && ($0.musicTrack || $0.flowMusic) }.prefix(20)
-        }.filter { seen.insert($0.id).inserted }
-        return current.deduplicateSongs(filtered)
+        var clips = [Clip]()
+        for result in fetched {
+            for clip in result.page.clips.lazy.filter(result.source.accepts).prefix(20) {
+                if let seed = result.relatedID { station.record(clip, from: seed) }
+                if seen.insert(clip.id).inserted { clips.append(clip) }
+            }
+        }
+        return current.deduplicateSongs(clips)
     }
 
     private func refresh(_ requested: Request, force: Bool = false) async {
-        guard force || pages[requested] == nil else { return }
+        guard requested == request, force || pages[requested] == nil else { return }
         if TubaApp.testing {
             pages[requested] = [Clip(id: "fixture-\(requested.surface)", title: "\(requested.surface.rawValue) fixture", category: "Music")]
             return
         }
-        let targets = feeds(for: requested, depth: 0)
+        let rotation = rotations[requested, default: 0]
+        let targets = requested.sources(model: model, rotation: rotation)
         let id = UUID()
         requestID = id
         loading = requested
@@ -342,27 +266,38 @@ struct MusicFeed: View {
         failed = nil
         exhausted.remove(requested)
         defer { if id == requestID { loading = nil } }
-        let fetched = await fetchPages(targets)
+        var fetched = await fetchPages(targets)
         guard !Task.isCancelled, id == requestID, requested == request else { return }
-        let clips = musicClips(from: fetched, model: model)
+        var station = FlowMusic.RadioConsensus()
+        var clips = musicClips(from: fetched, model: model, station: &station)
+        if requested.surface == .radio, requested.hasSeeds {
+            let seeds = requested.radioSeeds(model: model, matches: clips, rotation: rotation) { clip in
+                !library.membersOnly.contains(clip.id) && !library.data.hidden.contains(clip.id) &&
+                    library.data.disliked?.contains(clip.id) != true && account.ratings[clip.id] != .dislike
+            }
+            let related = await fetchPages(seeds.map { Request.Source(feed: .related($0.id)) })
+            guard !Task.isCancelled, id == requestID, requested == request else { return }
+            for result in related {
+                if !library.privateMode, let seed = seeds.first(where: { $0.id == result.relatedID }) {
+                    library.flow.recordRelatedMusic(seed, related: result.page.clips)
+                }
+            }
+            let neighbors = musicClips(from: related, model: model, station: &station)
+            clips = model.deduplicateSongs(clips + neighbors)
+            fetched += related
+        }
         if clips.isEmpty {
             failed = requested
         } else {
+            priorShown[requested] = model.shown ?? [:]
             pages[requested] = clips
             pageDepth[requested] = 0
-            continuations[requested] = fetched.filter { $0.token != nil && !$0.version.isEmpty }
-            if !library.privateMode {
-                let ids = Array(clips.prefix(12).map(\.id))
-                let now = Date()
-                library.flow.edit { state in
-                    if state.music == nil { state.music = FlowMusic() }
-                    state.music?.markShown(ids, now: now)
-                }
-            }
+            continuations[requested] = fetched.filter { $0.token != nil }
+            if requested.surface == .radio { stations[requested] = station }
         }
     }
 
-    private func loadMore(for requested: Request, hasSeeds: Bool) async {
+    private func loadMore(for requested: Request) async {
         guard !loadingMore, loading == nil, requested == request, !exhausted.contains(requested), !TubaApp.testing else { return }
         let id = requestID
         loadingMore = true
@@ -372,43 +307,45 @@ struct MusicFeed: View {
         var known = Set(existing.map(\.id))
         var knownSongs = Set(existing.map(\.songFingerprint))
         var added = [Clip]()
-        var nextCursors = [Page]()
+        var nextCursors = [ResultPage]()
         let currentModel = model
+        var station = stations[requested] ?? .init()
 
         let cursors = continuations[requested] ?? []
         if !cursors.isEmpty {
-            let nextPages = await fetchContinuations(cursors)
+            let nextPages = await fetchPages(cursors.map(\.source), after: cursors)
             guard !Task.isCancelled, id == requestID, requested == request else { return }
             for page in nextPages {
-                if let token = page.token, !page.version.isEmpty,
+                if let token = page.token,
                    !cursors.contains(where: { $0.token == token }) {
                     nextCursors.append(page)
                 }
             }
-            added += musicClips(from: nextPages, model: currentModel).filter {
+            added += musicClips(from: nextPages, model: currentModel, station: &station).filter {
                 known.insert($0.id).inserted && knownSongs.insert($0.songFingerprint).inserted
             }
         }
 
         var depth = pageDepth[requested] ?? 0
-        if added.count < 4, requested.personal, hasSeeds, depth < maxSeedDepth {
+        if added.count < 4, requested.hasSeeds, depth < maxSeedDepth {
             depth += 1
-            let nextFeeds = feeds(for: requested, depth: depth)
+            let nextFeeds = requested.sources(model: currentModel, rotation: rotations[requested, default: 0], depth: depth)
             if !nextFeeds.isEmpty {
                 let extraPages = await fetchPages(nextFeeds)
                 guard !Task.isCancelled, id == requestID, requested == request else { return }
-                nextCursors += extraPages.filter { $0.token != nil && !$0.version.isEmpty }
-                added += musicClips(from: extraPages, model: currentModel).filter {
+                nextCursors += extraPages.filter { $0.token != nil }
+                added += musicClips(from: extraPages, model: currentModel, station: &station).filter {
                     known.insert($0.id).inserted && knownSongs.insert($0.songFingerprint).inserted
                 }
             }
             pageDepth[requested] = depth
         }
 
+        if requested.surface == .radio { stations[requested] = station }
         continuations[requested] = nextCursors
         if !added.isEmpty {
             pages[requested] = existing + added
-        } else if nextCursors.isEmpty && (!requested.personal || !hasSeeds || depth >= maxSeedDepth) {
+        } else if nextCursors.isEmpty && (!requested.hasSeeds || depth >= maxSeedDepth) {
             exhausted.insert(requested)
         }
     }
@@ -427,13 +364,6 @@ private extension FlowMusic.Surface {
         case .quick: [Color.indigo, Color.purple.opacity(0.9), Color.indigo.opacity(0.7)]
         case .radio: [Color.purple, Color.pink.opacity(0.8), Color.indigo.opacity(0.8)]
         case .discover: [Color.teal, Color.indigo.opacity(0.85), Color.blue.opacity(0.75)]
-        }
-    }
-    var catalogQuery: String {
-        switch self {
-        case .quick: "popular official music videos"
-        case .radio: "radio singles official audio songs"
-        case .discover: "new independent music releases official audio"
         }
     }
     var subtitle: String {

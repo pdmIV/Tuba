@@ -26,6 +26,7 @@ struct FeedWindow {
     var notice:String?
     var recommendation:FlowResult?
     var fromReserve = false
+    var youtubeHome = false
 
     // Commit rows and pagination together. A failed refresh must not consume
     // channel seeds or invalidate the previous continuation.
@@ -48,6 +49,8 @@ struct FeedKey: Hashable {
     let account:UUID?
     var flow = false
     var discover = false
+    var homeMode:HomeMode?
+    var homeProfile:UUID?
 }
 
 struct FeedChannel:Sendable,Hashable {

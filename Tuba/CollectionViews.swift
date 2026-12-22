@@ -440,12 +440,38 @@ struct Preferences: View {
 }
 
 private struct RecommendationSettings:View {
+    @Environment(YouTubeAccount.self) private var account
+    @AppStorage("signedInHomeMode") private var mode = HomeMode.hybrid
+    @State private var connectHome = false
+    @State private var disconnectHome = false
     @Environment(Library.self) private var library
     @AppStorage("flowNeuro") private var enabled = false
     @AppStorage("flowDiscovery") private var discovery = false
     @State private var confirm = false
     var body:some View {
         Form {
+            Section {
+                Picker("Signed-in Home", selection:$mode) {
+                    ForEach(HomeMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }.accessibilityIdentifier("home-mode")
+                switch mode {
+                case .hybrid: Text("Rank YouTube Home videos with Tuba’s local recommendations.")
+                case .youtube: Text("Keep YouTube’s order and apply your watch history and visibility filters.")
+                case .flow: Text("Build Home from subscriptions, liked channels and local recommendations.")
+                }
+                if account.homeSession.identifier != nil {
+                    Label("YouTube Home linked",systemImage:"link")
+                    Button("Disconnect YouTube Home",role:.destructive) { disconnectHome = true }
+                } else if mode.usesYouTube {
+                    if account.connected {
+                        Button("Connect YouTube Home") { connectHome = true }
+                    } else {
+                        Text("Sign in under YouTube account to connect your Home feed.").foregroundStyle(.secondary)
+                    }
+                }
+            } header: { Text("For You") } footer: {
+                Text("Hybrid and YouTube use a separate YouTube web sign-in stored on this device. If the feed is unavailable, Tuba falls back to FlowNeuro. Pausing history suspends the web feed.")
+            }
             Section {
                 Toggle("FlowNeuro",isOn:$enabled)
             } footer: {
@@ -468,6 +494,10 @@ private struct RecommendationSettings:View {
         }
         .oledList()
         .navigationTitle("Recommendations")
+        .sheet(isPresented:$connectHome) { HomeConnectionSheet() }
+        .confirmationDialog("Clear the YouTube Home web session?",isPresented:$disconnectHome) {
+            Button("Disconnect YouTube Home",role:.destructive) { account.homeSession.disconnect() }
+        } message: { Text("You’ll stay signed in to your Tuba YouTube account.") }
         .confirmationDialog("Reset video, Shorts and music profiles?",isPresented:$confirm) {
             Button("Reset",role:.destructive) { library.flow.reset() }
         }

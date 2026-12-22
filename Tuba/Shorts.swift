@@ -147,6 +147,17 @@ struct ShortsPlayer: View {
                     .frame(width:44,height:44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Shorts gallery")
         }
+        .overlay(alignment:.topTrailing) {
+            if immersive {
+                TimelineView(.everyMinute) { tick in
+                    Text(tick.date,format:.dateTime.hour().minute())
+                        .font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .padding(.horizontal,10).padding(.vertical,5)
+                        .background(.black.opacity(0.48),in:Capsule())
+                        .accessibilityIdentifier("shorts-clock")
+                }.padding(.top,8).padding(.trailing,12).allowsHitTesting(false)
+            }
+        }
         .foregroundStyle(.white).preferredColorScheme(.dark).statusBarHidden(immersive)
         .onAppear {
             guard !started, clips.indices.contains(index) else { return }

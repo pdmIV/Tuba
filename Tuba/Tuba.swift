@@ -33,7 +33,10 @@ struct TubaApp: App {
                 .task(id:account.sessionID) {
                     if account.connected && account.channel == nil && !account.busy { await account.refresh() }
                 }
-                .onChange(of: player.library.privateMode) { _, _ in player.historyModeChanged() }
+                .onChange(of: player.library.privateMode) { _, paused in
+                    if paused { account.homeSession.stopReading() }
+                    player.historyModeChanged()
+                }
                 .onChange(of:scene) { _,phase in
                     if phase == .active {
                         account.refreshClientID()

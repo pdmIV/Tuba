@@ -204,6 +204,49 @@ final class TranscriptInsightsTests:XCTestCase {
         XCTAssertTrue(storage.data(forKey:"transcriptSummaries") == nil)
     }
 
+    @MainActor func testSwitchingProvidersNeverRelabelsCachedAnalysis() throws {
+        let suite = "TranscriptTests."+UUID().uuidString
+        let storage = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { storage.removePersistentDomain(forName:suite) }
+        let id = "abcdefghijk"
+        let remote = TranscriptInsights.Saved(video:id,provider:.openAI,model:OpenAITranscript.model,
+                                              result:.init(summary:"Remote",topics:["Jazz"]),sampled:false)
+        let local = TranscriptInsights.Saved(video:id,provider:.apple,model:"Apple Intelligence",
+                                             result:.init(summary:"Local",topics:["Guitar"]),sampled:false)
+        storage.set(try JSONEncoder().encode([remote,local]),forKey:"transcriptSummaries")
+        let insights = TranscriptInsights(ephemeral:false,storage:storage)
+        for provider in [TranscriptProvider.openAI,.apple,.off,.apple,.openAI] {
+            insights.provider = provider
+            let expected:String? = provider == .off ? nil : (provider == .apple ? "Local" : "Remote")
+            XCTAssertEqual(insights.summary(for:id)?.result.summary,expected)
+        }
+    }
+
+    @MainActor func testServerKeySurvivesSettingsResetAndCanBeDeleted() throws {
+        let suite = "TranscriptTests."+UUID().uuidString
+        let storage = try XCTUnwrap(UserDefaults(suiteName:suite))
+        let endpoint = try TranscriptEndpoint(address:"https://example.invalid/\(UUID().uuidString)",model:"test")
+        defer {
+            try? TranscriptAPIKey.remove(account:endpoint.account,storage:.device)
+            storage.removePersistentDomain(forName:suite)
+        }
+        let original = TranscriptInsights(ephemeral:false,storage:storage)
+        original.provider = .compatible
+        try original.saveEndpoint(endpoint)
+        try original.saveAPIKey("test-only",forCustom:true)
+        XCTAssertEqual(original.customStorage,.device)
+        storage.removePersistentDomain(forName:suite)
+        let restored = TranscriptInsights(ephemeral:false,storage:storage)
+        restored.provider = .compatible
+        restored.refreshKeyStatus()
+        XCTAssertTrue(restored.otherServerAccounts.contains(endpoint.account))
+        try restored.saveEndpoint(endpoint)
+        XCTAssertTrue(restored.hasCustomKey)
+        try restored.removeKey(account:endpoint.account)
+        XCTAssertFalse(restored.hasCustomKey)
+        XCTAssertNil(try TranscriptAPIKey.read(account:endpoint.account))
+    }
+
     @MainActor func testOnDeviceTranscriptGeneration() async throws {
         #if targetEnvironment(simulator)
         // A simulator can report .available even when its host has no model assets.

@@ -88,6 +88,18 @@ extension Clip {
         return Self.normalizedSongText(value)
     }
 
+    func matchesMusicArtist(_ name:String) -> Bool {
+        let artist = Self.normalizedSongText(name)
+        guard !artist.isEmpty else { return false }
+        let channelName = normalizedMusicChannel
+        if !channelName.isEmpty && channelName.replacingOccurrences(of:" ",with:"") ==
+            artist.replacingOccurrences(of:" ",with:"") { return true }
+        if Self.normalizedSongText(channel) == artist { return true }
+        // Labels often credit the artist before a dash in the video title.
+        let credit = parsedSongParts()
+        return credit.hadSeparator && credit.artist == artist
+    }
+
     private func parsedSongParts() -> (artist:String,song:String,variants:Set<String>,hadSeparator:Bool) {
         let lowerTitle = title.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX")).lowercased()
         var variants = Set<String>()
@@ -689,7 +701,28 @@ struct FlowMusic:Codable,Sendable {
     }
 
     enum Surface:String,CaseIterable { case quick = "Quick picks", radio = "Radio", discover = "Discover" }
-    func mix(_ input:[Clip],surface:Surface,now:Date,calendar:Calendar = .current) -> [Clip] {
+    // Count each source song at most once, even across continuation pages
+    // and multiple uploads. These votes live only for the current station.
+    struct RadioConsensus:Sendable {
+        private var songs:[String:Set<String>] = [:]
+        private var artists:[String:Set<String>] = [:]
+        private var fingerprints:[String:String] = [:]
+
+        mutating func record(_ clip:Clip,from seed:String) {
+            let song = clip.songFingerprint
+            fingerprints[clip.id] = song
+            songs[song,default:[]].insert(seed)
+            if !clip.artistKey.isEmpty { artists[clip.artistKey,default:[]].insert(seed) }
+        }
+
+        func bonus(_ clip:Clip) -> Double {
+            let songCount = fingerprints[clip.id].flatMap { songs[$0]?.count } ?? 0
+            let artistCount = artists[clip.artistKey]?.count ?? 0
+            return 0.12 * Double(max(0,songCount-1)) + 0.05 * Double(max(0,artistCount-1))
+        }
+    }
+
+    func mix(_ input:[Clip],surface:Surface,now:Date,calendar:Calendar = .current,radio:RadioConsensus = .init()) -> [Clip] {
         let anchors = artists.sorted { $0.value.score > $1.value.score }.prefix(12).map(\.key)
         let target = surface == .quick ? 0.15 : min(0.95,max(0.05,(surface == .radio ? 0.35 : 0.75)+(appetite-0.3)*0.5))
         func affinity(_ key:String) -> Double {
@@ -709,7 +742,7 @@ struct FlowMusic:Codable,Sendable {
             let novel = key.isEmpty || seen.contains(key) ? 0.0 : appetite
             switch surface {
             case .quick: return 0.50*familiar+0.35*act+0.25*rot+0.15*co+0.05*novel+0.10*prox+0.15*context
-            case .radio: return 0.35*familiar+0.20*act+0.20*rot+0.25*co+0.25*novel+0.15*prox+0.20*context
+            case .radio: return 0.35*familiar+0.20*act+0.20*rot+0.25*co+0.25*novel+0.15*prox+0.20*context+radio.bonus(c)
             case .discover: return 0.15*familiar+0.05*act+0.10*rot+0.20*co+0.60*novel+0.20*prox+0.08*context
             }
         }

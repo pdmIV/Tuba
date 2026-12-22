@@ -1028,6 +1028,17 @@ final class FlowEngine {
             }
         }
     }
+    func recordMusicImpressions(_ ids:Set<String>,now:Date = Date()) {
+        let fresh = ids.filter { id in
+            guard let date = state.music?.shown?[id] else { return true }
+            return now.timeIntervalSince(date) >= 1800
+        }
+        guard !fresh.isEmpty else { return }
+        enqueue(musicOnly:true) { state,_ in
+            if state.music == nil { state.music = FlowMusic() }
+            state.music?.markShown(Array(fresh),now:now)
+        }
+    }
     func recordRelatedMusic(_ seed:Clip,related:[Clip]) {
         guard seed.musicTrack,!related.isEmpty else { return }
         enqueue(musicOnly:true) { state,_ in
