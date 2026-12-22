@@ -54,4 +54,13 @@ final class FeedAccessTests:XCTestCase {
         clip.live = true
         XCTAssertFalse(clip.isRecentShort(at:now))
     }
+
+    func testDeeplyNestedFeedParsesWithoutStackOverflow() throws {
+        var json = #"{"videoRenderer":{"title":"Deep","videoId":"aaaaaaaaaaa","badges":[{"metadataBadgeRenderer":{"style":"DEFAULT"}}]}}"#
+        for _ in 0..<200 { json = #"{"nested":"# + json + "}" }
+        let page = try FeedParser.parse(Data(json.utf8))
+        XCTAssertEqual(page.clips.map(\.id),["aaaaaaaaaaa"])
+        let object = try JSONSerialization.jsonObject(with:Data(json.utf8))
+        XCTAssertEqual(FeedParser.first("videoId",in:object) as? String,"aaaaaaaaaaa")
+    }
 }
