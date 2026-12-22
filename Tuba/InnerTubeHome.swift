@@ -27,6 +27,15 @@ enum HomeLogin {
         }
     }
 
+    // Cancelling and reloading YouTube GET navigations programmatically keeps
+    // iOS from handing them off to the installed YouTube app as Universal Links.
+    static func shouldReloadInWebView(from current: URL?, to target: URL?, method: String?,
+                                      linkActivated: Bool, newWindow: Bool) -> Bool {
+        guard allows(target, interactive: false),
+              (method ?? "GET").uppercased() == "GET" else { return false }
+        return linkActivated || newWindow || !allows(current, interactive: false)
+    }
+
     // Google approval and the YouTube session can become available at
     // different times. Retry only pending sign-in, never an account mismatch.
     @MainActor static func verify(delay: Duration = .seconds(2),

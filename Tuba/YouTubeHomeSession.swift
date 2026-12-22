@@ -59,6 +59,8 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var popup: WKWebView?
     private(set) var navigationError: String?
     private(set) var verifying = false
+    @ObservationIgnored private var manualLoads = [ObjectIdentifier: URL]()
+    @ObservationIgnored private var reloadedURLs = [ObjectIdentifier: Set<URL>]()
 
     init(id: UUID = UUID(), interactive: Bool = true) {
         self.id = id
@@ -82,20 +84,36 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     func openHome() {
         closePopup()
         navigationError = nil
-        view.load(URLRequest(url: URL(string: "https://www.youtube.com/")!,
-                             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12))
+        let url = URL(string: "https://www.youtube.com/")!
+        let key = ObjectIdentifier(view)
+        reloadedURLs[key] = nil
+        manualLoads[key] = url
+        view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12))
     }
 
     func closePopup() {
-        popup?.stopLoading()
+        if let popup {
+            let key = ObjectIdentifier(popup)
+            manualLoads[key] = nil
+            reloadedURLs[key] = nil
+            popup.stopLoading()
+        }
         popup = nil
         navigationError = nil
         verifying = HomeLogin.allows(view.url, interactive: true) && !HomeLogin.allows(view.url, interactive: false)
     }
 
     func stop() {
-        popup?.stopLoading()
+        if let popup {
+            let key = ObjectIdentifier(popup)
+            manualLoads[key] = nil
+            reloadedURLs[key] = nil
+            popup.stopLoading()
+        }
         popup = nil
+        let key = ObjectIdentifier(view)
+        manualLoads[key] = nil
+        reloadedURLs[key] = nil
         view.stopLoading()
     }
 
@@ -128,19 +146,51 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard action.targetFrame?.isMainFrame != false else { decisionHandler(.allow); return }
         let url = action.request.url
+        let sourceKey = ObjectIdentifier(webView)
+        if let url, manualLoads[sourceKey] == url {
+            manualLoads[sourceKey] = nil
+            decisionHandler(.allow)
+            return
+        }
         let blankPopup = interactive && HomeLogin.isBlank(url) &&
             (webView === popup || (webView === view && popup == nil && action.targetFrame == nil))
         let allowed = blankPopup || HomeLogin.allows(url, interactive: interactive)
-        if !allowed && interactive && webView === (popup ?? view) {
-            navigationError = "Tuba blocked a redirect to \(url?.host ?? "an unsupported destination")."
+        guard allowed else {
+            if interactive && webView === (popup ?? view) {
+                navigationError = "Tuba blocked a redirect to \(url?.host ?? "an unsupported destination")."
+            }
+            decisionHandler(.cancel)
+            return
         }
-        decisionHandler(allowed ? .allow : .cancel)
+        if interactive, let url,
+           HomeLogin.shouldReloadInWebView(from: webView.url, to: url, method: action.request.httpMethod,
+                                           linkActivated: action.navigationType == .linkActivated,
+                                           newWindow: action.targetFrame == nil),
+           reloadedURLs[sourceKey]?.contains(url) != true {
+            reloadedURLs[sourceKey, default: []].insert(url)
+            let request = action.request
+            let newWindow = action.targetFrame == nil
+            let target = newWindow ? view : webView
+            decisionHandler(.cancel)
+            Task { @MainActor [weak self, weak target] in
+                guard let self, let target else { return }
+                if target === self.view && self.popup != nil && newWindow {
+                    self.closePopup()
+                }
+                self.manualLoads[ObjectIdentifier(target)] = url
+                target.load(request)
+            }
+            return
+        }
+        decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard interactive, webView === (popup ?? view) else { return }
         navigationError = nil
-        verifying = !HomeLogin.allows(webView.url, interactive: false)
+        let isYouTube = HomeLogin.allows(webView.url, interactive: false)
+        verifying = !isYouTube
+        if isYouTube { reloadedURLs[ObjectIdentifier(webView)] = nil }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

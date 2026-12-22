@@ -93,6 +93,24 @@ final class InnerTubeHomeTests: XCTestCase {
         }
     }
 
+    func testYouTubeRedirectReloadsInsideWebView() {
+        let google = URL(string:"https://accounts.google.com/v3/signin/challenge/dp")
+        let setSID = URL(string:"https://accounts.youtube.com/accounts/SetSID")
+        let home = URL(string:"https://www.youtube.com/")
+        let mobile = URL(string:"https://m.youtube.com/signin?action_handle_signin=true")
+
+        // Cross-origin post-2FA redirects to YouTube must reload programmatically to avoid Universal Links.
+        XCTAssertTrue(HomeLogin.shouldReloadInWebView(from:google,to:home,method:"GET",linkActivated:false,newWindow:false))
+        XCTAssertTrue(HomeLogin.shouldReloadInWebView(from:setSID,to:mobile,method:nil,linkActivated:false,newWindow:false))
+        XCTAssertTrue(HomeLogin.shouldReloadInWebView(from:home,to:home,method:"GET",linkActivated:true,newWindow:false))
+        XCTAssertTrue(HomeLogin.shouldReloadInWebView(from:home,to:home,method:"GET",linkActivated:false,newWindow:true))
+
+        // Normal in-app YouTube transitions, Google auth hops, and POST requests pass through directly.
+        XCTAssertFalse(HomeLogin.shouldReloadInWebView(from:home,to:mobile,method:"GET",linkActivated:false,newWindow:false))
+        XCTAssertFalse(HomeLogin.shouldReloadInWebView(from:home,to:google,method:"GET",linkActivated:true,newWindow:false))
+        XCTAssertFalse(HomeLogin.shouldReloadInWebView(from:google,to:home,method:"POST",linkActivated:false,newWindow:false))
+    }
+
     @MainActor func testHomeLoginVerifyRetriesOnlyPendingSignIn() async throws {
         let valid = Data(#"""
         {"responseContext":{"mainAppWebResponseContext":{"loggedOut":false}},
