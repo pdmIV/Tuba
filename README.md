@@ -38,7 +38,7 @@ Tap Home again while on Home to return to the top. Pull down at the top or pull 
 
 Choose **Home → Explore** for the Music, Gaming, Technology, News, Podcasts, Sports and Live feeds. Tap an icon tile to open its feed. **For You** keeps your main recommendations and Continue Watching.
 
-In **Music**, Quick Picks blends familiar tracks with popular videos, Radio focuses on related tracks and artists, and Discover pulls from a separate catalog of new releases. With discovery enabled and history active, Radio can use a recent track to find related videos.
+In **Music**, Quick Picks rotates across your favorite artists, top tracks and heavy rotation; Radio pairs a seed chip rail (**Your mix** plus your top artists) with related tracks and similar-artist searches; and Discover surfaces unheard tracks adjacent to your taste. Pull down to refresh for a fresh rotation of seeds. With discovery enabled and history active, Music can use learned artists, tracks and genres in YouTube searches.
 
 In Settings, open Colors for separate accent and progress colors. Turning off Show Continue Watching hides the shelf without clearing watch history or saved positions.
 
@@ -52,11 +52,11 @@ Enable **Settings → Recommendations → FlowNeuro** to use the on-device recom
 
 **Settings → Your taste** shows your persona, maturity and overall versus current time-of-day traits. Choose interests, boost or block topics, review proposed searches and manage channel memory. **Follow recent interests** uses similarity to recently watched titles across active days. Dislikes use FlowNeuro's negative feedback for videos and Shorts. **Mark as repetitive** pauses a subject for part of a week; undo it in Your taste. The Music tab uses its own artist and listening model, even when Home and Shorts use the public ranking. The text engine includes seven [Snowball](https://snowballstem.org/) stemmers under the [Snowball license](Tuba/Snowball/Snowball-License.txt).
 
-**Discover related videos** defaults off. Enabling it adds learned topics to Explore and lets Tuba send selected topics, video IDs and channel IDs to YouTube on refresh and pagination, and artist and genre searches on Music. Pausing history suspends learning and personalized discovery. **Settings → Import watch-history.json** and **Manage profiles** both include **Use existing watch history**. Set how many recent Takeout videos FlowNeuro should use (100–10,000, default 2,000), in addition to local watches. A green checkmark shows a successful run. Changing the limit does not remove what the profile has already learned. Manage profiles can also import, export or reset the video and music profiles independently. Backups contain personal data. Clearing local history or resetting all recommendations removes both profiles and the retained migration copy.
+**Discover related videos** defaults off. Enabling it adds learned topics to Explore and lets Tuba send selected topics, video IDs and channel IDs to YouTube on refresh and pagination, and artist, track and genre searches on Music. Pausing history suspends learning and personalized discovery. **Settings → Import watch-history.json** and **Manage profiles** both include **Use existing watch history**. Set how many recent Takeout videos FlowNeuro should use (100–10,000, default 2,000), in addition to local watches. A green checkmark shows a successful run. Changing the limit does not remove what the profile has already learned. Manage profiles can also import, export or reset the video and music profiles independently. Backups contain personal data. Clearing local history or resetting all recommendations removes both profiles and the retained migration copy.
 
 ## Transcript Insights
 
-In **Settings → Transcript Insights**, choose **Apple Intelligence** for on-device analysis on an eligible iPhone or iPad, **OpenAI** for the built-in model, or **OpenAI-compatible** for another server. Open a video's title → **Video details → Transcript insights** and tap **Analyze**. Shorts have a transcript button in the action rail. Analysis runs only on request and pauses with history. Tuba needs readable YouTube captions. It removes overlapping text and samples long transcripts. Remote providers receive caption text. Tuba never uploads video or audio for analysis.
+In **Settings → Transcript Insights**, choose **Apple Intelligence** for on-device analysis on an eligible iPhone or iPad, **OpenAI** for the built-in model, or **OpenAI-compatible** for another server. Open a video's title → **Video details → Transcript insights** and tap **Analyze**. Shorts have a transcript button in the action rail. Analysis runs only on request and pauses with history. Tuba requests readable public captions via YouTube's mobile player endpoint (falling back to the watch page when needed), removes overlapping text and samples long transcripts. Remote providers receive caption text. Tuba never uploads video or audio for analysis.
 
 For **OpenAI-compatible**, enter a trusted HTTPS base URL such as `https://example.com/v1` and the server's model ID. Tap **Save endpoint**, then save a separate bearer key if the server requires one. A base URL uses Chat Completions. You can also enter the full URL ending in `/chat/completions` or `/responses`. The model needs to return a JSON object with a `summary` string and a `topics` array of strings. Changing the URL removes the previous server key. Custom servers never receive the built-in OpenAI key and are excluded from its usage meter.
 
@@ -73,6 +73,16 @@ The OpenAI option sends the caption text to OpenAI using **GPT‑6 Luna**. The k
 
 Tuba requests `youtube.force-ssl` via authorization code with PKCE. The public OAuth client ID is saved to iCloud Keychain when sync is enabled. Refresh tokens live in the device-only Keychain. Access tokens stay in memory and only go to Google's APIs. Playback uses public streams. Google testing mode can require renewed sign-in.
 
+## Connect Spotify for Music tastes
+
+1. Open the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) with a Spotify Premium account and create an app.
+2. Under **Redirect URIs**, add **`tuba-spotify://callback`** exactly (no trailing slash). Enable **Web API** if shown, save the app, then copy only the 32-character **Client ID** from its settings (never paste your Client Secret).
+3. In Tuba, open **Settings → Spotify taste**, paste the Client ID, tap **Sign in with Spotify**, and turn on **Use taste profile in Music searches**.
+
+Tuba uses Authorization Code with PKCE and requests `user-top-read`, `user-read-recently-played`, `user-library-read` and `user-follow-read`. It syncs your short/medium/long top artists, top tracks, recent plays (cursor-tracked to avoid double-counting), up to 200 followed artists and up to 150 newest saved tracks into the on-device `FlowMusic` profile. Refresh tokens stay in the device-only Keychain; Spotify Personal-tier refresh tokens expire after 180 days, after which you can sign in again.
+
+You can also import Spotify data files without connecting the API: request **Extended streaming history** at [spotify.com/account/privacy](https://www.spotify.com/account/privacy/), then choose **Import Streaming_History_Audio JSON** on the same screen. Multi-select `Streaming_History_Audio_*.json` files (or standard `StreamingHistory_music_*.json`). Plays shorter than 30 seconds and non-music entries are ignored, and all imported history stays on the device.
+
 ## Personalized views and history
 
 - Home and Shorts default to **For You** after sign-in. Tuba mixes recent uploads from subscribed channels and creators of liked videos, excluding videos recognized in local or imported history. This applies to FlowNeuro discovery and public fallback suggestions too. Continue Watching is a separate shelf for resuming unfinished videos. **Explore** returns to the public catalog.
@@ -87,7 +97,7 @@ The official [YouTube API policies](https://developers.google.com/youtube/terms/
 
 ## Privacy and service limits
 
-The app connects directly to YouTube and its media hosts using an unofficial integration. The [YouTubeKit dependency](https://github.com/alexeichhorn/YouTubeKit) is pinned and configured for local operation. There is no Tuba server, analytics SDK or shared API key. The Apple test stream contacts Apple. When enabled, SponsorBlock sends the first four hexadecimal characters of a video ID hash to sponsor.ajay.app. Pausing history also turns off SponsorBlock lookups. Exports contain local viewing history, saved videos and searches.
+The app connects directly to YouTube and its media hosts using an unofficial integration. The [YouTubeKit dependency](https://github.com/alexeichhorn/YouTubeKit) is pinned and configured for local operation. There is no Tuba server, analytics SDK or shared API key. The Apple test stream contacts Apple. Optional Spotify sync connects directly to Spotify using your own Client ID and keeps tokens in the device-only Keychain. When enabled, SponsorBlock sends the first four hexadecimal characters of a video ID hash to sponsor.ajay.app. Pausing history also turns off SponsorBlock lookups. Exports contain local viewing history, saved videos and searches.
 
 YouTube [says that blocking ads violates its terms](https://support.google.com/youtube/answer/14129599?hl=en) and can restrict playback. The in-app web player opens the mobile YouTube site using temporary WebKit storage. Public feeds, stream availability and format support can change independently of the app. Tuba cannot guarantee ad-free playback or feature parity with the first-party app.
 

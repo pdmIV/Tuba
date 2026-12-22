@@ -15,6 +15,8 @@ final class SpotifyTests: XCTestCase {
         XCTAssertEqual(start.queryItems?.first { $0.name == "redirect_uri" }?.value, "tuba-spotify://callback")
         XCTAssertEqual(start.queryItems?.first { $0.name == "code_challenge_method" }?.value, "S256")
         XCTAssertEqual(start.queryItems?.first { $0.name == "client_id" }?.value, validID)
+        let scopes = Set((start.queryItems?.first { $0.name == "scope" }?.value ?? "").split(separator: " ").map(String.init))
+        XCTAssertTrue(scopes.isSuperset(of: ["user-top-read", "user-read-recently-played", "user-library-read", "user-follow-read"]))
 
         let ok = URL(string: "tuba-spotify://callback?code=abc123&state=\(auth.state)")!
         XCTAssertEqual(try auth.code(from: ok), "abc123")

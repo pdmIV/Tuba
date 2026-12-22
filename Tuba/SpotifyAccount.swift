@@ -24,7 +24,7 @@ enum SpotifyError: LocalizedError {
 struct SpotifyAuth: Sendable {
     static let redirectScheme = "tuba-spotify"
     static let redirectURI = "tuba-spotify://callback"
-    static let scope = "user-top-read user-read-recently-played"
+    static let scope = "user-top-read user-read-recently-played user-library-read user-follow-read"
 
     let client: String
     let verifier: String
@@ -190,6 +190,29 @@ final class SpotifyAccount {
             let played_at: String
         }
         let items: [Entry]
+    }
+    private struct SavedTracks: Decodable {
+        struct Entry: Decodable {
+            struct Track: Decodable {
+                struct Artist: Decodable { let name: String }
+                let name: String
+                let artists: [Artist]
+            }
+            let added_at: String
+            let track: Track?
+        }
+        let items: [Entry]
+        let next: String?
+    }
+    private struct FollowedArtists: Decodable {
+        struct Page: Decodable {
+            struct Item: Decodable { let name: String }
+            struct Cursors: Decodable { let after: String? }
+            let items: [Item]
+            let cursors: Cursors?
+            let next: String?
+        }
+        let artists: Page
     }
 
     private(set) var client = ""
@@ -406,6 +429,52 @@ final class SpotifyAccount {
             }
         }
 
+        // Followed artists (up to 4 pages / 200 artists) signal deliberate taste even when idle.
+        var afterCursor: String?
+        let queryAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        for _ in 0..<4 {
+            var path = "me/following?type=artist&limit=50"
+            if let afterCursor, let encoded = afterCursor.addingPercentEncoding(withAllowedCharacters: queryAllowed) {
+                path += "&after=" + encoded
+            }
+            do {
+                let page: FollowedArtists = try await fetch(path, token: token)
+                for item in page.artists.items where !item.name.isEmpty {
+                    artistEntries.append((item.name, 0.62, nil))
+                }
+                guard page.artists.next != nil, let nextAfter = page.artists.cursors?.after, !nextAfter.isEmpty else { break }
+                afterCursor = nextAfter
+            } catch let error as SpotifyError {
+                primaryError = primaryError ?? error
+                break
+            }
+        }
+
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let fallback = ISO8601DateFormatter()
+
+        // Saved / liked tracks (up to 3 pages / 150 newest saves).
+        for pageIndex in 0..<3 {
+            let offset = pageIndex * 50
+            do {
+                let saved: SavedTracks = try await fetch("me/tracks?limit=50&offset=\(offset)", token: token)
+                for (index, entry) in saved.items.enumerated() {
+                    guard let track = entry.track,
+                          let artist = track.artists.first?.name, !artist.isEmpty, !track.name.isEmpty else { continue }
+                    let addedAt = formatter.date(from: entry.added_at) ?? fallback.date(from: entry.added_at)
+                    let overall = Double(offset + index) / 150.0
+                    let weight = 0.55 - 0.17 * min(1.0, overall)
+                    artistEntries.append((artist, weight, addedAt))
+                    trackSeeds.append(FlowMusic.SeedTrack(title: track.name, artist: artist, plays: 1, lastPlayed: addedAt))
+                }
+                guard saved.next != nil, saved.items.count == 50 else { break }
+            } catch let error as SpotifyError {
+                primaryError = primaryError ?? error
+                break
+            }
+        }
+
         var recentEvents = [SpotifyPlayEvent]()
         let cursor = defaults.flatMap { d -> Date? in
             let v = d.double(forKey: "spotifyLastPlayedCursor")
@@ -413,9 +482,6 @@ final class SpotifyAccount {
         }
         do {
             let recent: RecentlyPlayed = try await fetch("me/player/recently-played?limit=50", token: token)
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let fallback = ISO8601DateFormatter()
             for entry in recent.items {
                 guard let artist = entry.track.artists.first?.name else { continue }
                 let playedAt = formatter.date(from: entry.played_at) ?? fallback.date(from: entry.played_at)
