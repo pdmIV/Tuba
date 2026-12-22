@@ -1,7 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 mkdir -p build dist Generated
-xcrun swift scripts/Icon.swift
 xcodegen generate
 mkdir -p Tuba.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
 cp Package.resolved Tuba.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/

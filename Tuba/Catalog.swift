@@ -120,6 +120,8 @@ struct Page: Sendable {
     var description = ""
     var tags:[String] = []
     var media: PublicMedia?
+    var transcriptParams:String?
+    var watchID:String?
     var chapters: [Chapter] = []
     var owner = ""
     var ownerID = ""
@@ -201,6 +203,14 @@ enum FeedParser {
     static func parse(_ data: Data, showcase:Bool = false) throws -> Page {
         let root = try JSONSerialization.jsonObject(with: data)
         var result = Page()
+        if let watch = root as? ObjectMap,let panels = watch["engagementPanels"] {
+            let current = watch["currentVideoEndpoint"] as? ObjectMap
+            result.watchID = (current?["watchEndpoint"] as? ObjectMap)?["videoId"] as? String
+            if let endpoint = first("getTranscriptEndpoint",in:panels) as? ObjectMap,
+               let params = endpoint["params"] as? String,!params.isEmpty {
+                result.transcriptParams = params
+            }
+        }
         var seen = Set<String>()
         var replyTokens = [String:String]()
         var threadIDs = [String]()
@@ -429,20 +439,40 @@ enum FeedParser {
         return result
     }
 
-    static func initial(_ html: String,showcase:Bool = false) throws -> Page {
-        for marker in ["var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = "] {
-            guard let start = html.range(of: marker)?.upperBound,
-                  let end = html.range(of: "</script>", range: start..<html.endIndex)?.lowerBound,
-                  let close = html[start..<end].lastIndex(of: "}") else { continue }
-            if var page = try? parse(Data(html[start...close].utf8),showcase:showcase) {
-                func field(_ key: String) -> String {
-                    guard let r = html.range(of: "\"\(key)\":\"") else { return "" }
-                    return String(html[r.upperBound...].prefix(while: { $0 != "\"" }).prefix(2048))
-                }
-                page.version = field("INNERTUBE_CLIENT_VERSION")
-                page.visitor = field("VISITOR_DATA")
-                return page
+    // A script can contain more assignments after the object. Ignore braces
+    // inside quoted JSON strings and stop at the first complete object.
+    static func scriptObject(_ name:String,in html:String) -> Data? {
+        let pattern = #"\b"# + name + #"(?:["']\])?\s*=\s*\{"#
+        guard let match = html.range(of:pattern,options:.regularExpression) else { return nil }
+        let start = html.index(before:match.upperBound)
+        var depth = 0, quoted = false, escaped = false
+        let bytes = html.utf8
+        var i = start
+        while i < bytes.endIndex {
+            let byte = bytes[i]
+            if escaped { escaped = false }
+            else if quoted && byte == 92 { escaped = true }
+            else if byte == 34 { quoted.toggle() }
+            else if !quoted && byte == 123 { depth += 1 }
+            else if !quoted && byte == 125 {
+                depth -= 1
+                if depth == 0 { return Data(bytes[start...i]) }
             }
+            bytes.formIndex(after:&i)
+        }
+        return nil
+    }
+
+    static func initial(_ html: String,showcase:Bool = false) throws -> Page {
+        if let data = scriptObject("ytInitialData",in:html),var page = try? parse(data,showcase:showcase) {
+            func field(_ key: String) -> String {
+                let pattern = "\"\(key)\"\\s*:\\s*\""
+                guard let r = html.range(of:pattern,options:.regularExpression) else { return "" }
+                return String(html[r.upperBound...].prefix(while: { $0 != "\"" }).prefix(2048))
+            }
+            page.version = field("INNERTUBE_CLIENT_VERSION")
+            page.visitor = field("VISITOR_DATA")
+            return page
         }
         throw CatalogError.incompatible
     }
@@ -450,6 +480,7 @@ enum FeedParser {
 
 struct Catalog: Sendable {
     static let shared = Catalog()
+    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15"
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
@@ -494,7 +525,7 @@ struct Catalog: Sendable {
             let client = ["clientName":"WEB","clientVersion":last.version,"hl":"en","visitorData":last.visitor]
             request.httpBody = try JSONSerialization.data(withJSONObject: ["context":["client":client],"continuation":token] as ObjectMap)
         }
-        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         let (data,response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CatalogError.restricted }

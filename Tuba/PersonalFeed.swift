@@ -81,6 +81,16 @@ enum PersonalFeed {
         return ordered
     }
 
+    // Retain two high-affinity channels and advance through the remaining
+    // subscriptions and likes. Only use IDs still in the current account.
+    static func refreshChannels(_ channels:[FeedChannel],remaining:[FeedChannel]) -> [FeedChannel] {
+        let pending = Set(remaining.map(\.id))
+        let tail = channels.dropFirst(2)
+        let current = Dictionary(uniqueKeysWithValues:tail.map { ($0.id,$0) })
+        return Array(channels.prefix(2)) + remaining.compactMap { current[$0.id] }
+            + tail.filter { !pending.contains($0.id) }
+    }
+
     static func localChannels(_ clips:[Clip]) -> [FeedChannel] {
         var seen = Set<String>()
         return clips.compactMap { clip in

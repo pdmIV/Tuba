@@ -2,6 +2,22 @@ import XCTest
 @testable import Tuba
 
 final class FeedAccessTests:XCTestCase {
+    func testHomeRefreshPromotesNewRankedItemsAndRotatesSeeds() {
+        let clips = (0..<25).map { Clip(id:"card-\($0)",title:"Example") }
+        let refreshed = HomeRanking.refreshed(clips,previous:Array(clips.prefix(10)))
+        XCTAssertEqual(Array(refreshed.prefix(6)),Array(clips[10..<16]))
+        XCTAssertEqual(Array(refreshed.suffix(7)),Array(clips.suffix(7)))
+        XCTAssertEqual(Set(refreshed),Set(clips))
+        let repeated = HomeRanking.refreshed(clips,previous:clips)
+        XCTAssertEqual(Array(repeated.prefix(6)),Array(clips[6..<12]))
+        let channels = (0..<16).map { FeedChannel(id:"UC\($0)",title:"Test") }
+        let next = PersonalFeed.refreshChannels(channels,remaining:Array(channels.dropFirst(6)))
+        XCTAssertEqual(Array(next.prefix(6)),Array(channels.prefix(2)) + Array(channels[6..<10]))
+        XCTAssertEqual(Set(next),Set(channels))
+        let third = PersonalFeed.refreshChannels(channels,remaining:Array(next.dropFirst(6)))
+        XCTAssertEqual(Array(third[2..<6]),Array(channels[10..<14]))
+    }
+
     func testRefreshVariesOrderWithoutReplacingCandidates() {
         let clips = (0..<30).map { Clip(id:"card-\($0)",title:"Example") }
         let now = Date()

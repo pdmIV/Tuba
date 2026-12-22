@@ -237,16 +237,14 @@ final class TranscriptInsights {
     private nonisolated static func transcript(_ clip:Clip,watchPage:Task<Page?,Never>?) async throws -> VideoTranscript {
         // A prefetched watch page can outlive its signed caption URL. Refresh
         // once on failure, and never analyze a different video's captions.
-        if let media = await watchPage?.value?.media,media.id == clip.id {
-            guard media.live != true else { throw TranscriptError.noCaptions }
-            if let url = media.captions,let cues = try? await CaptionCue.load(url),
-               let result = VideoTranscript(cues:cues) { return result }
-        }
+        if let cached = await watchPage?.value,
+           let result = try? await VideoTranscript.load(id:clip.id,page:cached) { return result }
         try Task.checkCancellation()
-        let page = try await Catalog.shared.page(.related(clip.id))
-        guard let media = page.media,media.id == clip.id,media.live != true,let url = media.captions,
-              let result = try await VideoTranscript(cues:CaptionCue.load(url)) else { throw TranscriptError.noCaptions }
-        return result
+        let page:Page
+        do { page = try await Catalog.shared.page(.related(clip.id)) }
+        catch is CatalogError { throw TranscriptError.watchPage }
+        catch { throw TranscriptError.captionNetwork }
+        return try await VideoTranscript.load(id:clip.id,page:page)
     }
 
     static func appleSummary(_ transcript:VideoTranscript) async throws -> (TranscriptSummary,Bool) {

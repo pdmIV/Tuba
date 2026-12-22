@@ -33,6 +33,19 @@ struct HomeRanking:Sendable {
     func multiplier(_ clip:Clip,age:Double) -> Double {
         1 + 0.10 * freshness(age) + 0.12 * variation(clip.id)
     }
+    // Only promote within the strongest results and retain model order
+    // within each group. A small pool can still rotate its first screen.
+    static func refreshed(_ ranked:[Clip],previous:[Clip]) -> [Clip] {
+        guard !previous.isEmpty,ranked.count > 1 else { return ranked }
+        let old = Set(previous.map(\.id))
+        let top = Set(previous.prefix(min(6,max(1,ranked.count / 2))).map(\.id))
+        let pool = ranked.prefix(18)
+        let fresh = pool.filter { !old.contains($0.id) }
+        let alternatives = pool.filter { old.contains($0.id) && !top.contains($0.id) }
+        let promoted = (fresh + alternatives).prefix(6)
+        let ids = Set(promoted.map(\.id))
+        return Array(promoted) + ranked.filter { !ids.contains($0.id) }
+    }
     func order(_ clips:[Clip],now:Date) -> [Clip] {
         clips.enumerated().map { index,clip in
             (clip,Double(index) - 2 * freshness(clip.uploadAge(at:now)) + 5 * variation(clip.id),index)

@@ -15,13 +15,12 @@ struct PublicMedia: Sendable {
     var combined: URL?
     var audio: URL?
     var live:Bool?
-    var captions:URL?
+    var captionTracks:[URL] = []
+    var captions:URL? { captionTracks.first }
 
     static func parse(_ html:String, id:String) -> Self? {
-        guard Clip.valid(id), let start = html.range(of:"ytInitialPlayerResponse = ")?.upperBound,
-              let end = html.range(of:"</script>", range:start..<html.endIndex)?.lowerBound,
-              let close = html[start..<end].lastIndex(of:"}"),
-              let payload = try? JSONSerialization.jsonObject(with:Data(html[start...close].utf8)) as? ObjectMap,
+        guard Clip.valid(id), let data = FeedParser.scriptObject("ytInitialPlayerResponse",in:html),
+              let payload = try? JSONSerialization.jsonObject(with:data) as? ObjectMap,
               let availability = payload["playabilityStatus"] as? ObjectMap,
               let status = availability["status"] as? String else { return nil }
         let details = payload["videoDetails"] as? ObjectMap
@@ -44,13 +43,19 @@ struct PublicMedia: Sendable {
         result.description = details?["shortDescription"] as? String
         if let tracks = FeedParser.first("captionTracks",in:payload["captions"]) as? [ObjectMap] {
             let language = Locale.current.language.languageCode?.identifier
-            let preferred = tracks.first { $0["languageCode"] as? String == language && $0["kind"] as? String != "asr" }
-                ?? tracks.first { $0["languageCode"] as? String == language } ?? tracks.first
-            if let raw = preferred?["baseUrl"] as? String,var url = URLComponents(string:raw),
-               url.scheme == "https",["www.youtube.com","youtube.com"].contains(url.host ?? ""),
-               url.path == "/api/timedtext",url.user == nil,url.password == nil,url.port == nil {
-                url.queryItems = (url.queryItems ?? []).filter { $0.name != "fmt" } + [.init(name:"fmt",value:"json3")]
-                result.captions = url.url
+            func priority(_ track:ObjectMap) -> Int {
+                guard track["languageCode"] as? String == language else { return 2 }
+                return track["kind"] as? String == "asr" ? 1 : 0
+            }
+            for track in tracks.sorted(by:{ priority($0) < priority($1) }) {
+                guard let raw = track["baseUrl"] as? String,var url = URLComponents(string:raw),
+                      url.scheme == "https",["www.youtube.com","youtube.com"].contains(url.host ?? ""),
+                      url.path == "/api/timedtext",url.user == nil,url.password == nil,url.port == nil,
+                      !(url.queryItems ?? []).contains(where:{ $0.name == "v" && $0.value != id }) else { continue }
+                // Keep the signed query bytes intact, including escaped plus signs.
+                url.percentEncodedQueryItems = (url.percentEncodedQueryItems ?? []).filter { $0.name != "fmt" } + [.init(name:"fmt",value:"json3")]
+                if let address = url.url,!result.captionTracks.contains(address) { result.captionTracks.append(address) }
+                if result.captionTracks.count == 3 { break }
             }
         }
         guard let data = payload["streamingData"] as? ObjectMap else { return result }

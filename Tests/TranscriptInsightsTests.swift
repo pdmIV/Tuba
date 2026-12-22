@@ -3,6 +3,58 @@ import FoundationModels
 @testable import Tuba
 
 final class TranscriptInsightsTests:XCTestCase {
+    func testWatchPanelFallback() async throws {
+        let id = "abcdefghijk"
+        let html = #"""
+        <script>ytInitialPlayerResponse={"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abcdefghijk","title":"}"},"captions":{"captionTracks":[
+        {"baseUrl":"https://www.youtube.com/api/timedtext?v=wrong"},
+        {"baseUrl":"https://www.youtube.com/api/timedtext?v=abcdefghijk&sig=a%2Bb%3D&fmt=vtt"}]}};var other={};</script>
+        <script>window["ytInitialData"]={"currentVideoEndpoint":{"watchEndpoint":{"videoId":"abcdefghijk"}},"engagementPanels":[{"engagementPanelSectionListRenderer":{"content":{"continuationItemRenderer":{"continuationEndpoint":{"getTranscriptEndpoint":{"params":"opaque"}}}}}}]};</script>
+        "INNERTUBE_CLIENT_VERSION": "1.2.3"
+        """#
+        var page = try FeedParser.initial(html)
+        page.media = PublicMedia.parse(html,id:id)
+        XCTAssertEqual(page.media?.captions?.absoluteString,"https://www.youtube.com/api/timedtext?v=abcdefghijk&sig=a%2Bb%3D&fmt=json3")
+        let transcript = try await VideoTranscript.load(id:id,page:page) { request in
+            if request.httpMethod == "GET" { return try CaptionCue.decode(Data()) }
+            XCTAssertEqual(request.url?.path,"/youtubei/v1/get_transcript")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Authorization"),nil)
+            let body = try JSONSerialization.jsonObject(with:request.httpBody ?? Data()) as? ObjectMap
+            XCTAssertEqual(body?["params"] as? String,"opaque")
+            return try CaptionCue.decode(Data(#"{"actions":[{"transcriptSegmentListRenderer":{"initialSegments":[{},{"transcriptSegmentRenderer":{"startMs":"0","endMs":"123","snippet":{"runs":[{"text":"Hello "},{"text":"world"}]}}}]}}]}"#.utf8))
+        }
+        XCTAssertEqual(transcript.text,"Hello world")
+        page.watchID = "zyxwvutsrqp"
+        do {
+            _ = try await VideoTranscript.load(id:id,page:page) { _ in XCTFail("Wrong video"); return [] }
+            XCTFail("Expected rejection")
+        } catch TranscriptError.watchPage {}
+    }
+
+    func testAlternateTrackAndMissingCaptions() async throws {
+        let id = "abcdefghijk"
+        var media = PublicMedia(id:id,status:"OK",title:nil)
+        media.captionTracks = ["one","two"].compactMap { URL(string:"https://www.youtube.com/api/timedtext?track=\($0)") }
+        let transcript = try await VideoTranscript.load(id:id,page:Page(media:media)) { request in
+            if request.url?.query == "track=one" { throw TranscriptError.captionHTTP(403) }
+            return try CaptionCue.decode(Data(#"{"events":[{"tStartMs":0,"segs":[{"utf8":"Second track"}]}]}"#.utf8))
+        }
+        XCTAssertEqual(transcript.text,"Second track")
+        media.captionTracks = []
+        do {
+            _ = try await VideoTranscript.load(id:id,page:Page(media:media)) { _ in XCTFail("No track"); return [] }
+            XCTFail("Expected missing captions")
+        } catch TranscriptError.noCaptions {}
+    }
+
+    func testCaptionEventsWithPartialData() throws {
+        let data = Data(#"{"events":[null,{"tStartMs":"0","segs":[{},{"utf8":"Welcome"}]},{"tStartMs":1000,"segs":[{"utf8":"back"}]}]}"#.utf8)
+        let cues = try CaptionCue.decode(data)
+        XCTAssertEqual(VideoTranscript(cues:cues)?.text,"Welcome back")
+        XCTAssertThrowsError(try CaptionCue.decode(Data()))
+        XCTAssertThrowsError(try CaptionCue.decode(Data("<html>".utf8)))
+    }
+
     func testEndpointValidationAndRequestIsolation() throws {
         for raw in ["http://example.com/v1","https://key@example.com","https://example.com?token=x",
                     "https://example.com/#secret","/v1","https://"] {

@@ -514,6 +514,10 @@ struct Browsing: View {
                 hidden.contains($0.id) || !watched.allows($0.id,personal:personal) ||
                     (usesRatingFilter && (library.data.disliked?.contains($0.id) == true || account.ratings[$0.id] == .dislike))
             }
+            if feed == .home,!more,refreshSeed != 0 {
+                result.page.clips = HomeRanking.refreshed(result.page.clips,previous:visible)
+                result.recommendation?.page.clips = result.page.clips
+            }
             let hasRows = !visible.isEmpty
             guard window.commit(result,more:more,hasVisibleRows:hasRows) else {
                 message = "No new videos found. Your current feed is still available."
@@ -545,7 +549,7 @@ struct Browsing: View {
             }
             if args.contains("-long-home") {
                 let prefix = page.clips.isEmpty ? "Movie" : "Refreshed"
-                return FeedWindow(page:Page(clips:(0..<20).map { Clip(id:"item-\($0)",title:"\(prefix) \($0)",channel:"Tuba") }))
+                return FeedWindow(page:Page(clips:(0..<20).map { Clip(id:"\(prefix)-\($0)",title:"\(prefix) \($0)",channel:"Tuba") }))
             }
             let publicVideo = args.contains("-public-video")
             return FeedWindow(page:Page(clips:[publicVideo ? Clip(id:"jNQXAC9IVRw",title:"Me at the zoo",channel:"jawed") :
@@ -582,6 +586,9 @@ struct Browsing: View {
                     notice = fallback.isEmpty ? "YouTube account unavailable. Showing Explore." :
                         "YouTube account unavailable. Using channels from this device."
                     seeds = fallback
+                }
+                if request == .home,refreshSeed != 0 {
+                    seeds = PersonalFeed.refreshChannels(seeds,remaining:window.channels)
                 }
             }
             let known = more ? Set(page.clips.map(\.id)) : []
@@ -628,6 +635,27 @@ struct Browsing: View {
             buffered.clips = retained.page.clips
             return FeedWindow(page:buffered,channels:window.channels,notice:notice,
                               recommendation:retained,fromReserve:true)
+        }
+        // When the public first page repeats, mix in one continuation.
+        // A failed continuation still leaves a usable first page.
+        if feed == .home,!more,refreshSeed != 0 {
+            let old = Set(page.clips.map(\.id))
+            let cursor = page.token != nil && !page.version.isEmpty ? page : result
+            if result.clips.prefix(18).filter({ !old.contains($0.id) }).count < 6,
+               cursor.token != nil,!cursor.version.isEmpty,
+               let extra = try? await Catalog.shared.page(request,after:cursor) {
+                var ids = Set(result.clips.map(\.id))
+                let additions = extra.clips.filter { ids.insert($0.id).inserted }
+                if !additions.isEmpty {
+                    result.clips.insert(contentsOf:additions.prefix(6),at:0)
+                    result.clips.append(contentsOf:additions.dropFirst(6))
+                    result.token = extra.token == cursor.token ? nil : extra.token
+                    result.version = extra.version
+                    result.visitor = extra.visitor
+                    result.endpoint = extra.endpoint
+                }
+            }
+            try Task.checkCancellation()
         }
         if pagingHome {
             // Keep small, answered batches together. Commit the cursor only with the rows.
