@@ -60,15 +60,15 @@ final class TranscriptInsightsTests:XCTestCase {
                 let body = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(request.httpBody)) as? ObjectMap)
                 let client = try XCTUnwrap((body["context"] as? ObjectMap)?["client"] as? ObjectMap)
                 if client["clientName"] as? String == "IOS" {
-                    return (Data(),response(request,status:400))
+                    return (Data(),response(request,400))
                 }
                 XCTAssertEqual(client["clientName"] as? String,"ANDROID")
                 XCTAssertEqual(body["videoId"] as? String,id)
-                return (playerJSON,response(request,status:200))
+                return (playerJSON,response(request,200))
             }
             XCTAssertEqual(request.url?.absoluteString,"https://www.youtube.com/api/timedtext?v=abcdefghijk&sig=a%2Bb%3D&fmt=json3")
             XCTAssertEqual(request.value(forHTTPHeaderField:"Referer"),"https://www.youtube.com/watch?v=\(id)")
-            return (captionJSON,response(request,status:200))
+            return (captionJSON,response(request,200))
         }
         XCTAssertEqual(transcript.text,"From mobile player")
 
@@ -76,7 +76,7 @@ final class TranscriptInsightsTests:XCTestCase {
         let wrongVideo = Data(#"{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"zzzzzzzzzzz"}}"#.utf8)
         do {
             _ = try await VideoTranscript.loadFromPlayer(id:id) { request in
-                (wrongVideo,response(request,status:200))
+                (wrongVideo,response(request,200))
             }
             XCTFail("Expected captionFormat rejection for mismatched video ID")
         } catch TranscriptError.captionFormat {}
@@ -85,7 +85,7 @@ final class TranscriptInsightsTests:XCTestCase {
         let liveVideo = Data(#"{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abcdefghijk","isLive":true}}"#.utf8)
         do {
             _ = try await VideoTranscript.loadFromPlayer(id:id) { request in
-                (liveVideo,response(request,status:200))
+                (liveVideo,response(request,200))
             }
             XCTFail("Expected noCaptions for live video")
         } catch TranscriptError.noCaptions {}
