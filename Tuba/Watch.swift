@@ -206,7 +206,12 @@ private struct FeaturedComment: View {
                         if let dislikes = row.dislikes { Label(dislikes.formatted(),systemImage:"hand.thumbsdown") }
                     }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                Text(row.linkedText(thread:true)).font(.callout).lineLimit(3)
+                if !row.text.isEmpty {
+                    Text(row.linkedText(thread:true)).font(.callout).lineLimit(3)
+                }
+                if row.imageURL != nil {
+                    Label("GIF / Image",systemImage:"photo").font(.caption).foregroundStyle(.secondary)
+                }
                     .environment(\.openURL,OpenURLAction { url in
                         if url.host == "thread" { open(row.id); return .handled }
                         if url.host == "time",let seconds = Double(url.lastPathComponent) {

@@ -307,10 +307,13 @@ final class TubaTests: XCTestCase {
         })
         try await account.rate(video,rating:.like)
         XCTAssertEqual(account.ratings[video.id],.like)
+        XCTAssertEqual(account.likedVideos.map(\.id),[video.id])
         try await account.rate(video,rating:.dislike)
         XCTAssertEqual(account.ratings[video.id],.dislike)
+        XCTAssertTrue(account.likedVideos.isEmpty)
         try await account.rate(video,rating:.none)
         XCTAssertEqual(account.ratings[video.id],VideoRating.none)
+        XCTAssertTrue(account.likedVideos.isEmpty)
         try await account.subscribe(video,remove:false)
         XCTAssertEqual(account.memberships[video.channelID],"subscription-id")
         try await account.subscribe(video,remove:true)
@@ -333,6 +336,27 @@ final class TubaTests: XCTestCase {
         let readOnly = YouTubeAccount(testResponse:{ _ in XCTFail("Read-only write"); return Data() },write:false)
         do { _ = try await readOnly.post(video:video.id,parent:nil,text:"Test"); XCTFail("Read-only post") }
         catch AccountError.upgrade {}
+    }
+
+    @MainActor func testLoadLikedVideosAndDuration() async {
+        XCTAssertEqual(YouTubeAccount.formatDuration("PT3M5S"),"3:05")
+        XCTAssertEqual(YouTubeAccount.formatDuration("PT1H02M09S"),"1:02:09")
+        XCTAssertEqual(YouTubeAccount.formatDuration("PT42S"),"0:42")
+        let account = YouTubeAccount(testResponse:{ request in
+            if request.url?.query?.contains("pageToken=next") == true {
+                return Data(#"{"items":[{"id":"bbbbbbbbbbb","snippet":{"title":"Second","channelId":"UC_two","channelTitle":"Two","publishedAt":"2026-12-01T00:00:00Z"},"contentDetails":{"duration":"PT1H1M1S"}}]}"#.utf8)
+            }
+            return Data(#"{"nextPageToken":"next","items":[{"id":"aaaaaaaaaaa","snippet":{"title":"First","channelId":"UC_one","channelTitle":"One","publishedAt":"2026-12-02T00:00:00Z"},"contentDetails":{"duration":"PT4M09S"}}]}"#.utf8)
+        })
+        await account.loadLiked()
+        XCTAssertEqual(account.likedVideos.map(\.id),["aaaaaaaaaaa"])
+        XCTAssertEqual(account.likedVideos.first?.length,"4:09")
+        XCTAssertEqual(account.nextLikedPage,"next")
+        XCTAssertEqual(account.ratings["aaaaaaaaaaa"],.like)
+        await account.loadLiked(after:"next")
+        XCTAssertEqual(account.likedVideos.map(\.id),["aaaaaaaaaaa","bbbbbbbbbbb"])
+        XCTAssertEqual(account.likedVideos.last?.length,"1:01:01")
+        XCTAssertNil(account.nextLikedPage)
     }
     #endif
 
@@ -376,6 +400,33 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(start.featured(at:3720,duration:4000)?.id,later.id)
         XCTAssertEqual(DiscussionSort.likes.order([top,later]).map(\.id),[later.id,top.id])
         XCTAssertTrue(later.linkedText().runs.contains { $0.link?.lastPathComponent == "3723" })
+    }
+
+    func testCommentMediaParsingAndValidation() throws {
+        XCTAssertNotNil(CommentMedia.trusted("https://lh3.googleusercontent.com/abc"))
+        XCTAssertNotNil(CommentMedia.trusted("https://media.tenor.com/xyz/tenor.gif"))
+        XCTAssertNil(CommentMedia.trusted("http://media.tenor.com/xyz/tenor.gif"))
+        XCTAssertNil(CommentMedia.trusted("https://evil.example.com/pixel.gif"))
+        XCTAssertNil(CommentMedia.trusted("https://user@media.tenor.com/pixel.gif"))
+
+        let apiThread = Data(#"""
+        {"items":[{"snippet":{"totalReplyCount":0,"topLevelComment":{"id":"c1","snippet":{"authorDisplayName":"Sam","textOriginal":"","imageUrl":"https://lh3.googleusercontent.com/gif1"}}}}]}
+        """#.utf8)
+        let parsedAPI = try DiscussionPage.parse(apiThread,replies:false)
+        XCTAssertEqual(parsedAPI.rows.first?.imageURL?.absoluteString,"https://lh3.googleusercontent.com/gif1")
+
+        let publicComments = Data(#"""
+        {"items":[
+          {"commentEntityPayload":{"author":{"displayName":"Alex","avatarThumbnailUrl":"https://yt3.ggpht.com/avatar"},"properties":{"commentId":"e1","content":{"content":"Nice"}},"toolbar":{}}},
+          {"commentEntityPayload":{"author":{"displayName":"Jo"},"properties":{"commentId":"e2","content":{"content":""},"imageAttachment":{"image":{"sources":[{"url":"https://media.tenor.com/small.gif","width":120},{"url":"https://media.tenor.com/large.gif","width":480}]}}},"toolbar":{}}},
+          {"commentRenderer":{"commentId":"r1","authorText":{"simpleText":"Pat"},"contentText":{"simpleText":""},"backstageAttachment":{"backstageImageRenderer":{"image":{"thumbnails":[{"url":"https://yt3.ggpht.com/pic.gif","width":320}]}}}}}
+        ]}
+        """#.utf8)
+        let page = try FeedParser.parse(publicComments)
+        XCTAssertEqual(page.discussion.count,3)
+        XCTAssertNil(page.discussion[0].imageURL)
+        XCTAssertEqual(page.discussion[1].imageURL?.absoluteString,"https://media.tenor.com/large.gif")
+        XCTAssertEqual(page.discussion[2].imageURL?.absoluteString,"https://yt3.ggpht.com/pic.gif")
     }
 
     func testHomeRecencyIsABoostNotAChronologicalSort() {

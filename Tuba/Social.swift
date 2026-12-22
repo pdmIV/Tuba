@@ -40,6 +40,69 @@ extension YouTubeAccount {
         if memberships[id] == nil { memberships[id] = result.items.first?.id ?? "" }
     }
 
+    func loadLiked(after cursor:String? = nil) async {
+        struct LikedPage:Decodable {
+            struct Item:Decodable {
+                struct Snippet:Decodable {
+                    let title:String
+                    let channelId:String
+                    let channelTitle:String
+                    let publishedAt:String?
+                }
+                struct Details:Decodable { let duration:String? }
+                let id:String
+                let snippet:Snippet
+                let contentDetails:Details?
+            }
+            let nextPageToken:String?
+            let items:[Item]
+        }
+        var fields = [
+            "part":"snippet,contentDetails",
+            "myRating":"like",
+            "maxResults":"50",
+            "fields":"nextPageToken,items(id,snippet(title,channelId,channelTitle,publishedAt),contentDetails(duration))"
+        ]
+        fields["pageToken"] = cursor
+        guard let data = try? await api("videos",fields),
+              let result = try? JSONDecoder().decode(LikedPage.self,from:data) else { return }
+        let incoming = result.items.compactMap { item -> Clip? in
+            guard Clip.valid(item.id) else { return nil }
+            let length = item.contentDetails?.duration.flatMap(Self.formatDuration) ?? ""
+            let published = item.snippet.publishedAt.flatMap(Clip.publication)
+            if ratings[item.id] == nil && !pending.contains("rating:" + item.id) {
+                ratings[item.id] = .like
+            }
+            return Clip(id:item.id,title:item.snippet.title,channel:item.snippet.channelTitle,
+                        channelID:item.snippet.channelId,length:length,published:published)
+        }
+        var seen = Set(cursor == nil ? [] : likedVideos.map(\.id))
+        let base = cursor == nil ? [] : likedVideos
+        likedVideos = base + incoming.filter { seen.insert($0.id).inserted }
+        nextLikedPage = result.nextPageToken == cursor ? nil : result.nextPageToken
+    }
+
+    static func formatDuration(_ iso:String) -> String {
+        guard iso.hasPrefix("PT") || iso.hasPrefix("P") else { return "" }
+        var hours = 0, minutes = 0, seconds = 0, value = 0
+        for char in iso {
+            if let digit = char.wholeNumberValue { value = value * 10 + digit }
+            else {
+                switch char {
+                case "D": hours += value * 24
+                case "H": hours += value
+                case "M": minutes += value
+                case "S": seconds += value
+                default: break
+                }
+                value = 0
+            }
+        }
+        if hours > 0 { return String(format:"%d:%02d:%02d",hours,minutes,seconds) }
+        if minutes > 0 || seconds > 0 { return String(format:"%d:%02d",minutes,seconds) }
+        return ""
+    }
+
     func rate(_ clip:Clip,rating:VideoRating) async throws {
         guard canWrite else { throw AccountError.upgrade }
         let key = "rating:" + clip.id
@@ -47,6 +110,8 @@ extension YouTubeAccount {
         defer { pending.remove(key) }
         _ = try await api("videos/rate",["id":clip.id,"rating":rating.rawValue],method:"POST")
         ratings[clip.id] = rating
+        likedVideos.removeAll { $0.id == clip.id }
+        if rating == .like { likedVideos.insert(clip,at:0) }
     }
 
     func subscribe(_ clip:Clip,remove:Bool) async throws {
@@ -101,6 +166,13 @@ struct RatingButton<Content:View>: View {
                         if next != .none {
                             library.flow.record(next == .like ? .like : .hide,clip:item,
                                                 description:details.description,tags:details.tags)
+                            library.homeQuality.recordOutcome(
+                                clip:item,
+                                lane:library.flow.origin(for:item.id),
+                                positive:next == .like,
+                                skipped:next == .dislike,
+                                tags:details.tags
+                            )
                         }
                     }
                 } catch { problem = error.localizedDescription }

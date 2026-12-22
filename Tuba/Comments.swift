@@ -9,10 +9,11 @@ struct DiscussionItem: Identifiable, Sendable {
     var likes:Int?
     var dislikes:Int?
     var published:Date?
+    var imageURL:URL?
     let timestamps:[CommentTimestamp]
 
     init(id:String,author:String,text:String,replies:Int = 0,token:String? = nil,likes:Int? = nil,
-         dislikes:Int? = nil,published:Date? = nil) {
+         dislikes:Int? = nil,published:Date? = nil,imageURL:URL? = nil) {
         self.id = id
         self.author = author
         self.text = text
@@ -21,6 +22,7 @@ struct DiscussionItem: Identifiable, Sendable {
         self.likes = likes
         self.dislikes = dislikes
         self.published = published
+        self.imageURL = imageURL
         timestamps = CommentTimestamp.matches(text)
     }
 
@@ -124,13 +126,15 @@ struct DiscussionPage: Sendable {
             let likeCount:Int?
             let dislikeCount:Int?
             let publishedAt:String?
+            let imageUrl:String?
         }
         let id:String
         let snippet:Snippet
         var row:DiscussionItem {
             DiscussionItem(id:id,author:snippet.authorDisplayName ?? "YouTube",
                            text:snippet.textOriginal ?? snippet.textDisplay ?? "",likes:snippet.likeCount,
-                           dislikes:snippet.dislikeCount,published:snippet.publishedAt.flatMap(Clip.publication))
+                           dislikes:snippet.dislikeCount,published:snippet.publishedAt.flatMap(Clip.publication),
+                           imageURL:CommentMedia.trusted(snippet.imageUrl))
         }
     }
     private struct Thread:Decodable {
@@ -405,14 +409,20 @@ private struct ThreadView: View {
     private func comment(_ row:DiscussionItem) -> some View {
         VStack(alignment:.leading,spacing:4) {
             Text(row.author).font(.caption.bold()).foregroundStyle(.secondary)
-            Text(row.linkedText()).font(.callout)
-                .environment(\.openURL,OpenURLAction { url in
-                    guard url.scheme == "tuba-comment",url.host == "time",
-                          let seconds = Double(url.lastPathComponent),playback.current?.id == clip.id else { return .discarded }
-                    playback.seek(seconds)
-                    dismiss()
-                    return .handled
-                })
+            if !row.text.isEmpty {
+                Text(row.linkedText()).font(.callout)
+                    .environment(\.openURL,OpenURLAction { url in
+                        guard url.scheme == "tuba-comment",url.host == "time",
+                              let seconds = Double(url.lastPathComponent),playback.current?.id == clip.id else { return .discarded }
+                        playback.seek(seconds)
+                        dismiss()
+                        return .handled
+                    })
+            }
+            if let imageURL = row.imageURL {
+                CommentImageView(url:imageURL)
+                    .padding(.vertical,2)
+            }
             HStack(spacing:14) {
                 Label(row.likes?.formatted() ?? "—",systemImage:"hand.thumbsup")
                     .accessibilityLabel(row.likes.map { "\($0) likes" } ?? "Like count unavailable")

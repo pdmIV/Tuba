@@ -342,7 +342,23 @@ private struct FlowMusicView:View {
                         .accessibilityIdentifier("music-on-repeat")
                 }
                 LabeledContent("Plays",value:String(m.plays))
-                ProgressView(value:m.appetite) { Text("Discovery appetite") }
+                VStack(alignment:.leading,spacing:6) {
+                    LabeledContent("Discovery appetite",value:m.appetite.formatted(.percent.precision(.fractionLength(0))))
+                    Slider(value:Binding(
+                        get: { m.appetite },
+                        set: { value in
+                            library.flow.edit { state in
+                                if state.music == nil { state.music = FlowMusic() }
+                                state.music?.appetite = min(0.95,max(0.05,value))
+                            }
+                        }
+                    ),in:0.05...0.95,step:0.05)
+                    HStack {
+                        Text("Familiar")
+                        Spacer()
+                        Text("Adventurous")
+                    }.font(.caption2).foregroundStyle(.secondary)
+                }
                 NavigationLink("Spotify taste & history import") { SpotifyView() }
                 let top = max(0.001,m.genreAffinity.values.max() ?? 1)
                 ForEach(m.genreAffinity.sortedByWeight.prefix(8).map(\.key),id:\.self) { genre in

@@ -29,6 +29,121 @@ extension Clip {
         let text = (title+" "+channel).lowercased()
         return words.contains { text.contains($0) }
     }
+
+    private static let songVariants:[(phrase:String,tag:String)] = [
+        ("slowed + reverb","slowed"),("slowed and reverb","slowed"),("slowed","slowed"),
+        ("sped up","spedup"),("speed up","spedup"),("nightcore","nightcore"),
+        ("instrumental","instrumental"),("karaoke","karaoke"),("acoustic","acoustic"),
+        ("unplugged","acoustic"),("radio edit","radioedit"),("extended","extended"),
+        ("orchestral","orchestral"),("remix","remix"),("mashup","mashup"),
+        ("cover","cover"),("piano version","piano"),("guitar version","guitar"),
+        ("demo","demo"),("live","live")
+    ]
+    private static let songNoiseSuffixes = [
+        "official music video","official lyric video","official lyrics video",
+        "official audio","official video","official visualizer","official mv",
+        "lyric video","lyrics video","music video","full audio","full song",
+        "with lyrics","color coded","clip officiel","video oficial","audio oficial",
+        "sub esp","remastered","remaster","explicit","clean","visualizer",
+        "visualiser","lyrics","lyric","audio","official","letra","paroles",
+        "english","hd","hq","4k","mv","cc"
+    ]
+    private static let songSeparators = [" - "," – "," — "," | "]
+    private static let bracketRegex = try! NSRegularExpression(pattern:#"[\(\[\{][^\)\]\}]*[\)\]\}]"#)
+    private static let featRegex = try! NSRegularExpression(pattern:#"\s+(?:feat\.?|ft\.?|featuring|prod\.?\s*by|prod\.?)\s+.*$"#,options:.caseInsensitive)
+
+    private static func normalizedSongText(_ raw:String) -> String {
+        let folded = raw.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX"))
+            .lowercased()
+            .replacingOccurrences(of:"&",with:" and ")
+        let cleaned = folded.unicodeScalars.map { scalar -> Character in
+            (CharacterSet.alphanumerics.contains(scalar)) ? Character(scalar) : " "
+        }
+        return String(cleaned).split(whereSeparator:\.isWhitespace).joined(separator:" ")
+    }
+
+    private static func stripSongNoise(_ raw:String) -> String {
+        var value = normalizedSongText(raw)
+        var changed = true
+        while changed && !value.isEmpty {
+            changed = false
+            for suffix in songNoiseSuffixes {
+                if value == suffix { return "" }
+                if value.hasSuffix(" " + suffix) {
+                    value = String(value.dropLast(suffix.count + 1))
+                    changed = true
+                }
+            }
+        }
+        return value
+    }
+
+    private var normalizedMusicChannel:String {
+        var value = channel.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX"))
+            .lowercased()
+            .trimmingCharacters(in:.whitespacesAndNewlines)
+        for suffix in [" - topic","vevo"," official"," music"] where value.hasSuffix(suffix) {
+            value = String(value.dropLast(suffix.count))
+        }
+        return Self.normalizedSongText(value)
+    }
+
+    private func parsedSongParts() -> (artist:String,song:String,variants:Set<String>,hadSeparator:Bool) {
+        let lowerTitle = title.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX")).lowercased()
+        var variants = Set<String>()
+        for (phrase,tag) in Self.songVariants {
+            let escaped = NSRegularExpression.escapedPattern(for:phrase)
+            if lowerTitle.range(of:#"(?<![a-z0-9])"# + escaped + #"(?![a-z0-9])"#,options:.regularExpression) != nil {
+                variants.insert(tag)
+            }
+        }
+        let full = NSRange(lowerTitle.startIndex...,in:lowerTitle)
+        var stripped = Self.bracketRegex.stringByReplacingMatches(in:lowerTitle,range:full,withTemplate:" ")
+        let strippedRange = NSRange(stripped.startIndex...,in:stripped)
+        stripped = Self.featRegex.stringByReplacingMatches(in:stripped,range:strippedRange,withTemplate:" ")
+        let normChannel = normalizedMusicChannel
+
+        for separator in Self.songSeparators where stripped.contains(separator) {
+            let parts = stripped.components(separatedBy:separator).map(Self.stripSongNoise).filter { !$0.isEmpty }
+            if parts.count >= 2 {
+                let left = parts[0]
+                let right = parts[1]
+                if !normChannel.isEmpty && right == normChannel && left != normChannel {
+                    return (right,left,variants,true)
+                }
+                return (left,right,variants,true)
+            }
+        }
+        return (normChannel,Self.stripSongNoise(stripped),variants,false)
+    }
+
+    var songFingerprint:String {
+        let parsed = parsedSongParts()
+        guard !parsed.song.isEmpty else { return "id:\(id)" }
+        let variant = parsed.variants.isEmpty ? "" : "|" + parsed.variants.sorted().joined(separator:",")
+        return (parsed.artist.isEmpty ? "_\(parsed.song)" : "\(parsed.artist)|\(parsed.song)") + variant
+    }
+
+    func musicQualityScore(preferred:Set<String> = []) -> Int {
+        var score = 0
+        let ch = channel.lowercased()
+        let t = title.lowercased()
+        if preferred.contains(id) { score += 15 }
+        if ch.hasSuffix(" - topic") { score += 100 }
+        else if ch.contains("vevo") { score += 80 }
+        else {
+            let parsed = parsedSongParts()
+            if parsed.hadSeparator && !parsed.artist.isEmpty && parsed.artist == normalizedMusicChannel {
+                score += 70
+            }
+        }
+        if t.contains("official audio") { score += 35 }
+        else if t.contains("official music video") || t.contains("official video") { score += 25 }
+        if category?.lowercased() == "music" { score += 20 }
+        if t.contains("lyric") || t.contains("letra") || t.contains("color coded") || t.contains("sub esp") { score -= 30 }
+        if ch.contains("lyric") || ch.contains("reupload") || ch.contains("fan channel") { score -= 20 }
+        return score
+    }
 }
 
 struct SpotifyPlayEvent: Sendable {
@@ -64,6 +179,8 @@ struct FlowMusic:Codable,Sendable {
     var seedTracks:[SeedTrack]?
     var graph:[String:Double] = [:]
     var related:[String:[String]]?
+    var skips:[String:Int]?
+    var shown:[String:Date]?
     var backfilled:Bool?
     var thumbnails:[String:String]?
     var seen = Set<String>()
@@ -123,22 +240,36 @@ struct FlowMusic:Codable,Sendable {
     }
 
     private mutating func reconcile(_ key:String,_ display:String) {
-        let old = display.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-        guard !old.isEmpty,old != key,key.utf8.contains(where:{ (65...90).contains($0) }) else { return }
-        if let prior = artists.removeValue(forKey:old) {
-            var artist = artists[key] ?? Artist()
-            artist.plays += prior.plays
-            artist.score = max(artist.score,prior.score)
-            artist.lastPlayed = max(artist.lastPlayed,prior.lastPlayed)
-            artist.liked = artist.liked || prior.liked
-            if artist.display.isEmpty { artist.display = prior.display }
-            artists[key] = artist
+        let base = display.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        var candidates = [String]()
+        if !base.isEmpty { candidates.append(base) }
+        if base.hasSuffix(" - topic") {
+            let stripped = String(base.dropLast(8)).trimmingCharacters(in:.whitespacesAndNewlines)
+            if !stripped.isEmpty && stripped != base { candidates.append(stripped) }
         }
-        if let weight = rotation.removeValue(forKey:old) { rotation[key] = max(rotation[key] ?? 0,weight) }
-        if seen.remove(old) != nil { seen.insert(key) }
-        if blocked.remove(old) != nil { blocked.insert(key) }
-        if let timestamp = dislikes.removeValue(forKey:old) { dislikes[key] = timestamp }
-        for (id,track) in tracks where track.artistKey == old { tracks[id]?.channelID = key }
+        guard !candidates.isEmpty,key.utf8.contains(where:{ (65...90).contains($0) }) else { return }
+        for old in candidates where old != key {
+            if let prior = artists.removeValue(forKey:old) {
+                var artist = artists[key] ?? Artist()
+                artist.plays += prior.plays
+                artist.score = max(artist.score,prior.score)
+                artist.lastPlayed = max(artist.lastPlayed,prior.lastPlayed)
+                artist.liked = artist.liked || prior.liked
+                if artist.display.isEmpty { artist.display = prior.display }
+                artists[key] = artist
+            }
+            if let weight = rotation.removeValue(forKey:old) { rotation[key] = max(rotation[key] ?? 0,weight) }
+            if seen.remove(old) != nil { seen.insert(key) }
+            if blocked.remove(old) != nil { blocked.insert(key) }
+            if let timestamp = dislikes.removeValue(forKey:old) { dislikes[key] = timestamp }
+            if let neighbours = related?.removeValue(forKey:old),!neighbours.isEmpty {
+                var existing = related?[key] ?? []
+                var dedup = Set(existing)
+                existing += neighbours.filter { $0 != key && dedup.insert($0).inserted }
+                related?[key] = Array(existing.prefix(16))
+            }
+            for (id,track) in tracks where track.artistKey == old { tracks[id]?.channelID = key }
+        }
     }
 
     @discardableResult
@@ -339,6 +470,180 @@ struct FlowMusic:Codable,Sendable {
         Array((seedTracks ?? []).filter { track in
             !track.title.isEmpty && !track.artist.isEmpty && !blocked.contains(resolvedArtistKey(for:track.artist))
         }.prefix(limit))
+    }
+
+    // Collapse duplicate uploads of the same song, keeping the highest-quality
+    // official upload at the earliest position so recommendation order stays intact.
+    func deduplicateSongs(_ clips:[Clip]) -> [Clip] {
+        let preferred = Set(history.keys).union(tracks.keys)
+        var order = [String]()
+        var best = [String:(clip:Clip,score:Int)]()
+        for clip in clips {
+            let key = clip.songFingerprint
+            let score = clip.musicQualityScore(preferred:preferred)
+            if let existing = best[key] {
+                let betterScore = score > existing.score
+                let betterViews = score == existing.score && (clip.views ?? 0) > (existing.clip.views ?? 0)
+                if betterScore || betterViews { best[key] = (clip,score) }
+            } else {
+                order.append(key)
+                best[key] = (clip,score)
+            }
+        }
+        return order.compactMap { best[$0]?.clip }
+    }
+
+    // Spread repeated artists across a feed without discarding tracks from small pools.
+    static func diversifyArtists(_ clips:[Clip],surface:Surface) -> [Clip] {
+        let cap:Int = switch surface {
+        case .discover: 1
+        case .radio: 2
+        case .quick: 3
+        }
+        var counts = [String:Int]()
+        var primary = [Clip]()
+        var overflow = [Clip]()
+        for clip in clips {
+            let key = clip.artistKey
+            let count = key.isEmpty ? 0 : counts[key,default:0]
+            if key.isEmpty || count < cap {
+                primary.append(clip)
+                if !key.isEmpty { counts[key] = count + 1 }
+            } else {
+                overflow.append(clip)
+            }
+        }
+        return primary + overflow
+    }
+
+    // Record adjacent music artists returned by YouTube's related endpoint.
+    mutating func recordRelated(for seed:Clip,related clips:[Clip]) {
+        let rawSeed = seed.channel.trimmingCharacters(in:.whitespacesAndNewlines)
+        let seedKey = resolvedArtistKey(for:rawSeed.lowercased().hasSuffix(" - topic") ? String(rawSeed.dropLast(8)) : rawSeed)
+        let anchor = !seedKey.isEmpty ? seedKey : seed.artistKey
+        guard !anchor.isEmpty,!blocked.contains(anchor) else { return }
+        var map = related ?? [:]
+        var list = map[anchor] ?? []
+        var existing = Set(list)
+        for clip in clips where !clip.short && clip.live != true && (clip.musicTrack || clip.flowMusic) {
+            var name = clip.channel.trimmingCharacters(in:.whitespacesAndNewlines)
+            if name.lowercased().hasSuffix(" - topic") { name = String(name.dropLast(8)).trimmingCharacters(in:.whitespacesAndNewlines) }
+            guard !name.isEmpty else { continue }
+            let key = resolvedArtistKey(for:name)
+            guard !key.isEmpty,key != anchor,!blocked.contains(key),existing.insert(name).inserted else { continue }
+            if !list.contains(where:{ $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                list.append(name)
+            }
+            if list.count >= 16 { break }
+        }
+        guard !list.isEmpty else { return }
+        map[anchor] = list
+        if map.count > 400 {
+            let keep = Set(map.keys.sorted().suffix(350))
+            map = map.filter { keep.contains($0.key) }
+        }
+        related = map
+    }
+
+    func relatedArtists(for seedName:String,limit:Int = 8) -> [String] {
+        guard let map = related,!map.isEmpty else { return [] }
+        let key = resolvedArtistKey(for:seedName)
+        var results = [String]()
+        var dedup = Set<String>([seedName.lowercased()])
+        for name in map[key] ?? [] {
+            let clean = name.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !clean.isEmpty,!blocked.contains(resolvedArtistKey(for:clean)),
+                  dedup.insert(clean.lowercased()).inserted else { continue }
+            results.append(clean)
+            if results.count >= limit { break }
+        }
+        return results
+    }
+
+    // Soft negative signal for early skips (never blocks an artist).
+    mutating func skip(_ clip:Clip,now:Date) {
+        let key = clip.artistKey
+        guard !key.isEmpty,!blocked.contains(key) else { return }
+        var counts = skips ?? [:]
+        counts[clip.id] = min(100,(counts[clip.id] ?? 0) + 1)
+        if counts.count > 400 {
+            counts = Dictionary(uniqueKeysWithValues:counts.sorted { $0.value > $1.value }.prefix(300))
+        }
+        skips = counts
+        let artistSkips = counts.filter { id,_ in tracks[id]?.artistKey == key }.values.reduce(0,+)
+        if let weight = rotation[key] {
+            rotation[key] = max(0.02,weight * 0.80)
+        }
+        if artistSkips >= 2,var artist = artists[key],!artist.liked {
+            artist.score = max(0.15,artist.score * 0.92)
+            artists[key] = artist
+        }
+        if let last = lastListen,now.timeIntervalSince(last) < 120,lastArtist == key {
+            appetite = min(0.95,appetite + 0.02)
+        }
+    }
+
+    mutating func markShown(_ ids:[String],now:Date) {
+        guard !ids.isEmpty else { return }
+        var map = shown ?? [:]
+        for id in ids { map[id] = now }
+        if map.count > 400 {
+            let keep = Set(map.sorted { $0.value > $1.value }.prefix(300).map(\.key))
+            map = map.filter { keep.contains($0.key) }
+        }
+        shown = map
+    }
+
+    // Push recently shown or skipped tracks behind fresher picks in Radio/Discover
+    // without removing them from small pools.
+    func demoteShownAndSkipped(_ clips:[Clip],surface:Surface,now:Date) -> [Clip] {
+        guard surface != .quick else { return clips }
+        let recentCutoff:TimeInterval = surface == .discover ? 14_400 : 7_200
+        var fresh = [Clip]()
+        var repeated = [Clip]()
+        for clip in clips {
+            let recentlyShown = shown?[clip.id].map { now.timeIntervalSince($0) < recentCutoff } ?? false
+            let wasSkipped = (skips?[clip.id] ?? 0) >= 1
+            if recentlyShown || wasSkipped { repeated.append(clip) }
+            else { fresh.append(clip) }
+        }
+        return fresh + repeated
+    }
+
+    mutating func recordExtraGenres(_ genres:[String],now:Date,calendar:Calendar = .current) {
+        let slot = FlowProfile.slot(now,calendar:calendar)
+        for genre in genres where !genre.isEmpty {
+            genreAffinity[genre] = genreAffinity[genre,default:0] * 0.90 + 0.10
+            buckets[slot][genre,default:0] += 0.5
+        }
+        if genreAffinity.count > 200 { genreAffinity = genreAffinity.strongest(200) }
+    }
+
+    static func extractGenres(tags:[String],title:String) -> [String] {
+        let catalog = (FlowText.table.categories["Music"] ?? [])
+            .map { $0.lowercased() }
+            .filter { $0 != "music" && $0.count >= 3 }
+        guard !catalog.isEmpty else { return [] }
+        let catalogSet = Set(catalog)
+        var found = [String]()
+        var seen = Set<String>()
+        for tag in tags {
+            let clean = tag.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            if catalogSet.contains(clean),seen.insert(clean).inserted {
+                found.append(clean)
+                if found.count >= 3 { return found }
+            }
+        }
+        let lowerTitle = title.lowercased()
+        for genre in catalog where !seen.contains(genre) {
+            let escaped = NSRegularExpression.escapedPattern(for:genre)
+            if lowerTitle.range(of:#"(?<![a-z0-9])"# + escaped + #"(?![a-z0-9])"#,options:.regularExpression) != nil {
+                seen.insert(genre)
+                found.append(genre)
+                if found.count >= 3 { break }
+            }
+        }
+        return found
     }
 
     func activation(_ id:String,_ now:Date) -> Double {

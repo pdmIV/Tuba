@@ -180,6 +180,8 @@ final class YouTubeAccount {
     var importedIDs = Set<String>()
     var feedID = UUID()
     var ratings = [String:VideoRating]()
+    var likedVideos: [Clip] = []
+    var nextLikedPage: String?
     var memberships = [String:String]()
     var pending = Set<String>()
     @ObservationIgnored private var refreshing: Task<Void,Error>?
@@ -288,6 +290,8 @@ final class YouTubeAccount {
         refreshing?.cancel()
         refreshing = nil
         ratings = [:]
+        likedVideos = []
+        nextLikedPage = nil
         memberships = [:]
         subscriptions = []; playlists = []; next = [:]; channel = nil
     }
@@ -350,8 +354,10 @@ final class YouTubeAccount {
         UserDefaults.standard.set(channel?.id,forKey:"youtubeHistoryOwner")
         scheduleHistoryRestore()
         async let savedRatings:Void = loadDislikes()
+        async let savedLiked:Void = loadLiked()
         for name in ["subscriptions","playlists"] { try await readPage(name,after:nil) }
         await savedRatings
+        await savedLiked
     }
     private func readPage(_ name:String, after cursor:String?) async throws {
         let result = try await fetch(name,page:cursor)

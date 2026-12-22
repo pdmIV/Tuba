@@ -893,6 +893,8 @@ final class FlowEngine {
     @ObservationIgnored private var work:Task<Void,Never>?
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var origins:[String:FlowLane] = [:]
+    func origin(for id:String) -> FlowLane? { origins[id] }
+    var laneOrigins:[String:FlowLane] { origins }
     @ObservationIgnored private var paused = false
     private static let key = "flowProfileV3"
     private static let legacy = "flowProfileV2"
@@ -1006,14 +1008,31 @@ final class FlowEngine {
             }
         }
     }
-    func listen(_ clip:Clip,fraction:Double,tags:[String]) {
-        guard clip.musicTrack,fraction >= 0.15 else { return }
+    func listen(_ clip:Clip,fraction:Double,tags:[String],interrupted:Bool = false) {
+        guard clip.musicTrack else { return }
         let now = Date()
+        if fraction < 0.15 {
+            guard !interrupted else { return }
+            enqueue(musicOnly:true) { state,_ in
+                if state.music == nil { state.music = FlowMusic() }
+                state.music?.skip(clip,now:now)
+            }
+            return
+        }
+        let genres = FlowMusic.extractGenres(tags:tags,title:clip.title)
         enqueue(musicOnly:true) { state,_ in
             if state.music == nil { state.music = FlowMusic() }
-            let music = Set((FlowText.table.categories["Music"] ?? []).map { $0.lowercased() })
-            let genre = tags.map { $0.lowercased() }.first { $0 != "music" && music.contains($0) }
-            state.music?.listen(clip,to:min(1,fraction),genre:genre,now:now)
+            state.music?.listen(clip,to:min(1,fraction),genre:genres.first,now:now)
+            if genres.count > 1 {
+                state.music?.recordExtraGenres(Array(genres.dropFirst()),now:now)
+            }
+        }
+    }
+    func recordRelatedMusic(_ seed:Clip,related:[Clip]) {
+        guard seed.musicTrack,!related.isEmpty else { return }
+        enqueue(musicOnly:true) { state,_ in
+            if state.music == nil { state.music = FlowMusic() }
+            state.music?.recordRelated(for:seed,related:related)
         }
     }
     func commit(_ result:FlowResult) {

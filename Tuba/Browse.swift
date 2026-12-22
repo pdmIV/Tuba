@@ -162,6 +162,9 @@ struct Browsing: View {
     private var hasReserve:Bool {
         flowActive && source == .shorts && window.recommendation?.page.reserve?.hasItems == true
     }
+    private var canLoadMore:Bool {
+        hasReserve || (forYou && !window.channels.isEmpty) || (page.token != nil && !page.version.isEmpty)
+    }
     let feed: Feed
     var owner: Clip?
     var homeReturn = 0
@@ -277,11 +280,17 @@ struct Browsing: View {
                     }
                 } else {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 310), spacing: 18, alignment: .top)], spacing: 22) {
-                        ForEach(rows) { clip in
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, clip in
                             VideoCard(clip:clip,preview:feed == .home ? preview : nil,visibility:feed == .home ? { shown in
                                 if shown { onScreen.insert(clip.id) } else { onScreen.remove(clip.id) }
                             } : nil)
-                            .onAppear { impression(clip) }
+                            .onAppear {
+                                impression(clip)
+                                if feed == .home, canLoadMore, !busy, message == nil,
+                                   rows.count >= 4, index >= rows.count - 3 {
+                                    Task { await load(more: true) }
+                                }
+                            }
                             .onDisappear { if feed == .home { onScreen.remove(clip.id) } }
                         }
                     }
@@ -293,7 +302,7 @@ struct Browsing: View {
                         Button("Try again") { Task { await load() } }.buttonStyle(.glass)
                     }.frame(maxWidth:.infinity)
                 }
-                if !busy && (hasReserve || (forYou && !window.channels.isEmpty) || (page.token != nil && !page.version.isEmpty)) {
+                if !busy && canLoadMore {
                     Button("Load more") { Task { await load(more: true) } }.buttonStyle(.glass).frame(maxWidth:.infinity)
                 } else if rows.isEmpty && !page.sections.contains(where:{ !$0.links.isEmpty }) && !busy && message == nil {
                     ContentUnavailableView("No videos", systemImage:"play.rectangle", description: Text("Try a different search or refresh the feed."))
@@ -358,7 +367,10 @@ struct Browsing: View {
         .task(id:key) {
             if loadedKey != key || visible.isEmpty { await load() }
         }
-        .refreshable { await load() }
+        .refreshable {
+            let task = Task { await load() }
+            await task.value
+        }
     }
 
     private func impression(_ clip:Clip) {
@@ -448,7 +460,7 @@ struct Browsing: View {
             var searches = plan.queries.filter { !$0.isEmpty && $0.count <= 100 }.makeIterator()
             for (lane,clips) in batches {
                 let query = lane == .discovery ? searches.next() : nil
-                if shorts,let query,clips.count >= 5 {
+                if let query,clips.count >= 5 {
                     let fresh = clips.filter { clip in
                         guard let stamp = snapshot.home.impressions[clip.id] else { return true }
                         return now.timeIntervalSince(stamp.date) >= (stamp.count >= 2 ? 216000 : 21600)
@@ -504,9 +516,15 @@ struct Browsing: View {
         }
         if personal { await account.historyRestore?.value }
         guard !Task.isCancelled,id == requestID,requested == key else { return }
+        let previousRows = visible
+        let previousIDs = Set(previousRows.prefix(30).map(\.id))
         do {
-            var result = try await fetch(request,personal:personal,more:more)
+            var result = try await fetch(request,personal:personal,more:more,previousIDs:previousIDs)
             guard !Task.isCancelled,id == requestID,requested == key else { return }
+            if request == .home,!library.privateMode,!TubaApp.testing {
+                try await applyHomeQuality(&result.page,more:more,personal:personal)
+                guard !Task.isCancelled,id == requestID,requested == key else { return }
+            }
             // A video may have started playing while the network request was in flight.
             let watched = history
             let hidden = library.data.hidden
@@ -515,15 +533,30 @@ struct Browsing: View {
                     (usesRatingFilter && (library.data.disliked?.contains($0.id) == true || account.ratings[$0.id] == .dislike))
             }
             if feed == .home,!more,refreshSeed != 0 {
-                result.page.clips = HomeRanking.refreshed(result.page.clips,previous:visible)
+                var refreshed = HomeRanking.refreshed(result.page.clips,previous:previousRows)
+                if let firstPrevious = previousRows.first?.id,refreshed.first?.id == firstPrevious,refreshed.count > 1 {
+                    let fresh = refreshed.filter { !previousIDs.contains($0.id) }
+                    let rest = refreshed.filter { previousIDs.contains($0.id) }
+                    if !fresh.isEmpty {
+                        refreshed = fresh + rest
+                    } else {
+                        let pivot = min(6,refreshed.count / 2)
+                        refreshed = Array(refreshed.dropFirst(pivot) + refreshed.prefix(pivot))
+                    }
+                }
+                result.page.clips = refreshed
                 result.recommendation?.page.clips = result.page.clips
             }
-            let hasRows = !visible.isEmpty
+            let hasRows = !previousRows.isEmpty
             guard window.commit(result,more:more,hasVisibleRows:hasRows) else {
                 message = "No new videos found. Your current feed is still available."
                 return
             }
             if flowActive,let recommendation = result.recommendation { library.flow.commit(recommendation) }
+            if request == .home,!more,!library.privateMode,!TubaApp.testing {
+                let flow = library.flow
+                library.homeQuality.recordImpressions(result.page.clips,origins:{ flow.origin(for:$0) })
+            }
             loadedKey = requested
             if !more { onChannelPage?(result.page) }
             #if DEBUG
@@ -541,7 +574,7 @@ struct Browsing: View {
         }
     }
 
-    private func fetch(_ request:Feed,personal:Bool,more:Bool) async throws -> FeedWindow {
+    private func fetch(_ request:Feed,personal:Bool,more:Bool,previousIDs:Set<String> = []) async throws -> FeedWindow {
         if TubaApp.testing {
             let args = ProcessInfo.processInfo.arguments
             if feed == .shorts {
@@ -606,6 +639,8 @@ struct Browsing: View {
                 batch += request == .shorts ? await Catalog.shared.recentShorts(dated) : dated
                 if pagingHome {
                     if FlowPagination(cards:batch.count,attempt:attempt,failed:false).step != .retry { break }
+                } else if !more && request == .home && refreshSeed != 0 {
+                    if batch.filter({ !previousIDs.contains($0.id) }).count >= 6 { break }
                 } else if request == .shorts ? batch.count >= 8 : !batch.isEmpty { break }
             }
             try Task.checkCancellation()
@@ -639,16 +674,17 @@ struct Browsing: View {
         // When the public first page repeats, mix in one continuation.
         // A failed continuation still leaves a usable first page.
         if feed == .home,!more,refreshSeed != 0 {
-            let old = Set(page.clips.map(\.id))
+            let old = Set(page.clips.map(\.id)).union(previousIDs)
             let cursor = page.token != nil && !page.version.isEmpty ? page : result
-            if result.clips.prefix(18).filter({ !old.contains($0.id) }).count < 6,
+            if result.clips.prefix(18).filter({ !old.contains($0.id) }).count < 12,
                cursor.token != nil,!cursor.version.isEmpty,
                let extra = try? await Catalog.shared.page(request,after:cursor) {
                 var ids = Set(result.clips.map(\.id))
                 let additions = extra.clips.filter { ids.insert($0.id).inserted }
                 if !additions.isEmpty {
-                    result.clips.insert(contentsOf:additions.prefix(6),at:0)
-                    result.clips.append(contentsOf:additions.dropFirst(6))
+                    let unseen = (additions + result.clips).filter { !old.contains($0.id) }
+                    let prior = (result.clips + additions).filter { old.contains($0.id) }
+                    result.clips = unseen + prior
                     result.token = extra.token == cursor.token ? nil : extra.token
                     result.version = extra.version
                     result.visitor = extra.visitor
@@ -693,6 +729,54 @@ struct Browsing: View {
             }
         }
         return FeedWindow(page:result,channels:remainingShortChannels,notice:notice,recommendation:recommendation)
+    }
+
+    private func applyHomeQuality(_ target:inout Page,more:Bool,personal:Bool) async throws {
+        let qualityState = library.homeQuality.state
+        var origins = library.flow.laneOrigins
+        var consensusHits = [String:HomeConsensusHit]()
+        if !more {
+            let liked = account.connected ? account.likedVideos + library.data.liked : library.data.liked
+            let seeds = HomeGraph.selectSeeds(
+                saved:library.data.saved,
+                liked:liked,
+                history:library.data.history,
+                disliked:library.data.disliked ?? [],
+                hidden:library.data.hidden,
+                limit:3
+            )
+            if !seeds.isEmpty {
+                let related = await HomeGraph.fetchRelated(seeds:seeds) { seedID in
+                    (try? await Catalog.shared.page(.related(seedID)).clips) ?? []
+                }
+                try Task.checkCancellation()
+                consensusHits = related.hits
+                let watched = history, hidden = library.data.hidden.union(library.membersOnly)
+                let disliked = library.data.disliked ?? [], ratings = account.ratings
+                var existing = Set(target.clips.map(\.id))
+                let injected = related.clips.filter { clip in
+                    (consensusHits[clip.id]?.seedCount ?? 0) >= 2 &&
+                        !clip.musicTrack &&
+                        !hidden.contains(clip.id) &&
+                        !disliked.contains(clip.id) &&
+                        ratings[clip.id] != .dislike &&
+                        watched.allows(clip.id,personal:personal) &&
+                        existing.insert(clip.id).inserted
+                }.prefix(6)
+                target.clips += injected
+                for (id,hit) in consensusHits where origins[id] == nil && hit.seedCount >= 1 {
+                    origins[id] = .related
+                }
+            }
+        }
+        target.clips = HomeQuality.enhance(
+            target.clips,
+            state:qualityState,
+            consensus:consensusHits,
+            origins:origins,
+            now:Date(),
+            preserveTop:more ? 0 : 2
+        )
     }
 }
 

@@ -63,6 +63,7 @@ final class Library {
     let flow:FlowEngine
     let downloads:VideoDownloads
     let transcriptInsights:TranscriptInsights
+    let homeQuality:HomeQuality
     // Some public cards omit the badge. Remember playback denials only for this session.
     var membersOnly = Set<String>()
     private let container: ModelContainer?
@@ -86,6 +87,7 @@ final class Library {
         flow = engine
         insights.onSummarySaved = { [weak engine] id in engine?.transcriptReady(for:id) }
         downloads = VideoDownloads(ephemeral:ephemeral)
+        homeQuality = HomeQuality(ephemeral:ephemeral)
         do {
             let container = try ModelContainer(for:Shelf.self,configurations:ModelConfiguration(
                 isStoredInMemoryOnly:ephemeral,cloudKitDatabase:.none))
@@ -142,7 +144,10 @@ final class Library {
             items.remove(at: i)
         } else {
             items.insert(clip, at:0)
-            if key == \LibraryData.saved && !privateMode { flow.record(.save,clip:clip) }
+            if key == \LibraryData.saved && !privateMode {
+                flow.record(.save,clip:clip)
+                homeQuality.recordOutcome(clip:clip,lane:flow.origin(for:clip.id),positive:true,skipped:false)
+            }
         }
         data[keyPath:key] = items
     }
@@ -158,6 +163,7 @@ final class Library {
     }
     func clearHistory() {
         flow.reset()
+        homeQuality.reset()
         transcriptInsights.clearSummaries()
         var d = data
         d.watchedIDs = []; d.history = []; d.progress = [:]; d.position = [:]; d.recent = []

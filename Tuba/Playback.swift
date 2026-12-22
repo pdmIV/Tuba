@@ -332,6 +332,9 @@ final class Playback {
                     if let creator = result.creator { self?.current?.creator = creator }
                 }
                 self?.related = result
+                if let active = self?.current,active.id == clip.id,active.musicTrack {
+                    self?.library.flow.recordRelatedMusic(active,related:result.clips)
+                }
                 self?.nowPlaying()
             }
             guard let self,!Task.isCancelled,self.current?.id == clip.id else { return }
@@ -513,11 +516,25 @@ final class Playback {
             lesson.sample(player.currentTime().seconds)
         }
         if !isLive,duration > 0 {
-            library.flow.listen(current,fraction:lesson.peak/duration,tags:related.tags)
+            let interrupted = error != nil || loading || duration < 30
+            library.flow.listen(current,fraction:lesson.peak/duration,tags:related.tags,interrupted:interrupted)
         }
         guard library.flow.enabled else { return }
         if !isLive,let event = lesson.signal(duration:duration,short:current.short,interrupted:error != nil || loading) {
             library.flow.record(event,clip:current,description:related.description,tags:related.tags)
+            let isWatch:Bool
+            if case .watch = event { isWatch = true } else { isWatch = false }
+            let isSkip:Bool
+            if case .skip = event { isSkip = true } else { isSkip = false }
+            if isWatch || isSkip {
+                library.homeQuality.recordOutcome(
+                    clip:current,
+                    lane:library.flow.origin(for:current.id),
+                    positive:isWatch,
+                    skipped:isSkip,
+                    tags:related.tags
+                )
+            }
         }
     }
     func close() {

@@ -85,6 +85,89 @@ struct Following: View {
     }
 }
 
+struct LikedView: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
+    @Environment(YouTubeAccount.self) private var account
+    @Environment(Library.self) private var store
+    @Environment(Playback.self) private var p
+    @State private var loadingMore = false
+
+    var body: some View {
+        @Bindable var store = store
+        if !account.connected {
+            ClipList(name:"Liked",clips:$store.data.liked)
+        } else {
+            let remote = account.likedVideos
+            let remoteIDs = Set(remote.map(\.id))
+            let localOnly = store.data.liked.filter { !remoteIDs.contains($0.id) }
+            List {
+                Group {
+                    if !remote.isEmpty {
+                        Button("Play all",systemImage:"play.fill") {
+                            guard let first = remote.first else { return }
+                            p.library.data.queue = Array((remote + localOnly).dropFirst())
+                            p.play(first)
+                        }
+                    }
+                    if !remote.isEmpty {
+                        Section("YouTube") {
+                            ForEach(Array(remote.enumerated()),id:\.element.id) { index,clip in
+                                VideoCard(clip:clip,compact:true)
+                                    .onAppear {
+                                        if index >= remote.count - 3 {
+                                            loadMore()
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                    if !localOnly.isEmpty {
+                        Section("On this device") {
+                            ForEach(localOnly) { clip in
+                                VideoCard(clip:clip,compact:true)
+                                    .swipeActions {
+                                        Button("Remove",role:.destructive) {
+                                            store.data.liked.removeAll { $0.id == clip.id }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                    if loadingMore {
+                        ProgressView().frame(maxWidth:.infinity)
+                    } else if account.nextLikedPage != nil && !remote.isEmpty {
+                        Button("Load more") { loadMore() }.frame(maxWidth:.infinity)
+                    }
+                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            }
+            .oledList()
+            .listStyle(.plain)
+            .navigationTitle("Liked")
+            .overlay {
+                if remote.isEmpty && localOnly.isEmpty {
+                    if account.busy { ProgressView("Loading liked videos…") }
+                    else { ContentUnavailableView("No liked videos",systemImage:"hand.thumbsup") }
+                }
+            }
+            .task(id:account.sessionID) {
+                if account.likedVideos.isEmpty && !account.busy {
+                    await account.loadLiked()
+                }
+            }
+            .refreshable { await account.loadLiked() }
+        }
+    }
+
+    private func loadMore() {
+        guard !loadingMore,let cursor = account.nextLikedPage else { return }
+        loadingMore = true
+        Task {
+            defer { loadingMore = false }
+            await account.loadLiked(after:cursor)
+        }
+    }
+}
+
 struct ClipList: View {
     @AppStorage("theme") private var rowTheme = "Dark"
     let name: String
@@ -125,7 +208,7 @@ struct LibraryView: View {
                 Section {
                     NavigationLink { ClipList(name:"Queue", clips:$store.data.queue) } label: { Label("Queue",systemImage:"text.line.first.and.arrowtriangle.forward") }
                     NavigationLink { ClipList(name:"Watch Later",clips:$store.data.saved) } label: { Label("Watch Later",systemImage:"bookmark") }
-                    NavigationLink { ClipList(name:"Liked",clips:$store.data.liked) } label: { Label("Liked",systemImage:"hand.thumbsup") }
+                    NavigationLink { LikedView() } label: { Label("Liked",systemImage:"hand.thumbsup") }
                     NavigationLink { Following() } label: { Label("Following",systemImage:"play.rectangle.on.rectangle") }
                     NavigationLink { DownloadsView() } label: { Label("Downloads",systemImage:"arrow.down.circle") }
                     NavigationLink { LibraryHistory() } label: { Label("History",systemImage:"clock.arrow.circlepath") }

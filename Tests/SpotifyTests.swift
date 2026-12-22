@@ -81,4 +81,71 @@ final class SpotifyTests: XCTestCase {
         let decoded = try FlowExchange.read(encoded, .music)
         XCTAssertEqual(decoded.music?.seedTracks?.count, 2)
     }
+
+    func testSongDeduplicationPrefersOfficialAndKeepsVariants() {
+        let lyric = Clip(id: "lyric000001", title: "Tame Impala - Let It Happen (Lyrics)", channel: "7clouds", category: "Music")
+        let video = Clip(id: "video000002", title: "Tame Impala - Let It Happen (Official Video)", channel: "Tame Impala", category: "Music")
+        let topic = Clip(id: "topic000003", title: "Let It Happen", channel: "Tame Impala - Topic", category: "Music")
+        let swapped = Clip(id: "swap0000004", title: "Let It Happen - Tame Impala [HD]", channel: "Tame Impala", category: "Music")
+        let remix = Clip(id: "remix000005", title: "Tame Impala - Let It Happen (Soulwax Remix)", channel: "Tame Impala - Topic", category: "Music")
+        let live = Clip(id: "live0000006", title: "Let It Happen (Live at Glastonbury)", channel: "Tame Impala", category: "Music")
+        let other = Clip(id: "other000007", title: "Home", channel: "LCD Soundsystem - Topic", category: "Music")
+        let sameTitle = Clip(id: "other000008", title: "Home", channel: "Edward Sharpe - Topic", category: "Music")
+
+        XCTAssertEqual(lyric.songFingerprint, topic.songFingerprint)
+        XCTAssertEqual(video.songFingerprint, topic.songFingerprint)
+        XCTAssertEqual(swapped.songFingerprint, topic.songFingerprint)
+        XCTAssertNotEqual(remix.songFingerprint, topic.songFingerprint)
+        XCTAssertNotEqual(live.songFingerprint, topic.songFingerprint)
+        XCTAssertNotEqual(other.songFingerprint, sameTitle.songFingerprint)
+
+        let deduped = FlowMusic().deduplicateSongs([lyric, video, topic, swapped, remix, live, other, sameTitle])
+        // Topic upload wins the shared fingerprint at the first position, while variants and different artists stay.
+        XCTAssertEqual(deduped.map(\.id), ["topic000003", "remix000005", "live0000006", "other000007", "other000008"])
+
+        let repeated = [
+            Clip(id: "a1", title: "One", channel: "Artist A", channelID: "UC_a"),
+            Clip(id: "a2", title: "Two", channel: "Artist A", channelID: "UC_a"),
+            Clip(id: "a3", title: "Three", channel: "Artist A", channelID: "UC_a"),
+            Clip(id: "b1", title: "Four", channel: "Artist B", channelID: "UC_b"),
+        ]
+        XCTAssertEqual(FlowMusic.diversifyArtists(repeated, surface: .discover).map(\.id), ["a1", "b1", "a2", "a3"])
+        XCTAssertEqual(FlowMusic.diversifyArtists(repeated, surface: .radio).map(\.id), ["a1", "a2", "b1", "a3"])
+    }
+
+    func testMusicRelatedGraphSkipImpressionAndDynamicYear() {
+        var rng2026 = FlowRandom(42)
+        var rng2027 = FlowRandom(42)
+        let seen2026 = (0..<12).map { _ in rng2026.freshness(year: 2026) }
+        let seen2027 = (0..<12).map { _ in rng2027.freshness(year: 2027) }
+        XCTAssertTrue(seen2026.allSatisfy { ["2025", "2026", "new", "latest"].contains($0) })
+        XCTAssertTrue(seen2027.allSatisfy { ["2026", "2027", "new", "latest"].contains($0) })
+
+        var music = FlowMusic()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // Reconcile Topic display string into UC channel ID.
+        music.artists["tame impala"] = .init(display: "Tame Impala", plays: 3, score: 0.7, liked: false, lastPlayed: now)
+        let topicClip = Clip(id: "topictrack1", title: "Let It Happen", channel: "Tame Impala - Topic", channelID: "UC_tame", category: "Music")
+        music.listen(topicClip, to: 0.9, now: now)
+        XCTAssertNil(music.artists["tame impala"])
+        XCTAssertNotNil(music.artists["UC_tame"])
+
+        // Related graph learns adjacent artists from related clips and strips "- Topic".
+        let neighbour = Clip(id: "neighbr0001", title: "White Gloves", channel: "Khruangbin - Topic", channelID: "UC_khru", category: "Music")
+        music.recordRelated(for: topicClip, related: [neighbour])
+        XCTAssertEqual(music.relatedArtists(for: "Tame Impala"), ["Khruangbin"])
+
+        // Skip and recently-shown tracks demote behind fresher picks in Radio/Discover.
+        let fresh = Clip(id: "freshtrck01", title: "New Song", channel: "Parcels - Topic", channelID: "UC_parc", category: "Music")
+        music.skip(neighbour, now: now)
+        music.markShown([topicClip.id], now: now)
+        let ordered = music.demoteShownAndSkipped([topicClip, neighbour, fresh], surface: .discover, now: now)
+        XCTAssertEqual(ordered.first?.id, fresh.id)
+        XCTAssertEqual(music.demoteShownAndSkipped([topicClip, neighbour, fresh], surface: .quick, now: now).map(\.id), [topicClip.id, neighbour.id, fresh.id])
+
+        // Multi-genre extraction checks both tags and title.
+        let genres = FlowMusic.extractGenres(tags: ["music", "Jazz"], title: "Ambient Acoustic Session")
+        XCTAssertTrue(genres.contains("jazz"))
+        XCTAssertTrue(genres.count <= 3)
+    }
 }

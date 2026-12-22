@@ -52,7 +52,7 @@ struct FlowRandom {
         return v &+ add
     }
     mutating func nextBit() -> Int { Int(draw() >> 31) }
-    mutating func freshness() -> String { ["2025","2026","new","latest"][Int(draw() >> 30)] }
+    mutating func freshness(year:Int) -> String { [String(year - 1),String(year),"new","latest"][Int(draw() >> 30)] }
     mutating func shuffle<T>(_ items:[T]) -> [T] {
         var result = items
         for size in stride(from:items.count,through:2,by:-1) {
@@ -282,9 +282,10 @@ extension FlowProfile {
             tiers[confidence >= 0.7 ? 0 : confidence >= 0.4 ? 1 : 2].append(query)
         }
         // NeuroDiscovery builds trending candidates before deduplication and tier shuffling.
-        let year = String(calendar.component(.year,from:now))
+        let yearValue = calendar.component(.year,from:now)
+        let year = String(yearValue)
         for (i,base) in fresh.enumerated() {
-            let qualifier = i == 0 ? year : rng.freshness()
+            let qualifier = i == 0 ? year : rng.freshness(year:yearValue)
             let tokens = Set(FlowText.table.words(base))
             let duplicate = tiers.flatMap{$0}.contains {
                 FlowDiversity.overlap(tokens,Set(FlowText.table.words($0))) > 0.4

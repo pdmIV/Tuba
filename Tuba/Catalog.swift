@@ -296,24 +296,28 @@ enum FeedParser {
             }
             if let comment = d["commentRenderer"] as? ObjectMap,let id = comment["commentId"] as? String {
                 let body = text(comment["contentText"])
-                if !body.isEmpty {
+                let media = CommentMedia.extract(from:comment)
+                if !body.isEmpty || media != nil {
                     result.discussion.append(DiscussionItem(id:id,author:text(comment["authorText"]),text:body,
                         replies:count(comment["replyCount"]) ?? 0,likes:count(comment["voteCount"]),
-                        dislikes:count(comment["dislikeCount"]),published:commentDate(comment["publishedTimeText"])))
+                        dislikes:count(comment["dislikeCount"]),published:commentDate(comment["publishedTimeText"]),
+                        imageURL:media))
                 }
                 return
             }
             if let comment = d["commentEntityPayload"] as? ObjectMap,
                let p = comment["properties"] as? ObjectMap {
                 let body = text(p["content"])
+                let media = CommentMedia.extract(from:comment)
                 let name = text((comment["author"] as? ObjectMap)?["displayName"])
                 let id = p["commentId"] as? String ?? comment["key"] as? String ?? UUID().uuidString
                 let bar = comment["toolbar"] as? ObjectMap
-                if !body.isEmpty {
+                if !body.isEmpty || media != nil {
                     result.discussion.append(DiscussionItem(id:id,author:name,text:body,
                         replies:count(bar?["replyCount"]) ?? 0,
                         likes:count(bar?["likeCountNotliked"] ?? bar?["likeCountNotLiked"] ?? bar?["likeCount"] ?? bar?["likeCountA11y"]),
-                        dislikes:count(bar?["dislikeCount"]),published:commentDate(p["publishedTime"])))
+                        dislikes:count(bar?["dislikeCount"]),published:commentDate(p["publishedTime"]),
+                        imageURL:media))
                 }
                 return
             }
