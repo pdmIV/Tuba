@@ -31,18 +31,47 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(delivered)
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    // The local H.264 fixture is generated on demand. Loading can finish
+    // before AVPlayer has published the duration and started its clock.
+    @MainActor private func waitForFixture(_ playback:Playback) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(45)
+        while clock.now < deadline {
+            if let error = playback.error { throw FixtureFailure.startup(error) }
+            if playback.player.currentItem?.status == .readyToPlay,
+               playback.duration > 20,playback.playing { return }
+            try await Task.sleep(for:.milliseconds(25))
+        }
+        throw FixtureFailure.startup("Timed out waiting for playback, duration \(playback.duration), loading \(playback.loading)")
+    }
+
+    private enum FixtureFailure:Error { case startup(String), seekTimeout(Double) }
+
+    @MainActor private func waitForSeek(_ playback:Playback) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        while let target = playback.seekTarget {
+            guard clock.now < deadline else { throw FixtureFailure.seekTimeout(target) }
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        XCTAssertNil(playback.seekTarget)
+        XCTAssertFalse(playback.seekFailed)
+    }
+
     @MainActor func testTapAndHoldPlayback() async throws {
         let p = Playback(library:Library(ephemeral:true))
         defer { p.close() }
         p.speed = 1.25
         p.play(Clip(id:"fixture",title:"Gesture test"))
-        for _ in 0..<150 {
-            if p.playing && p.duration > 0 { break }
-            try await Task.sleep(for:.milliseconds(100))
-        }
+        try await waitForFixture(p)
         XCTAssertTrue(p.playing)
-        let before = p.elapsed
+        let before = p.player.currentTime().seconds
         p.skip(10)
+        XCTAssertEqual(try XCTUnwrap(p.seekTarget),before + 10,accuracy:1.5)
+        XCTAssertFalse(p.beginBoost())
+        try await waitForSeek(p)
+        try await waitForFixture(p)
         XCTAssertEqual(p.elapsed - before,10,accuracy:1.5)
         XCTAssertTrue(p.beginBoost())
         XCTAssertEqual(p.player.rate,2)
@@ -52,6 +81,7 @@ final class TubaTests: XCTestCase {
         XCTAssertFalse(p.beginBoost())
         XCTAssertEqual(p.player.rate,0)
     }
+    #endif
 
     @MainActor func testAccentRoundTrip() {
         for value in [0,Palette.red,0x13DA84,0xFFFFFF] {
@@ -448,18 +478,13 @@ final class TubaTests: XCTestCase {
         let playback = Playback(library:Library(ephemeral:true))
         defer { playback.close() }
         playback.play(Clip(id:"fixture",title:"Seek fixture"),show:false)
-        let clock = ContinuousClock()
-        let startup = clock.now + .seconds(12)
-        while playback.loading,clock.now < startup { try await Task.sleep(for:.milliseconds(20)) }
+        try await waitForFixture(playback)
         XCTAssertNil(playback.error)
         XCTAssertGreaterThan(playback.duration,20)
         playback.pause()
         playback.seek(9)
         playback.seek(21)
-        let deadline = clock.now + .seconds(4)
-        while playback.seekTarget != nil,clock.now < deadline { try await Task.sleep(for:.milliseconds(20)) }
-        XCTAssertNil(playback.seekTarget)
-        XCTAssertFalse(playback.seekFailed)
+        try await waitForSeek(playback)
         XCTAssertFalse(playback.wantsPlayback)
         XCTAssertEqual(playback.player.currentTime().seconds,21,accuracy:0.1)
         XCTAssertEqual(playback.elapsed,21,accuracy:0.1)

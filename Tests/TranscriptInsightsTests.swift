@@ -93,6 +93,10 @@ final class TranscriptInsightsTests:XCTestCase {
     }
 
     @MainActor func testOnDeviceTranscriptGeneration() async throws {
+        #if targetEnvironment(simulator)
+        // A simulator can report .available even when its host has no model assets.
+        throw XCTSkip("Live transcript generation requires an Apple Intelligence device")
+        #else
         guard case .available = SystemLanguageModel.default.availability else {
             throw XCTSkip("Requires an available Apple Intelligence model")
         }
@@ -102,5 +106,6 @@ final class TranscriptInsightsTests:XCTestCase {
         XCTAssertFalse(sampled)
         XCTAssertFalse(summary.summary.isEmpty)
         XCTAssertTrue((1...6).contains(summary.topics.count))
+        #endif
     }
 }
