@@ -1,4 +1,8 @@
-# ![Tuba — YouTube you control](docs/tuba-banner.png)
+# Tuba
+
+![Tuba — YouTube you control](docs/tuba-banner.png)
+
+**[Documentation](https://peter-mora-iv.gitbook.io/tuba/)**
 
 A SwiftUI video client for iOS 26 and later. The player runs signed out. Tuba keeps its library on the device and uses one native player across the watch screen and mini-player.
 
