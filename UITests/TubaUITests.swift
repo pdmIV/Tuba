@@ -242,19 +242,38 @@ final class TubaUITests: XCTestCase {
     }
 
     @MainActor func testMusicSwitchesCatalogs() {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-fixture"]
         app.launch()
+        // The tab bar can appear before the initial Home layout settles.
+        let home = app.buttons["Play The art of sound"].firstMatch
+        XCTAssertTrue(home.wait(for:\.isHittable,toEqual:true,timeout:15),"Home fixture did not become interactive")
         let music = app.buttons["Music"].firstMatch
-        XCTAssertTrue(music.waitForExistence(timeout:10))
+        XCTAssertTrue(music.wait(for:\.isHittable,toEqual:true,timeout:10),"Music tab was not tappable")
         music.tap()
-        let quick = app.buttons["Play Quick picks fixture"].firstMatch
-        XCTAssertTrue(quick.waitForExistence(timeout:6))
-        app.segmentedControls.buttons["Radio"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Play Radio fixture"].firstMatch.waitForExistence(timeout:6))
-        XCTAssertFalse(quick.exists)
-        app.segmentedControls.buttons["Discover"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Play Discover fixture"].firstMatch.waitForExistence(timeout:6))
+        let mixes = app.segmentedControls["music-mix"].firstMatch
+        if !mixes.waitForExistence(timeout:5),home.isHittable,music.isHittable {
+            // Retry only if the first tap left us on Home.
+            music.tap()
+        }
+        guard mixes.waitForExistence(timeout:10) else {
+            let visible = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }.map { $0.label }
+            XCTFail("Music picker missing. Visible buttons: \(visible)")
+            return
+        }
+        var previous:XCUIElement?
+        for name in ["Quick picks","Radio","Discover"] {
+            let segment = mixes.buttons[name].firstMatch
+            XCTAssertTrue(segment.wait(for:\.isHittable,toEqual:true,timeout:10),"Missing \(name) segment")
+            if previous != nil { segment.tap() }
+            let track = app.buttons["Play \(name) fixture"].firstMatch
+            XCTAssertTrue(track.wait(for:\.isHittable,toEqual:true,timeout:10),"Missing playable \(name) track")
+            if let previous {
+                XCTAssertTrue(previous.waitForNonExistence(timeout:5),"Previous catalog remained visible after selecting \(name)")
+            }
+            previous = track
+        }
     }
 
     @MainActor func testWatchHistoryShortcutShowsProfileLimit() {

@@ -49,7 +49,7 @@ struct MusicFeed: View {
                                                startPoint:.topLeading,endPoint:.bottomTrailing),in:.rect(cornerRadius:24))
                 Picker("Music mix",selection:$surface) {
                     ForEach(FlowMusic.Surface.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented)
+                }.pickerStyle(.segmented).accessibilityIdentifier("music-mix")
                 if loading == request && catalog.isEmpty {
                     ProgressView("Finding \(surface.rawValue.lowercased())…").frame(maxWidth:.infinity)
                 } else {
