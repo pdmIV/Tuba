@@ -34,7 +34,7 @@ final class HomeQualityTests: XCTestCase {
         XCTAssertGreaterThan(result.hits[a.id]?.boost ?? 0, result.hits[b.id]?.boost ?? 0)
     }
 
-    func testBanditRegretAndSessionMood() {
+    @MainActor func testBanditRegretAndSessionMood() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var state = HomeQualityState()
         let wood1 = Clip(id: "wood0000001", title: "Building a Japanese woodworking table", channel: "Good", channelID: "UC_good")
