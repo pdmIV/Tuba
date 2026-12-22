@@ -146,7 +146,7 @@ enum HomeGraph {
 
     static func fetchRelated(
         seeds: [Clip],
-        fetch: @Sendable (String) async -> [Clip]
+        fetch: @escaping @Sendable (String) async -> [Clip]
     ) async -> (clips: [Clip], hits: [String:HomeConsensusHit]) {
         guard !seeds.isEmpty else { return ([], [:]) }
         let batches = await withTaskGroup(of: [Clip].self) { group in
