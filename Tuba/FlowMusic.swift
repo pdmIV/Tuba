@@ -567,7 +567,7 @@ struct FlowMusic:Codable,Sendable {
         var counts = skips ?? [:]
         counts[clip.id] = min(100,(counts[clip.id] ?? 0) + 1)
         if counts.count > 400 {
-            counts = Dictionary(uniqueKeysWithValues:counts.sorted { $0.value > $1.value }.prefix(300))
+            counts = Dictionary(uniqueKeysWithValues:counts.sorted { $0.value > $1.value }.prefix(300).map { ($0.key,$0.value) })
         }
         skips = counts
         let artistSkips = counts.filter { id,_ in tracks[id]?.artistKey == key }.values.reduce(0,+)

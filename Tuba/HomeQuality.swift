@@ -282,7 +282,7 @@ struct HomeQualityState: Codable, Sendable {
             channels = channels.filter { keep.contains($0.key) }
         }
         if lanes.count > 20 {
-            lanes = Dictionary(uniqueKeysWithValues: lanes.sorted { $0.value.attempts > $1.value.attempts }.prefix(16))
+            lanes = Dictionary(uniqueKeysWithValues: lanes.sorted { $0.value.attempts > $1.value.attempts }.prefix(16).map { ($0.key, $0.value) })
         }
     }
 }

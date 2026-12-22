@@ -208,18 +208,20 @@ private struct FeaturedComment: View {
                 }.buttonStyle(.plain)
                 if !row.text.isEmpty {
                     Text(row.linkedText(thread:true)).font(.callout).lineLimit(3)
+                        .environment(\.openURL,OpenURLAction { url in
+                            if url.host == "thread" { open(row.id); return .handled }
+                            if url.host == "time",let seconds = Double(url.lastPathComponent) {
+                                playback.seek(seconds)
+                                return .handled
+                            }
+                            return .discarded
+                        })
                 }
                 if row.imageURL != nil {
-                    Label("GIF / Image",systemImage:"photo").font(.caption).foregroundStyle(.secondary)
+                    Button { open(row.id) } label: {
+                        Label("GIF / Image",systemImage:"photo").font(.caption).foregroundStyle(.secondary)
+                    }.buttonStyle(.plain)
                 }
-                    .environment(\.openURL,OpenURLAction { url in
-                        if url.host == "thread" { open(row.id); return .handled }
-                        if url.host == "time",let seconds = Double(url.lastPathComponent) {
-                            playback.seek(seconds)
-                            return .handled
-                        }
-                        return .discarded
-                    })
             }.padding(12).background(.quaternary, in:.rect(cornerRadius:14))
         }
     }
