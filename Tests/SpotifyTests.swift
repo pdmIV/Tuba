@@ -77,8 +77,8 @@ final class SpotifyTests: XCTestCase {
         // Archive round-trip preserves seedTracks.
         var state = FlowState()
         state.music = music
-        let encoded = try FlowArchive.export(state, .music)
-        let decoded = try FlowArchive.read(encoded, .music)
+        let encoded = try FlowExchange.export(state, .music)
+        let decoded = try FlowExchange.read(encoded, .music)
         XCTAssertEqual(decoded.music?.seedTracks?.count, 2)
     }
 }
