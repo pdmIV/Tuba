@@ -51,11 +51,14 @@ final class YouTubeHomeSession {
     }
 }
 
-@MainActor
-private final class HomeBrowser: NSObject, WKNavigationDelegate {
+@MainActor @Observable
+private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     let view: WKWebView
     let id: UUID
     let interactive: Bool
+    private(set) var popup: WKWebView?
+    private(set) var navigationError: String?
+    private(set) var verifying = false
 
     init(id: UUID = UUID(), interactive: Bool = true) {
         self.id = id
@@ -67,6 +70,7 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate {
         view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768), configuration: config)
         super.init()
         view.navigationDelegate = self
+        if interactive { view.uiDelegate = self }
         view.allowsBackForwardNavigationGestures = interactive
     }
 
@@ -76,19 +80,94 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate {
     }
 
     func openHome() {
+        closePopup()
+        navigationError = nil
         view.load(URLRequest(url: URL(string: "https://www.youtube.com/")!,
                              cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12))
     }
 
+    func closePopup() {
+        popup?.stopLoading()
+        popup = nil
+        navigationError = nil
+        verifying = HomeLogin.allows(view.url, interactive: true) && !HomeLogin.allows(view.url, interactive: false)
+    }
+
+    func stop() {
+        popup?.stopLoading()
+        popup = nil
+        view.stopLoading()
+    }
+
+    func reloadVerification() {
+        let current = popup ?? view
+        guard HomeLogin.allows(current.url, interactive: true) else { return }
+        navigationError = nil
+        current.reload()
+    }
+
+    // Keep the initiating page alive when Google opens a verification window.
+    // WebKit supplies the child configuration, including the same data store.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard interactive, webView === view, popup == nil,
+              HomeLogin.allows(webView.url, interactive: true),
+              HomeLogin.isBlank(action.request.url) || HomeLogin.allows(action.request.url, interactive: true) else { return nil }
+        let child = WKWebView(frame: .zero, configuration: configuration)
+        child.navigationDelegate = self
+        child.uiDelegate = self
+        popup = child
+        return child
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if webView === popup { closePopup() }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard action.targetFrame?.isMainFrame == true else { decisionHandler(.allow); return }
+        guard action.targetFrame?.isMainFrame != false else { decisionHandler(.allow); return }
         let url = action.request.url
-        let host = url?.host?.lowercased() ?? ""
-        let youtube = ["www.youtube.com","m.youtube.com","youtube.com"].contains(host)
-        let login = ["accounts.google.com","accounts.youtube.com","consent.youtube.com","consent.google.com"].contains(host)
-        let allowed = url?.scheme == "https" && (url?.port ?? 443) == 443 && (youtube || (interactive && login))
+        let blankPopup = interactive && HomeLogin.isBlank(url) &&
+            (webView === popup || (webView === view && popup == nil && action.targetFrame == nil))
+        let allowed = blankPopup || HomeLogin.allows(url, interactive: interactive)
+        if !allowed && interactive && webView === (popup ?? view) {
+            navigationError = "Tuba blocked a redirect to \(url?.host ?? "an unsupported destination")."
+        }
         decisionHandler(allowed ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard interactive, webView === (popup ?? view) else { return }
+        navigationError = nil
+        verifying = !HomeLogin.allows(webView.url, interactive: false)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if interactive && webView === (popup ?? view) && (error as NSError).code != NSURLErrorCancelled && navigationError == nil {
+            navigationError = "The sign-in page couldn’t load. Check your connection and retry."
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if interactive && webView === (popup ?? view) && (error as NSError).code != NSURLErrorCancelled && navigationError == nil {
+            navigationError = "The sign-in page couldn’t load. Check your connection and retry."
+        }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if interactive && webView === (popup ?? view) {
+            navigationError = "The sign-in page stopped. Reload it to resume verification."
+        }
+    }
+
+    func verifyHome(channel: String?) async throws {
+        try await HomeLogin.verify {
+            let probe = HomeBrowser(id: id, interactive: false)
+            defer { probe.view.stopLoading() }
+            probe.openHome()
+            return try await probe.homeData(channel: channel, after: nil)
+        }
     }
 
     // YouTube embeds its initial InnerTube response in the signed-in Home page.
@@ -137,6 +216,7 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate {
                 case "pending": break
                 case "wrong-account": throw HomeConnectionError.wrongAccount
                 case "signed-out", "wrong-page": throw HomeConnectionError.signIn
+                case "": throw CatalogError.incompatible
                 case "unavailable": throw CatalogError.incompatible
                 default: return Data(value.utf8)
                 }
@@ -147,22 +227,9 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate {
     }
 }
 
-private enum HomeConnectionError: LocalizedError {
-    case wrongAccount, signIn
-    var errorDescription: String? {
-        switch self {
-        case .wrongAccount: "Switch to the channel connected to Tuba, then open YouTube Home."
-        case .signIn: "Sign in on YouTube and return to its Home page before connecting."
-        }
-    }
-}
-
 private struct HomeLoginPage: UIViewRepresentable {
-    let browser: HomeBrowser
-    func makeUIView(context: Context) -> WKWebView {
-        browser.openHome()
-        return browser.view
-    }
+    let view: WKWebView
+    func makeUIView(context: Context) -> WKWebView { view }
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
@@ -174,14 +241,25 @@ struct HomeConnectionSheet: View {
     @State private var error: String?
     @State private var saved = false
     @State private var openingSession: UUID?
+    @State private var loaded = false
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 8) {
-                Text("Sign in to YouTube as \(account.channel?.snippet.title ?? "the channel connected to Tuba"). Return to YouTube Home, then tap Connect.")
+                Text(browser.verifying
+                     ? "Finish Google’s verification. If you already approved it on another device, tap Reload verification or return to YouTube Home, then tap Connect."
+                     : "Sign in to YouTube as \(account.channel?.snippet.title ?? "the channel connected to Tuba"). Return to YouTube Home, then tap Connect.")
                     .font(.footnote).padding(.horizontal)
                 if let error { Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal) }
-                HomeLoginPage(browser: browser)
+                if let navigationError = browser.navigationError, navigationError != error {
+                    Text(navigationError).font(.footnote).foregroundStyle(.red).padding(.horizontal)
+                }
+                ZStack {
+                    HomeLoginPage(view: browser.view)
+                    if let popup = browser.popup {
+                        HomeLoginPage(view: popup)
+                    }
+                }
             }
             .navigationTitle("Connect YouTube Home").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -189,26 +267,39 @@ struct HomeConnectionSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Connect") { checking = true }.disabled(checking || !account.connected)
                 }
-                ToolbarItem(placement: .bottomBar) { Button("YouTube Home") { browser.openHome() } }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("YouTube Home") { error = nil; browser.openHome() }
+                    if browser.verifying {
+                        Button("Reload verification") { error = nil; browser.reloadVerification() }
+                    }
+                    if browser.popup != nil {
+                        Button("Close window") { error = nil; browser.closePopup() }
+                    }
+                }
             }
             .task(id: checking) {
                 guard checking else { return }
                 guard let session = openingSession, account.sessionID == session else { dismiss(); return }
+                error = nil
                 defer { checking = false }
                 do {
-                    let data = try await browser.homeData(channel: account.channel?.id, after: nil)
-                    let page = try InnerTubeHome.parse(data, previous: nil)
-                    guard !page.clips.isEmpty else { throw CatalogError.noResults }
+                    try await browser.verifyHome(channel: account.channel?.id)
                     guard !Task.isCancelled, account.connected, account.sessionID == session else { return }
                     account.homeSession.connect(browser.id)
                     saved = true
                     dismiss()
                 } catch { self.error = error.localizedDescription }
             }
-            .onAppear { openingSession = account.sessionID }
+            .onAppear {
+                openingSession = account.sessionID
+                if !loaded {
+                    loaded = true
+                    browser.openHome()
+                }
+            }
             .onChange(of: account.sessionID) { _, _ in dismiss() }
             .onDisappear {
-                browser.view.stopLoading()
+                browser.stop()
                 if !saved { HomeBrowser.clear(browser.id) }
             }
         }

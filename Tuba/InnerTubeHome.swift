@@ -1,5 +1,51 @@
 import Foundation
 
+enum HomeConnectionError: LocalizedError {
+    case wrongAccount, signIn
+    var errorDescription: String? {
+        switch self {
+        case .wrongAccount: "Switch to the channel connected to Tuba, then open YouTube Home."
+        case .signIn: "YouTube hasn’t confirmed sign-in yet. If you already approved the prompt, use Google’s “Try another way” or reload verification and try again."
+        }
+    }
+}
+
+enum HomeLogin {
+    static func isBlank(_ url: URL?) -> Bool {
+        url == nil || url?.absoluteString.lowercased() == "about:blank"
+    }
+
+    static func allows(_ url: URL?, interactive: Bool) -> Bool {
+        guard let url, url.scheme?.lowercased() == "https", (url.port ?? 443) == 443,
+              url.user == nil, url.password == nil, let host = url.host?.lowercased() else { return false }
+        switch host {
+        case "www.youtube.com", "m.youtube.com", "youtube.com": return true
+        case "accounts.google.com", "accounts.youtube.com", "myaccount.google.com",
+             "consent.youtube.com", "consent.google.com", "gds.google.com": return interactive
+        case "www.google.com": return interactive && url.path.hasPrefix("/accounts/")
+        default: return false
+        }
+    }
+
+    // Google approval and the YouTube session can become available at
+    // different times. Retry only pending sign-in, never an account mismatch.
+    @MainActor static func verify(delay: Duration = .seconds(2),
+                                  read: () async throws -> Data) async throws {
+        for attempt in 0..<3 {
+            try Task.checkCancellation()
+            do {
+                let data = try await read()
+                try Task.checkCancellation()
+                let page = try InnerTubeHome.parse(data, previous: nil)
+                guard !page.clips.isEmpty else { throw CatalogError.noResults }
+                return
+            } catch HomeConnectionError.signIn where attempt < 2 {
+                try await Task.sleep(for: delay)
+            }
+        }
+    }
+}
+
 enum HomeMode: String, CaseIterable {
     case hybrid = "Hybrid"
     case youtube = "YouTube"

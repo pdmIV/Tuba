@@ -64,4 +64,68 @@ final class InnerTubeHomeTests: XCTestCase {
             XCTAssertEqual(calls,1)
         }
     }
+
+    func testHomeLoginHostAndBlankRules() {
+        XCTAssertTrue(HomeLogin.isBlank(nil))
+        XCTAssertTrue(HomeLogin.isBlank(URL(string:"about:blank")))
+        XCTAssertFalse(HomeLogin.isBlank(URL(string:"https://accounts.google.com/")))
+
+        for url in ["https://www.youtube.com/","HTTPS://m.youtube.com/","https://youtube.com/"] {
+            XCTAssertTrue(HomeLogin.allows(URL(string:url),interactive:false),url)
+            XCTAssertTrue(HomeLogin.allows(URL(string:url),interactive:true),url)
+        }
+        for url in ["https://accounts.google.com/v3/signin/challenge/dp",
+                    "https://accounts.youtube.com/accounts/SetSID",
+                    "https://myaccount.google.com/verification",
+                    "https://consent.youtube.com/m",
+                    "https://consent.google.com/m",
+                    "https://gds.google.com/web/recoveryoptions",
+                    "https://www.google.com/accounts/CheckCookie"] {
+            XCTAssertTrue(HomeLogin.allows(URL(string:url),interactive:true),url)
+            XCTAssertFalse(HomeLogin.allows(URL(string:url),interactive:false),url)
+        }
+        for url in ["http://accounts.google.com/",
+                    "https://accounts.google.com:8443/",
+                    "https://user@accounts.google.com/",
+                    "https://www.google.com/search?q=youtube",
+                    "https://evil.example/accounts.google.com"] {
+            XCTAssertFalse(HomeLogin.allows(URL(string:url),interactive:true),url)
+        }
+    }
+
+    @MainActor func testHomeLoginVerifyRetriesOnlyPendingSignIn() async throws {
+        let valid = Data(#"""
+        {"responseContext":{"mainAppWebResponseContext":{"loggedOut":false}},
+         "contents":[{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":{"simpleText":"Ready"}}}]}
+        """#.utf8)
+        var attempts = 0
+        try await HomeLogin.verify(delay:.zero) {
+            attempts += 1
+            if attempts < 3 { throw HomeConnectionError.signIn }
+            return valid
+        }
+        XCTAssertEqual(attempts,3)
+
+        attempts = 0
+        do {
+            try await HomeLogin.verify(delay:.zero) {
+                attempts += 1
+                throw HomeConnectionError.signIn
+            }
+            XCTFail("Expected signIn error")
+        } catch HomeConnectionError.signIn {
+            XCTAssertEqual(attempts,3)
+        }
+
+        attempts = 0
+        do {
+            try await HomeLogin.verify(delay:.zero) {
+                attempts += 1
+                throw HomeConnectionError.wrongAccount
+            }
+            XCTFail("Expected wrongAccount error")
+        } catch HomeConnectionError.wrongAccount {
+            XCTAssertEqual(attempts,1)
+        }
+    }
 }
