@@ -288,7 +288,7 @@ struct FlowMusic:Codable,Sendable {
             if recency >= 0.02 {
                 rotation[key] = min(1.0,rotation[key,default:0] + 0.35 * recency)
             }
-            if let prev = priorKey,prev != key,let prevDate,
+            if let prev = priorKey,prev != key,let prevDate = priorDate,
                event.playedAt.timeIntervalSince(prevDate) < 1800,
                event.playedAt >= prevDate {
                 graph[pair(key,prev),default:0] += 1
