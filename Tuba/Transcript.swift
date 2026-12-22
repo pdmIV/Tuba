@@ -95,14 +95,17 @@ struct TranscriptSummary: Codable, Sendable {
 
 enum TranscriptError: LocalizedError {
     case noCaptions, noSummary, missingKey, invalidKey, keychain, appleUnavailable
-    case openAI(Int)
+    case openAI(Int), invalidEndpoint, compatible(Int)
 
     var errorDescription:String? {
         switch self {
         case .noCaptions: "YouTube didn’t provide a readable transcript for this video."
         case .noSummary: "The model didn’t return a usable summary."
         case .missingKey: "Save an OpenAI API key in Transcript Insights settings."
-        case .invalidKey: "Enter a valid OpenAI API key without spaces."
+        case .invalidKey: "Enter a valid API key without spaces."
+        case .invalidEndpoint: "Enter a model ID and an HTTPS URL without credentials, query parameters or a fragment."
+        case .compatible(401),.compatible(403): "The endpoint rejected the request. Check its API key and model access."
+        case .compatible(let status): "The configured endpoint returned HTTP \(status). Check the URL and model ID."
         case .keychain: "Tuba couldn’t access your API key in the device Keychain."
         case .appleUnavailable: "Apple Intelligence isn’t ready on this device."
         case .openAI(401),.openAI(403): "OpenAI rejected this key or it doesn’t have access to the model."

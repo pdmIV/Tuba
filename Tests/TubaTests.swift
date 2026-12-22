@@ -17,6 +17,9 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(WatchTime.label(-1),"0:00")
         XCTAssertEqual(WatchTime.label(619.9),"10:19")
         XCTAssertEqual(WatchTime.label(7201),"2:00:01")
+        XCTAssertEqual(WatchTime.position(at:75,width:300,duration:120),30)
+        XCTAssertEqual(WatchTime.position(at:-5,width:300,duration:120),0)
+        XCTAssertEqual(WatchTime.position(at:400,width:300,duration:120),120)
     }
 
     @MainActor func testBackgroundArtworkRequest() async throws {
@@ -438,6 +441,40 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(cache.cachedIDs,["shortA"])
         cache.clear()
         XCTAssertTrue(cache.cachedIDs.isEmpty)
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor func testPausedSeekUsesLatestRequestedPosition() async throws {
+        let playback = Playback(library:Library(ephemeral:true))
+        defer { playback.close() }
+        playback.play(Clip(id:"fixture",title:"Seek fixture"),show:false)
+        let clock = ContinuousClock()
+        let startup = clock.now + .seconds(12)
+        while playback.loading,clock.now < startup { try await Task.sleep(for:.milliseconds(20)) }
+        XCTAssertNil(playback.error)
+        XCTAssertGreaterThan(playback.duration,20)
+        playback.pause()
+        playback.seek(9)
+        playback.seek(21)
+        let deadline = clock.now + .seconds(4)
+        while playback.seekTarget != nil,clock.now < deadline { try await Task.sleep(for:.milliseconds(20)) }
+        XCTAssertNil(playback.seekTarget)
+        XCTAssertFalse(playback.seekFailed)
+        XCTAssertFalse(playback.wantsPlayback)
+        XCTAssertEqual(playback.player.currentTime().seconds,21,accuracy:0.1)
+        XCTAssertEqual(playback.elapsed,21,accuracy:0.1)
+    }
+    #endif
+
+    func testFlowBootstrapHonorsHistoryLimit() throws {
+        let clips = [Clip(id:"alpha",title:"Orbital mechanics"),
+                     Clip(id:"bravo",title:"Coffee roasting"),
+                     Clip(id:"charlie",title:"Medieval pottery")]
+        var profile = FlowState()
+        profile.bootstrap(clips,dated:[:],limit:2)
+        XCTAssertEqual(profile.home.corpus?.ids,Set(["alpha","bravo"]))
+        profile.bootstrap(clips,dated:[:],limit:3)
+        XCTAssertEqual(profile.home.corpus?.ids,Set(["alpha","bravo","charlie"]))
     }
 
     func testShortsReserveKeepsCursorAndRefreshIsAtomic() throws {

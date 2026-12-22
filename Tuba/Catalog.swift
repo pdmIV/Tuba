@@ -21,6 +21,9 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     func uploadAge(at now:Date) -> Double {
         published.map { now.timeIntervalSince($0) } ?? Double(Following.age(detail))
     }
+    func isRecentShort(at now:Date) -> Bool {
+        short && live != true && (-86400...31 * 86400).contains(uploadAge(at:now))
+    }
     var ageLabel:String {
         if let published {
             let formatter = RelativeDateTimeFormatter()
@@ -147,6 +150,35 @@ enum CatalogError: LocalizedError {
 typealias ObjectMap = [String: Any]
 
 enum FeedParser {
+    // Public browse requests carry no membership credentials. Only inspect
+    // access markers, never titles or descriptions discussing memberships.
+    static func restricted(_ row:ObjectMap) -> Bool {
+        func marker(_ item:Any,insideBadge:Bool = false) -> Bool {
+            if let list = item as? [Any] { return list.contains { marker($0,insideBadge:insideBadge) } }
+            guard let map = item as? ObjectMap else { return false }
+            for (key,value) in map {
+                if ["isMembersOnly","isMemberOnly","isSponsorOnly"].contains(key),value as? Bool == true { return true }
+                if key == "style" || key == "badgeStyle" || key == "iconType" || key == "imageName" {
+                    if let code = value as? String,
+                       code.contains("MEMBERS_ONLY") || code.contains("MEMBER_ONLY") ||
+                       code == "SPONSORSHIP_STAR" || code == "BADGE_STYLE_TYPE_SPONSORSHIP" { return true }
+                }
+                let badge = insideBadge || key.localizedCaseInsensitiveContains("badge") ||
+                    key == "thumbnailOverlays" || key == "metadataParts"
+                if badge && ["label","text","tooltip","content","simpleText","accessibilityText"].contains(key),
+                   let label = value as? String {
+                    let normalized = label.lowercased().replacingOccurrences(of:"-",with:" ")
+                    if normalized == "members only" || normalized == "members first" ||
+                        normalized == "channel members only" || normalized.hasPrefix("members only video") { return true }
+                }
+                if key != "menu" && key != "ownerBadges" && key != "channelThumbnailSupportedRenderers",
+                   !(value is String),marker(value,insideBadge:badge) { return true }
+            }
+            return false
+        }
+        return marker(row)
+    }
+
     static func text(_ value: Any?) -> String {
         if let s = value as? String { return s }
         guard let d = value as? ObjectMap else { return "" }
@@ -270,7 +302,7 @@ enum FeedParser {
                 if !body.isEmpty {
                     result.discussion.append(DiscussionItem(id:id,author:name,text:body,
                         replies:count(bar?["replyCount"]) ?? 0,
-                        likes:count(bar?["likeCountNotliked"] ?? bar?["likeCount"] ?? bar?["likeCountA11y"]),
+                        likes:count(bar?["likeCountNotliked"] ?? bar?["likeCountNotLiked"] ?? bar?["likeCount"] ?? bar?["likeCountA11y"]),
                         dislikes:count(bar?["dislikeCount"]),published:commentDate(p["publishedTime"])))
                 }
                 return
@@ -283,6 +315,7 @@ enum FeedParser {
             }
             for key in types {
                 guard let v = d[key] as? ObjectMap else { continue }
+                if restricted(v) { return }
                 let short = key.contains("shorts") || key.hasPrefix("reel") || first("reelWatchEndpoint", in: v) != nil ||
                     (first("url",in:v["navigationEndpoint"]) as? String)?.hasPrefix("/shorts/") == true
                 let id = (v["videoId"] ?? v["contentId"] ?? first("videoId", in: v)) as? String ?? ""
@@ -493,7 +526,7 @@ struct Catalog: Sendable {
         switch feed {
         case .shorts,.shortSearch:
             let now = Date()
-            page.clips = page.clips.filter { $0.short && ($0.uploadAge(at:now) == Double(Int.max) || $0.uploadAge(at:now) <= 31 * 86400) }
+            page.clips = page.clips.filter { $0.short && ($0.uploadAge(at:now) == Double(Int.max) || $0.isRecentShort(at:now)) }
         default: break
         }
         if feed == .live { page.clips = page.clips.filter { $0.live == true } }
@@ -501,21 +534,39 @@ struct Catalog: Sendable {
     }
 
     func recentShorts(_ clips:[Clip],now:Date = Date()) async -> [Clip] {
-        let missing = Array(clips.filter { $0.uploadAge(at:now) == Double(Int.max) }.prefix(16))
-        var dates = [String:Date]()
-        for start in stride(from:0,to:missing.count,by:4) {
-            if Task.isCancelled { return [] }
-            await withTaskGroup(of:(String,Date?).self) { group in
-                for clip in missing.dropFirst(start).prefix(4) {
+        let missing = Array(clips.filter { $0.short && $0.uploadAge(at:now) == Double(Int.max) }.prefix(16))
+        // Refill individual slots as they finish. One slow watch page should
+        // neither stall a whole batch nor hold up the next swipe indefinitely.
+        let dates = await withTaskGroup(of:(String,Date?)?.self,returning:[String:Date].self) { group in
+            guard !missing.isEmpty,!Task.isCancelled else { return [:] }
+            var found = [String:Date]()
+            var pending = missing.makeIterator()
+            group.addTask {
+                try? await Task.sleep(for:.seconds(4))
+                return nil
+            }
+            for _ in 0..<4 {
+                guard let clip = pending.next() else { break }
+                group.addTask { (clip.id,try? await page(.related(clip.id)).media?.published) }
+            }
+            var finished = 0
+            for await result in group {
+                guard let (id,date) = result,!Task.isCancelled else { break }
+                found[id] = date
+                finished += 1
+                if finished == missing.count { break }
+                if let clip = pending.next() {
                     group.addTask { (clip.id,try? await page(.related(clip.id)).media?.published) }
                 }
-                for await (id,date) in group { dates[id] = date }
             }
+            group.cancelAll()
+            return found
         }
+        guard !Task.isCancelled else { return [] }
         return clips.compactMap { value in
             var clip = value
             if let date = dates[clip.id] { clip.published = date }
-            return clip.short && (-86400...31 * 86400).contains(clip.uploadAge(at:now)) ? clip : nil
+            return clip.isRecentShort(at:now) ? clip : nil
         }
     }
 }

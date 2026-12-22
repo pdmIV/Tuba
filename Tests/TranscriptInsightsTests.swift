@@ -1,0 +1,106 @@
+import XCTest
+import FoundationModels
+@testable import Tuba
+
+final class TranscriptInsightsTests:XCTestCase {
+    func testEndpointValidationAndRequestIsolation() throws {
+        for raw in ["http://example.com/v1","https://key@example.com","https://example.com?token=x",
+                    "https://example.com/#secret","/v1","https://"] {
+            XCTAssertThrowsError(try TranscriptEndpoint(address:raw,model:"test"))
+        }
+        XCTAssertThrowsError(try TranscriptEndpoint(address:"https://example.com",model:" "))
+        let server = try TranscriptEndpoint(address:" https://example.com/api/v1/ ",model:" org/model ")
+        XCTAssertEqual(server.url.absoluteString,"https://example.com/api/v1/chat/completions")
+        let chat = try OpenAITranscript.request("caption",instructions:"test",key:"custom-token",custom:server)
+        XCTAssertEqual(chat.url,server.url)
+        XCTAssertEqual(chat.value(forHTTPHeaderField:"Authorization"),"Bearer custom-token")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(chat.httpBody)) as? [String:Any])
+        XCTAssertEqual(body["model"] as? String,"org/model")
+        XCTAssertEqual((body["messages"] as? [[String:String]])?.last?["content"],"caption")
+        XCTAssertTrue(body["reasoning"] == nil && body["prompt_cache_options"] == nil && body["text"] == nil)
+
+        let responses = try TranscriptEndpoint(address:"https://example.com/v1/responses",model:"test")
+        XCTAssertTrue(responses.account != server.account && responses.account != "OpenAI")
+        let anonymous = try OpenAITranscript.request("caption",instructions:"test",key:nil,custom:responses)
+        XCTAssertTrue(anonymous.value(forHTTPHeaderField:"Authorization") == nil)
+        let input = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(anonymous.httpBody)) as? [String:Any])
+        XCTAssertEqual(input["input"] as? String,"caption")
+        XCTAssertEqual(input["store"] as? Bool,false)
+        XCTAssertThrowsError(try OpenAITranscript.request("caption",instructions:"test",key:nil,custom:nil))
+        let standard = try OpenAITranscript.request("caption",instructions:"test",key:"sk-example",custom:nil)
+        XCTAssertEqual(standard.url?.absoluteString,"https://api.openai.com/v1/responses")
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(standard.httpBody)) as? [String:Any])
+        XCTAssertEqual(payload["model"] as? String,OpenAITranscript.model)
+        XCTAssertTrue(payload["text"] != nil && payload["messages"] == nil)
+    }
+
+    func testProviderOutputsAndFailures() throws {
+        let chat = try TranscriptEndpoint(address:"https://example.com",model:"custom")
+        let responses = try TranscriptEndpoint(address:"https://example.com/v1/responses/",model:"custom")
+        let content = #"{"summary":" An introduction to jazz. ","topics":["Jazz"," jazz ","","Guitar"]}"#
+        let envelope:[String:Any] = ["status":"completed","output":[["content":[["type":"output_text","text":content]]]],
+                                    "usage":["input_tokens":80,"output_tokens":20]]
+        let data = try JSONSerialization.data(withJSONObject:envelope)
+        let standard = try OpenAITranscript.decode(data,status:200,custom:nil)
+        XCTAssertEqual(standard.usage?.inputTokens,80)
+        let vendor = try OpenAITranscript.decode(data,status:200,custom:responses)
+        XCTAssertTrue(vendor.usage == nil)
+        let expected = try standard.summary()
+        XCTAssertEqual(expected.topics,["Jazz","Guitar"])
+        let actual = try vendor.summary()
+        XCTAssertEqual(actual.topics,expected.topics)
+        func completion(_ text:String,_ reason:String) throws -> TranscriptSummary {
+            let reply = ["choices":[["finish_reason":reason,"message":["content":text]]]]
+            let bytes = try JSONSerialization.data(withJSONObject:reply)
+            return try OpenAITranscript.decode(bytes,status:200,custom:chat).summary()
+        }
+        let result = try completion("```json\n\(content)\n```","stop")
+        XCTAssertEqual(result.summary,"An introduction to jazz.")
+        XCTAssertEqual(result.topics,expected.topics)
+        XCTAssertThrowsError(try completion(content,"length"))
+        XCTAssertThrowsError(try completion("bad JSON","stop"))
+        XCTAssertThrowsError(try OpenAITranscript.decode(data,status:401,custom:responses))
+        XCTAssertThrowsError(try OpenAITranscript.decode(data,status:200,custom:chat))
+    }
+
+    @MainActor func testCacheIsScopedAndCleared() throws {
+        let suite = "TranscriptTests."+UUID().uuidString
+        let storage = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { storage.removePersistentDomain(forName:suite) }
+        let endpoint = try TranscriptEndpoint(address:"https://example.com/v1",model:"custom")
+        let summary = TranscriptSummary(summary:"Example",topics:["Jazz"])
+        let values = [
+            TranscriptInsights.Saved(video:"abcdefghijk",provider:.apple,model:"Apple Intelligence",result:summary,sampled:false),
+            TranscriptInsights.Saved(video:"abcdefghijk",provider:.compatible,model:"custom",result:summary,sampled:false,endpoint:endpoint.url)
+        ]
+        storage.set(try JSONEncoder().encode(values),forKey:"transcriptSummaries")
+        let insights = TranscriptInsights(ephemeral:false,storage:storage)
+        XCTAssertTrue(insights.summary(for:"abcdefghijk") == nil)
+        insights.provider = .apple
+        XCTAssertEqual(insights.summary(for:"abcdefghijk")?.result.topics,["Jazz"])
+        XCTAssertTrue(insights.summary(for:"other") == nil)
+        insights.provider = .openAI
+        XCTAssertTrue(insights.summary(for:"abcdefghijk") == nil)
+        insights.provider = .compatible
+        try insights.saveEndpoint(endpoint)
+        XCTAssertEqual(insights.summary(for:"abcdefghijk")?.model,"custom")
+        try insights.saveEndpoint(TranscriptEndpoint(address:"https://example.com/v1",model:"different"))
+        XCTAssertTrue(insights.summary(for:"abcdefghijk") == nil)
+        insights.clearSummaries()
+        insights.provider = .apple
+        XCTAssertTrue(insights.summary(for:"abcdefghijk") == nil)
+        XCTAssertTrue(storage.data(forKey:"transcriptSummaries") == nil)
+    }
+
+    @MainActor func testOnDeviceTranscriptGeneration() async throws {
+        guard case .available = SystemLanguageModel.default.availability else {
+            throw XCTSkip("Requires an available Apple Intelligence model")
+        }
+        let text = "A jazz guitarist demonstrates improvisation over a blues progression. She plays a short guitar solo and repeats the melody."
+        let transcript = try XCTUnwrap(VideoTranscript(cues:[.init(tStartMs:0,dDurationMs:6000,segs:[.init(utf8:text)])]))
+        let (summary,sampled) = try await TranscriptInsights.appleSummary(transcript)
+        XCTAssertFalse(sampled)
+        XCTAssertFalse(summary.summary.isEmpty)
+        XCTAssertTrue((1...6).contains(summary.topics.count))
+    }
+}

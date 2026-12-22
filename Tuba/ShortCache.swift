@@ -89,6 +89,9 @@ final class ShortCache {
             work = nil
             adjacent = next
         }
+        // Start resolving the next clips while the current source is loading.
+        // The debounce keeps a fast swipe through several clips inexpensive.
+        warmNeighbors()
     }
 
     func current(_ clip:Clip) -> Entry? {

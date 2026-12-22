@@ -32,7 +32,7 @@ struct Following: View {
                     if busy { ProgressView().frame(maxWidth:.infinity) }
                     if failed > 0 { Text("Couldn’t refresh \(failed) channels. Pull down to retry.").font(.callout).foregroundStyle(.secondary) }
                     ForEach(clips.filter { item in
-                        !store.data.hidden.contains(item.id) && (filter == "All" ||
+                        !store.membersOnly.contains(item.id) && !store.data.hidden.contains(item.id) && (filter == "All" ||
                             (filter == "Unwatched" && !store.data.seen(item.id)) ||
                             (filter == "Live" && item.length.uppercased() == "LIVE"))
                     }) { clip in VideoCard(clip:clip) }
@@ -152,7 +152,11 @@ struct LibraryView: View {
                 }
             }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
         }.oledList().navigationTitle("Library")
-            .toolbar { Button("Settings",systemImage:"gearshape") { settings = true } }
+            .toolbar {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button("Settings",systemImage:"gearshape") { settings = true }
+                }.sharedBackgroundVisibility(.hidden)
+            }
             .alert("New playlist",isPresented:$newList) {
                 TextField("Name",text:$name)
                 Button("Cancel",role:.cancel) {}
@@ -252,6 +256,10 @@ struct Preferences: View {
             Form {
                 Group {
                     Section {
+                        NavigationLink {
+                            AccountHistory()
+                        } label: { Label("Import watch-history.json",systemImage:"square.and.arrow.down") }
+                            .accessibilityIdentifier("settings-watch-history")
                         AccountLink()
                         if flowNeuro {
                             NavigationLink { FlowTasteView() } label: {

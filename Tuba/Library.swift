@@ -29,6 +29,7 @@ struct LibraryData: Codable, Sendable {
     var progress: [String:Double] = [:]
     var recent: [String] = []
     var home: [Clip] = []
+    var homeAccessFiltered:Bool?
     var queue: [Clip] = []
 
     mutating func remember(_ clip: Clip, at seconds: Double, duration: Double) {
@@ -62,18 +63,29 @@ final class Library {
     let flow:FlowEngine
     let downloads:VideoDownloads
     let transcriptInsights:TranscriptInsights
+    // Some public cards omit the badge. Remember playback denials only for this session.
+    var membersOnly = Set<String>()
     private let container: ModelContainer?
     private let shelf: Shelf
     @ObservationIgnored private var pendingSave:Task<Void,Never>?
     var data = LibraryData() { didSet { scheduleSave() } }
     var warning: String?
     var privateMode = UserDefaults.standard.bool(forKey: "private") {
-        didSet { flow.pause(privateMode); UserDefaults.standard.set(privateMode, forKey: "private") }
+        didSet {
+            flow.pause(privateMode)
+            if privateMode { transcriptInsights.invalidateAnalysis() }
+            UserDefaults.standard.set(privateMode,forKey:"private")
+        }
     }
     init(ephemeral: Bool = false) {
-        flow = FlowEngine(ephemeral:ephemeral)
+        let insights = TranscriptInsights(ephemeral:ephemeral)
+        transcriptInsights = insights
+        let engine = FlowEngine(ephemeral:ephemeral) { id in
+            insights.provider == .off ? nil : (insights.summary(for:id)?.result.topics ?? [])
+        }
+        flow = engine
+        insights.onSummarySaved = { [weak engine] id in engine?.transcriptReady(for:id) }
         downloads = VideoDownloads(ephemeral:ephemeral)
-        transcriptInsights = TranscriptInsights(ephemeral:ephemeral)
         do {
             let container = try ModelContainer(for:Shelf.self,configurations:ModelConfiguration(
                 isStoredInMemoryOnly:ephemeral,cloudKitDatabase:.none))
@@ -81,6 +93,8 @@ final class Library {
             let current = existing ?? Shelf()
             if existing == nil { container.mainContext.insert(current) }
             var state = current.snapshot.isEmpty ? LibraryData() : try JSONDecoder().decode(LibraryData.self, from: current.snapshot)
+            // Old cached cards lack the badges needed to check membership access.
+            if state.homeAccessFiltered != true { state.home = [] }
             if state.watchedIDs == nil { state.watchedIDs = Set(state.history.map(\.id)) }
             self.container = container
             self.shelf = current

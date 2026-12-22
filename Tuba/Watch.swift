@@ -198,7 +198,14 @@ private struct FeaturedComment: View {
                         Image(systemName:"chevron.right").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                Text(row.author).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Button { open(row.id) } label: {
+                    HStack {
+                        Text(row.author).fontWeight(.semibold)
+                        Spacer()
+                        if let likes = row.likes { Label(likes.formatted(),systemImage:"hand.thumbsup") }
+                        if let dislikes = row.dislikes { Label(dislikes.formatted(),systemImage:"hand.thumbsdown") }
+                    }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
+                }.buttonStyle(.plain)
                 Text(row.linkedText(thread:true)).font(.callout).lineLimit(3)
                     .environment(\.openURL,OpenURLAction { url in
                         if url.host == "thread" { open(row.id); return .handled }

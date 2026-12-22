@@ -120,6 +120,12 @@ final class Playback {
     var expanded = false
     var playing = false
     var loading = false
+    private(set) var wantsPlayback = false
+    private var waitingForData = false
+    private(set) var seekTarget:Double?
+    private(set) var seekFailed = false
+    private(set) var buffered:[ClosedRange<Double>] = []
+    var buffering:Bool { !loading && error == nil && (seekTarget != nil || (wantsPlayback && waitingForData)) }
     var error: String?
     var elapsed = 0.0
     var duration = 0.0
@@ -137,14 +143,17 @@ final class Playback {
     }
     var related = Page()
     var loadingUpNext = false
+    private(set) var previewVideo:URL?
     var upNext:[Clip] {
         related.clips.filter { clip in
             clip.id != current?.id && suggested(clip)
         }
     }
     private func suggested(_ clip:Clip) -> Bool {
-        !clip.short && !library.data.hidden.contains(clip.id) &&
-            library.data.disliked?.contains(clip.id) != true && account?.ratings[clip.id] != .dislike
+        !clip.short && !library.data.hidden.contains(clip.id) && !library.membersOnly.contains(clip.id) && !disliked(clip)
+    }
+    private func disliked(_ clip:Clip) -> Bool {
+        library.data.disliked?.contains(clip.id) == true || account?.ratings[clip.id] == .dislike
     }
     var speed: Float = 1 {
         didSet { player.defaultRate = isLive ? 1 : speed; if playing { player.rate = player.defaultRate } }
@@ -167,11 +176,15 @@ final class Playback {
     @ObservationIgnored private var details: Task<Void,Never>?
     @ObservationIgnored private var suggestions: Task<Void,Never>?
     @ObservationIgnored private var artworkRequest:Task<Void,Never>?
+    @ObservationIgnored private var scrubSource:Task<URL?,Never>?
     @ObservationIgnored private var itemStatus: NSKeyValueObservation?
+    @ObservationIgnored private var bufferStatus:NSKeyValueObservation?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var clock: Any?
     @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var seekID:UUID?
+    @ObservationIgnored private var startOffset = 0.0
     @ObservationIgnored private var retried = false
     @ObservationIgnored private var wantsResume = false
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
@@ -184,6 +197,7 @@ final class Playback {
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.allowsExternalPlayback = true
         player.actionAtItemEnd = .pause
+        player.automaticallyWaitsToMinimizeStalling = true
         observe()
         commands()
     }
@@ -208,8 +222,7 @@ final class Playback {
         retried = retry
         wantsResume = false
         player.pause()
-        itemStatus?.invalidate()
-        itemStatus = nil
+        resetTimeline()
         player.replaceCurrentItem(with: nil)
         if current?.id != clip.id || retry || error != nil {
             if !inShorts { watchPage?.cancel() }
@@ -219,6 +232,7 @@ final class Playback {
             loadingUpNext = Clip.valid(clip.id) && !clip.short
             loadSegments(clip.id)
             related = Page()
+            previewVideo = nil
             artwork = nil
             if Clip.valid(clip.id) { loadDetails(clip,cached:cached?.page) }
         }
@@ -228,10 +242,12 @@ final class Playback {
         adaptive = false
         liveTimeline = false
         loading = true
+        wantsPlayback = true
         duration = 0
-        let start = clip.live == true ? 0 : (offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0)
-        elapsed = start
-        lastSave = start
+        let start = offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0
+        startOffset = clip.live != true && start.isFinite ? max(0,start) : 0
+        elapsed = startOffset
+        lastSave = startOffset
         if show {
             expanded = true
             if landscape && !clip.short && beforeRotation == nil {
@@ -268,16 +284,20 @@ final class Playback {
                 format = media.label
                 adaptive = media.adaptive
                 let item = prepared ?? AVPlayerItem(url:media.url)
-                if inShorts { item.preferredForwardBufferDuration = 4 }
+                if !media.url.isFileURL && !isLive {
+                    item.preferredForwardBufferDuration = inShorts ? 4 : 12
+                }
                 observeItem(item, token: token)
                 player.replaceCurrentItem(with: item)
                 applyQuality()
                 if inShorts { shortsCache.warmNeighbors() }
-                if !isLive && start > 0 { item.seek(to: CMTime(seconds: start, preferredTimescale: 600), completionHandler: nil) }
-                resume()
             } catch {
                 guard token == generation, !Task.isCancelled else { return }
                 loading = false
+                wantsPlayback = false
+                if let kit = error as? YouTubeKitError,case .membersOnly = kit,!library.privateMode {
+                    library.membersOnly.insert(clip.id)
+                }
                 if let e = error as? URLError, e.code == .timedOut { self.error = "YouTube timed out. Try again." }
                 else if let kit = error as? YouTubeKitError, let message = kit.errorDescription { self.error = message }
                 else if error is PlaybackError { self.error = error.localizedDescription }
@@ -303,6 +323,7 @@ final class Playback {
                 if let date = result.media?.published { self?.current?.published = date }
                 if let title = result.media?.title { self?.current?.title = title }
                 if let live = result.media?.live { self?.current?.live = live }
+                self?.previewVideo = result.media?.combined
                 result.media = nil
                 result.clips.removeAll { $0.id == clip.id }
                 if !result.owner.isEmpty && result.ownerID.hasPrefix("UC") {
@@ -325,6 +346,21 @@ final class Playback {
     }
     func transcriptSource(for id:String) -> Task<Page?,Never>? {
         current?.id == id ? watchPage : nil
+    }
+    func scrubVideoSource(for id:String) async -> URL? {
+        guard let clip = current,clip.id == id,Clip.valid(id),!isLive,adaptive || audioOnly else { return nil }
+        if let previewVideo { return previewVideo }
+        if let scrubSource { return await scrubSource.value }
+        let page = watchPage
+        let task = Task<URL?,Never> {
+            if let url = await page?.value?.media?.combined { return url }
+            guard !Task.isCancelled,
+                  let source = try? await MediaSource.resolve(clip,audio:false,alternate:true,page:page),
+                  !source.adaptive,source.live != true else { return nil }
+            return source.url
+        }
+        scrubSource = task
+        return await task.value
     }
     func retryUpNext(_ clip:Clip) {
         suggestions?.cancel()
@@ -362,18 +398,21 @@ final class Playback {
         }
     }
     func resume() {
-        guard player.currentItem != nil else { return }
+        guard current != nil,error == nil || player.currentItem?.status == .readyToPlay else { return }
+        wantsPlayback = true
+        guard player.currentItem?.status == .readyToPlay else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback)
             try session.setActive(true)
-            if !isLive && duration > 0 && elapsed >= duration - 0.25 { seek(0) }
+            error = nil
+            if seekTarget == nil && !isLive && duration > 0 && elapsed >= duration - 0.25 { seek(0) }
             player.defaultRate = isLive ? 1 : speed
             player.play()
-        } catch { loading = false; self.error = "Couldn’t activate audio output." }
+        } catch { loading = false; wantsPlayback = false; self.error = "Couldn’t activate audio output." }
     }
     func beginBoost() -> Bool {
-        guard boostRestoreRate == nil, player.currentItem?.status == .readyToPlay,
+        guard boostRestoreRate == nil,seekTarget == nil, player.currentItem?.status == .readyToPlay,
               player.rate > 0, !inShorts, !isLive else { return false }
         boostRestoreRate = player.rate
         player.rate = 2
@@ -389,22 +428,66 @@ final class Playback {
     func skip(_ amount: Double) {
         guard player.currentItem?.status == .readyToPlay, duration > 0 else { return }
         let now = player.currentTime().seconds
-        seek((now.isFinite ? now : elapsed) + amount)
+        seek((seekTarget ?? (now.isFinite ? now : elapsed)) + amount)
     }
-    func pause() { endBoost(); wantsResume = false; player.pause(); savePosition(); nowPlaying() }
+    func pause() {
+        endBoost()
+        wantsResume = false
+        wantsPlayback = false
+        player.pause()
+        savePosition()
+        nowPlaying()
+    }
     func toggle() {
-        if player.timeControlStatus == .paused { resume() } else { pause() }
+        if wantsPlayback { pause() } else { resume() }
     }
     func seek(_ seconds: Double) {
-        guard seconds.isFinite, !isLive else { return }
-        elapsed = max(0, duration > 0 ? min(seconds, duration) : seconds)
-        player.seek(to: CMTime(seconds: elapsed, preferredTimescale: 600))
-        nowPlaying()
+        guard current != nil,seconds.isFinite,!isLive else { return }
+        let target = max(0,duration > 0 ? min(seconds,duration) : seconds)
+        guard player.currentItem?.status == .readyToPlay else {
+            if loading { startOffset = target }
+            return
+        }
+        let id = UUID()
+        seekID = id
+        seekTarget = target
+        seekFailed = false
+        player.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero) { @Sendable [weak self] finished in
+            Task { @MainActor in
+                guard let self,self.seekID == id else { return }
+                self.seekID = nil
+                self.seekTarget = nil
+                let actual = self.player.currentTime().seconds
+                if actual.isFinite { self.elapsed = max(0,actual) }
+                else if finished { self.elapsed = target }
+                self.seekFailed = !finished
+                if finished,self.duration > 0,self.elapsed >= self.duration,self.wantsPlayback {
+                    self.pause()
+                    return
+                }
+                if finished { self.savePosition() }
+                self.nowPlaying()
+            }
+        }
+    }
+    private func resetTimeline() {
+        seekID = nil
+        seekTarget = nil
+        seekFailed = false
+        waitingForData = false
+        buffered = []
+        scrubSource?.cancel()
+        scrubSource = nil
+        itemStatus?.invalidate()
+        itemStatus = nil
+        bufferStatus?.invalidate()
+        bufferStatus = nil
+        player.currentItem?.cancelPendingSeeks()
     }
     func goLive() {
         guard isLive,let item = player.currentItem,item.status == .readyToPlay else { return }
         player.seek(to:.positiveInfinity)
-        if player.timeControlStatus == .paused { resume() }
+        if !wantsPlayback { resume() }
     }
     func enqueue(_ clip: Clip, first: Bool = false) {
         var list = library.data.queue.filter { $0.id != clip.id }
@@ -419,13 +502,13 @@ final class Playback {
         play(clip, at: 0, show: false)
     }
     private func completeShortIfNeeded() {
-        guard let current,current.short,!isLive,let event = lesson.completeShort(duration:duration) else { return }
+        guard let current,current.short,!isLive,!disliked(current),let event = lesson.completeShort(duration:duration) else { return }
         library.flow.record(event,clip:current,description:related.description,tags:related.tags)
     }
 
     private func finishLesson() {
         defer { lesson = FlowWatch() }
-        guard let current, current != .sample, !library.privateMode else { return }
+        guard let current, current != .sample, !library.privateMode,!disliked(current) else { return }
         if player.currentItem?.status == .readyToPlay {
             lesson.sample(player.currentTime().seconds)
         }
@@ -448,8 +531,7 @@ final class Playback {
         request?.cancel(); artworkRequest?.cancel(); details?.cancel(); suggestions?.cancel(); watchPage?.cancel(); watchPage = nil
         loadingUpNext = false
         loadSegments(nil)
-        itemStatus?.invalidate()
-        itemStatus = nil
+        resetTimeline()
         player.replaceCurrentItem(with: nil)
         current = nil; expanded = false; loading = false; playing = false
         setSleep(0)
@@ -495,7 +577,8 @@ final class Playback {
             CGSize(width: CGFloat(height) * 16 / 9, height: CGFloat(height)) : .zero
     }
     func savePosition() {
-        guard let current, !library.privateMode, player.currentItem?.status == .readyToPlay, elapsed > 0 else { return }
+        guard let current,!library.privateMode,!loading,seekTarget == nil,player.currentItem?.status == .readyToPlay,
+              elapsed > 0 || library.data.position[current.id] != nil else { return }
         lastSave = elapsed
         var entry = current
         if isLive {
@@ -506,8 +589,13 @@ final class Playback {
     }
     private func failed() {
         guard let current else { return }
-        if !retried { play(current, at: elapsed, show: false, retry: true) }
-        else { loading = false; error = "This stream stopped responding. Retry or open it in YouTube." }
+        if !retried { play(current,at:seekTarget ?? elapsed,show:false,retry:true) }
+        else {
+            resetTimeline()
+            wantsPlayback = false
+            loading = false
+            error = "This stream stopped responding. Retry or open it in YouTube."
+        }
     }
     // MediaPlayer can request this image on a private queue. Capturing a
     // main-actor-isolated closure there can trap under Swift 6.
@@ -526,9 +614,24 @@ final class Playback {
                     self.loading = false
                     if self.inShorts { self.shortsCache.warmNeighbors() }
                     self.updateTimeline(item)
+                    if self.startOffset > 0 && !self.isLive { self.seek(self.startOffset) }
+                    self.startOffset = 0
+                    if self.wantsPlayback { self.resume() }
                     self.nowPlaying()
                 default: break
                 }
+            }
+        }
+        bufferStatus = item.observe(\.loadedTimeRanges,options:[.initial,.new]) { @Sendable [weak self] item,_ in
+            Task { @MainActor in
+                guard let self,self.generation == token,item === self.player.currentItem else { return }
+                let ranges = item.loadedTimeRanges.compactMap { value -> ClosedRange<Double>? in
+                    let range = value.timeRangeValue
+                    let start = range.start.seconds, end = range.end.seconds
+                    guard start.isFinite,end.isFinite,end > start else { return nil }
+                    return start...end
+                }
+                if self.buffered != ranges { self.buffered = ranges }
             }
         }
     }
@@ -538,6 +641,7 @@ final class Playback {
         let seconds = time.seconds
         let rolling = adaptive && current?.id != Clip.sample.id && time.isIndefinite && !item.seekableTimeRanges.isEmpty
         if liveTimeline != rolling { liveTimeline = rolling }
+        if isLive && item.preferredForwardBufferDuration != 0 { item.preferredForwardBufferDuration = 0 }
         if isLive && player.defaultRate != 1 {
             endBoost()
             player.defaultRate = 1
@@ -552,6 +656,7 @@ final class Playback {
             Task { @MainActor in
                 guard let self else { return }
                 let status = self.player.timeControlStatus
+                self.waitingForData = status == .waitingToPlayAtSpecifiedRate
                 let playing = status == .playing
                 if self.playing != playing { self.playing = playing }
                 if status == .paused { self.endBoost() }
@@ -562,13 +667,13 @@ final class Playback {
         })
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { @Sendable [weak self] _ in
             Task { @MainActor in
-                guard let self, let item = self.player.currentItem, item.status == .readyToPlay else { return }
+                guard let self,let item = self.player.currentItem,item.status == .readyToPlay,self.seekTarget == nil else { return }
                 let t = item.currentTime().seconds
                 if t.isFinite {
                     if self.playing, let clip = self.current, clip != .sample && !self.library.privateMode {
                         if t > 0 && !self.library.data.seen(clip.id) { self.library.data.markSeen(clip.id) }
                         self.lesson.sample(t)
-                        if self.library.flow.enabled {
+                        if self.library.flow.enabled && !self.disliked(clip) {
                             self.completeShortIfNeeded()
                             if !self.lesson.opened && !clip.short {
                                 self.lesson.opened = true
@@ -590,6 +695,7 @@ final class Playback {
                 Task { @MainActor in
                     guard let self, item === self.player.currentItem else { return }
                     if name == AVPlayerItem.failedToPlayToEndTimeNotification { self.failed(); return }
+                    guard self.seekTarget == nil,self.wantsPlayback else { return }
                     if self.duration > 0 {
                         self.elapsed = self.duration
                         if self.library.flow.enabled && !self.library.privateMode { self.lesson.sample(self.duration); self.completeShortIfNeeded() }
@@ -610,7 +716,8 @@ final class Playback {
                 if type == AVAudioSession.InterruptionType.began.rawValue {
                     self.lesson.stop()
                     self.endBoost()
-                    self.wantsResume = self.playing
+                    self.wantsResume = self.wantsPlayback
+                    self.wantsPlayback = false
                     self.player.pause()
                 } else if self.wantsResume && AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume) {
                     self.wantsResume = false

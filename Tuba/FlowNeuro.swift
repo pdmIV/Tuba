@@ -46,7 +46,8 @@ struct FlowFeatures:Sendable {
             (3...36).contains($0.count) && !noise.contains($0) && !$0.allSatisfy(\.isNumber)
         }
     }
-    init(_ clip:Clip,description:String = "",tags:[String] = [],corpus:FlowCorpus = FlowCorpus(),learning:Bool = false) {
+    init(_ clip:Clip,description:String = "",tags:[String] = [],transcriptTopics:[String] = [],
+         corpus:FlowCorpus = FlowCorpus(),learning:Bool = false) {
         let table = FlowText.table
         let pieces = table.pieces(clip.title)
         for term in pieces { if let key = FlowText.formatMap[term] { formats.insert(key) } }
@@ -72,7 +73,16 @@ struct FlowFeatures:Sendable {
         let words = Array(table.words(clean).prefix(15))
         let tagLists = tags.prefix(15).filter { $0.count <= 40 && !table.spam.contains($0.lowercased()) }.map(table.words)
         let confirmed = Set(tagLists.filter { (2...3).contains($0.count) }.map { $0.joined(separator:" ") })
-        let context = Set(title + words + owner + tagLists.flatMap{$0})
+        // Keep caption evidence separate from the 15 publisher tags. It can
+        // disambiguate a title but cannot set a format or replace a real tag.
+        let insights = transcriptTopics.prefix(6).compactMap { label -> [String]? in
+            guard label.utf8.count <= 240,!label.lowercased().contains("http"),
+                  !table.spam.contains(label.lowercased()) else { return nil }
+            let terms = table.chunks(label,profile:corpus.languageProfile ?? "en",
+                                     keyLanguage:corpus.keyLanguage ?? "en").flatMap { $0 }
+            return (1...5).contains(terms.count) ? terms : nil
+        }
+        let context = Set(title + words + owner + tagLists.flatMap{$0} + insights.flatMap{$0})
         var weighted:[String:Double] = [:]
         var order:[String] = []
         func add(_ key:String,_ weight:Double) {
@@ -116,6 +126,16 @@ struct FlowFeatures:Sendable {
             if phrase { add(list.joined(separator:" "),weight) }
             for word in list { add(table.resolve(word,context:context),phrase ? weight/2 : weight) }
         }
+        // A repeated model term gets one vote at description weight, below
+        // a title word (0.5). Keep constituent words matchable on new clips.
+        var contributed = Set<String>()
+        for list in insights {
+            let phrase = list.joined(separator:" ")
+            if (2...3).contains(list.count),contributed.insert(phrase).inserted { add(phrase,0.2) }
+            for word in list where contributed.insert(word).inserted {
+                add(table.resolve(word,context:context),0.2)
+            }
+        }
         if !learning,let profile = corpus.profiles[clip.channelID],profile.count >= 3 {
             for (key,w) in profile.sortedByWeight where weighted[key] == nil {
                 order.append(key)
@@ -130,8 +150,8 @@ struct FlowFeatures:Sendable {
             }
             let wanted = Set(weighted.keys.map(FlowText.base))
             spellings = table.spellings(in:clip.title,wanted:wanted,language:corpus.keyLanguage ?? "en")
-            if !tags.isEmpty || !clip.channel.isEmpty {
-                let metadata = (tags+[clip.channel]).joined(separator:" | ")
+            if !tags.isEmpty || !clip.channel.isEmpty || !insights.isEmpty {
+                let metadata = (tags+[clip.channel]+transcriptTopics.prefix(6)).joined(separator:" | ")
                 alternateForms = table.spellings(in:metadata,wanted:wanted,language:corpus.keyLanguage ?? "en")
             }
         }
@@ -173,6 +193,28 @@ struct FlowWeights:Codable,Sendable {
     var liveAffinity:Double?
 
     var norm:Double { sqrt(terms.values.reduce(0) { $0 + $1 * $1 }) }
+
+    // A completed watch may precede its transcript. Take only the newly
+    // identified terms from the normal update, without replaying decay, traits
+    // or any of the original topic contributions.
+    mutating func enrich(_ features:FlowFeatures,event:FlowAction,short:Bool = false,
+                         recent:Bool = false,protected:Set<String> = []) {
+        let capacity = short ? 10_000 : (recent ? 60 : 300)
+        var trial = self
+        if short {
+            trial.updateShort(features,rate:event.shortWeight)
+        } else {
+            trial.update(features,event:event,amount:event.weight/0.15,rate:event.weight,
+                         capacity:capacity,shortTerm:recent,protected:protected)
+        }
+        for key in features.topics.keys {
+            if let value = trial.terms[key] { terms[key] = value }
+        }
+        if terms.count > capacity {
+            let keep = Set(terms.sortedByWeight.prefix(capacity).map(\.key))
+            terms = terms.filter { keep.contains($0.key) || protected.contains(FlowText.base($0.key)) }
+        }
+    }
 
     func mixed(with recent:FlowWeights) -> FlowWeights {
         let a = norm, b = recent.norm
@@ -774,7 +816,13 @@ struct FlowState:Codable,Sendable {
     var home = FlowProfile()
     var shorts = FlowProfile()
     var music:FlowMusic?
-    var historySeeded:Bool?
+    struct HistorySeed:Codable,Equatable,Sendable {
+        let date:Date?
+        let limit:Int
+        let importedCount:Int
+        let firstID:String?
+    }
+    var historySeed:HistorySeed?
     mutating func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = [],date:Date = Date(),calendar:Calendar = .current) {
         let features = FlowFeatures(clip,description:description,tags:tags,corpus:home.corpus ?? FlowCorpus(),learning:true)
         record(event,clip:clip,features:features,date:date,calendar:calendar)
@@ -851,7 +899,12 @@ final class FlowEngine {
     private(set) var revision = 0
     private(set) var storageError = false
     var enabled:Bool { !paused && !storageError && defaults?.bool(forKey:"flowNeuro") == true }
-    init(ephemeral:Bool,storage:UserDefaults = .standard) {
+    // nil means analysis is disabled. An empty list can still receive a late result.
+    private let transcriptTopics:@MainActor (String) -> [String]?
+    @ObservationIgnored private var recentFeedback:(clip:Clip,event:FlowAction,description:String,tags:[String],date:Date)?
+    init(ephemeral:Bool,storage:UserDefaults = .standard,
+         transcriptTopics:@escaping @MainActor (String) -> [String]? = { _ in nil }) {
+        self.transcriptTopics = transcriptTopics
         defaults = ephemeral ? nil : storage
         state = FlowState()
         paused = storage.bool(forKey:"private")
@@ -870,6 +923,7 @@ final class FlowEngine {
     }
     func pause(_ value:Bool) {
         paused = value
+        if value { recentFeedback = nil }
         if value { epoch += 1; work?.cancel(); work = nil; session = nil; origins = [:] }
     }
     func drain() async { await work?.value }
@@ -909,8 +963,17 @@ final class FlowEngine {
             }
             return
         }
+        guard enabled else { return }
+        let available = event == .search ? nil : transcriptTopics(clip.id)
+        let topics = available ?? []
+        if event == .like || event == .save || event.fraction > 0 {
+            recentFeedback = available != nil && topics.isEmpty ? (clip,event,description,tags,now) : nil
+        } else if event == .hide || event == .skip {
+            recentFeedback = nil
+        }
         enqueue { state,session in
-            let features = FlowFeatures(clip,description:description,tags:tags,corpus:state.home.corpus ?? FlowCorpus(),learning:true)
+            let features = FlowFeatures(clip,description:description,tags:tags,transcriptTopics:topics,
+                                        corpus:state.home.corpus ?? FlowCorpus(),learning:true)
             state.record(event,clip:clip,features:features,date:now)
             if event == .open,let lane,FlowYield.lanes.contains(lane) {
                 state.home.corpus?.lanes.opened[lane,default:0] += 1
@@ -918,6 +981,28 @@ final class FlowEngine {
             if event != .search {
                 if session?.isCurrent(at:now) != true { session = FlowSession(start:now) }
                 session?.learn(features)
+            }
+        }
+    }
+    func transcriptReady(for id:String) {
+        guard enabled,let feedback = recentFeedback,feedback.clip.id == id,
+              Date().timeIntervalSince(feedback.date) < 300 else { return }
+        guard let topics = transcriptTopics(id),!topics.isEmpty else { return }
+        recentFeedback = nil
+        edit { state in
+            let corpus = state.home.corpus ?? FlowCorpus()
+            let before = FlowFeatures(feedback.clip,description:feedback.description,tags:feedback.tags,corpus:corpus,learning:true)
+            var extra = FlowFeatures(feedback.clip,description:feedback.description,tags:feedback.tags,
+                                     transcriptTopics:topics,corpus:corpus,learning:true)
+            let blocked = state.home.preferences?.blocked ?? []
+            extra.topics = extra.topics.filter { before.topics[$0.key] == nil && !blocked.contains(FlowText.base($0.key)) }
+            guard !extra.topics.isEmpty else { return }
+            if feedback.clip.short {
+                state.shorts.general.enrich(extra,event:feedback.event,short:true)
+            } else {
+                let picks = state.home.preferences?.preferred ?? []
+                state.home.general.enrich(extra,event:feedback.event,protected:picks)
+                state.home.recent.enrich(extra,event:feedback.event,recent:true,protected:picks)
             }
         }
     }
@@ -976,12 +1061,14 @@ final class FlowEngine {
     func flush() async { await drain(); await persistence?.value }
     func replace(_ kind:FlowExchange.Kind,with incoming:FlowState) {
         guard !paused else { return }
+        if kind == .video { recentFeedback = nil }
         enqueue { state,session in
             if kind == .music { state.music = incoming.music }
-            else { state.home = incoming.home; state.shorts = incoming.shorts; state.historySeeded = incoming.historySeeded; session = nil }
+            else { state.home = incoming.home; state.shorts = incoming.shorts; state.historySeed = incoming.historySeed; session = nil }
         }
     }
     func reset() {
+        recentFeedback = nil
         epoch += 1
         work?.cancel(); work = nil; persistence?.cancel()
         state = FlowState(); session = nil; origins = [:]; revision &+= 1

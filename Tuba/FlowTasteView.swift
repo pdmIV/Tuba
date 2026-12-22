@@ -442,7 +442,6 @@ private struct TasteDocument:FileDocument {
 
 private struct FlowManager:View {
     @Environment(Library.self) private var library
-    @Environment(YouTubeAccount.self) private var account
     @State private var kind = FlowExchange.Kind.video
     @State private var importing = false
     @State private var exporting = false
@@ -453,20 +452,7 @@ private struct FlowManager:View {
     @State private var busy = false
     var body:some View {
         List {
-            Section {
-                Button { bootstrap() } label: {
-                    HStack {
-                        Text("Use existing watch history")
-                        Spacer()
-                        if library.flow.state.historySeeded == true {
-                            Image(systemName:"checkmark.circle.fill").foregroundStyle(.green)
-                                .accessibilityLabel("History imported successfully")
-                        }
-                    }
-                }.disabled(library.data.history.isEmpty && account.imported.isEmpty)
-            } footer: {
-                Text("Use local history and up to 2,000 recent Takeout entries to learn title frequencies and recent interests. This copies data into the video profile until reset. No completion percentages are assumed.")
-            }
+            FlowHistorySection()
             ForEach(FlowExchange.Kind.allCases) { type in
                 Section(type.rawValue) {
                     Button("Export \(type.rawValue.lowercased()) profile") { export(type) }
@@ -497,25 +483,6 @@ private struct FlowManager:View {
                 status = "Profile updated."
             }
             Button("Cancel",role:.cancel) { replacement = nil }
-        }
-    }
-    private func bootstrap() {
-        busy = true
-        Task {
-            defer { busy = false }
-            await account.historyRestore?.value
-            let history = library.data.history, records = Array(account.imported.prefix(2000))
-            guard !history.isEmpty || !records.isEmpty else { return }
-            library.flow.edit { state in
-                let dated = Dictionary(records.map { ($0.id,$0.time) },uniquingKeysWith:max)
-                var ids = Set<String>()
-                let clips = (history + records.map(\.clip)).filter { ids.insert($0.id).inserted }
-                state.bootstrap(clips,dated:dated)
-                state.historySeeded = true
-            }
-            await library.flow.flush()
-            status = library.flow.state.historySeeded == true && !library.flow.storageError ?
-                "History processed locally." : "History couldn’t be processed."
         }
     }
     private func export(_ type:FlowExchange.Kind) {

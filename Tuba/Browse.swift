@@ -202,13 +202,13 @@ struct Browsing: View {
         FeedKey(session:account.sessionID,feed:source,account:forYou ? account.feedID : nil,flow:flowActive,discover:discovery)
     }
     private var history:WatchIndex { WatchIndex(library.data,imported:account.importedIDs) }
-    private var usesRatingFilter:Bool { feed == .home || feed == .shorts }
+    private var usesRatingFilter:Bool { feed == .home || feed == .shorts || channelHeader?.tab == .recommended }
     private var previewTarget:Clip? {
         guard allowPreviews,scrollIdle,scenePhase == .active,p.current == nil,!busy,!TubaApp.testing else { return nil }
         return visible.first { onScreen.contains($0.id) && !$0.short && $0.live != true && Clip.valid($0.id) }
     }
     var visible:[Clip] {
-        let hidden = library.data.hidden
+        let hidden = library.data.hidden.union(library.membersOnly)
         let disliked = library.data.disliked ?? []
         let ratings = account.ratings
         let allowed = page.clips.filter {
@@ -389,12 +389,22 @@ struct Browsing: View {
         let personal = forYou, shorts = source == .shorts
         let known = more ? Set(page.clips.map(\.id)) : []
         let now = Date()
-        let homeRanking = source == .home ? HomeRanking(refresh:more ? 0 : refreshSeed) : nil
-        let watched = history, hidden = library.data.hidden
+        let recommended = channelHeader?.tab == .recommended
+        let homeRanking = feed == .home || recommended ? HomeRanking(refresh:more ? 0 : refreshSeed) : nil
+        let watched = history, hidden = library.data.hidden.union(library.membersOnly)
         let disliked = library.data.disliked ?? [], ratings = account.ratings, filterRatings = usesRatingFilter
         func eligible(_ clip:Clip) -> Bool {
-            !hidden.contains(clip.id) && (!filterRatings || (!disliked.contains(clip.id) && ratings[clip.id] != .dislike)) &&
+            (!shorts || clip.isRecentShort(at:now)) && !hidden.contains(clip.id) &&
+                (!filterRatings || (!disliked.contains(clip.id) && ratings[clip.id] != .dislike)) &&
                 !known.contains(clip.id) && watched.allows(clip.id,personal:personal)
+        }
+        if recommended && library.flow.enabled {
+            let profile = library.flow.state.home, items = input.filter(eligible)
+            let historyIDs = Set(items.filter { watched.seen($0.id) }.map(\.id))
+            let clips = await Task.detached(priority:.userInitiated) {
+                profile.rank(items,watched:historyIDs,subscribed:[],date:now,homeRanking:homeRanking)
+            }.value
+            return FlowResult(page:FlowPage(clips:clips))
         }
         guard flowActive && library.flow.enabled else {
             let items = input.filter(eligible)
@@ -427,7 +437,8 @@ struct Browsing: View {
             var included = Set(candidates.map(\.id))
             let task = Task { [plan] in
                 await FlowDiscovery.candidates(plan,shorts:shorts) { feed in
-                    try await Catalog.shared.page(feed).clips
+                    let clips = try await Catalog.shared.page(feed).clips
+                    return shorts ? await Catalog.shared.recentShorts(clips,now:now) : clips
                 }
             }
             discoveryTask?.cancel()
@@ -435,8 +446,7 @@ struct Browsing: View {
             let batches = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             guard !task.isCancelled,key == request else { return FlowResult(page:FlowPage()) }
             var searches = plan.queries.filter { !$0.isEmpty && $0.count <= 100 }.makeIterator()
-            for (lane,items) in batches {
-                let clips = shorts && lane == .related ? await Catalog.shared.recentShorts(items,now:now) : items
+            for (lane,clips) in batches {
                 let query = lane == .discovery ? searches.next() : nil
                 if shorts,let query,clips.count >= 5 {
                     let fresh = clips.filter { clip in
@@ -520,6 +530,7 @@ struct Browsing: View {
             if returnToTop && !result.page.clips.isEmpty { position.scrollTo(edge:.top) }
             if request == .home && !flowActive && !account.connected && !more && !result.page.clips.isEmpty && !library.privateMode && !TubaApp.testing {
                 library.data.home = Array(result.page.clips.prefix(24))
+                library.data.homeAccessFiltered = true
             }
         } catch {
             if id == requestID && !Task.isCancelled && requested == key { message = error.localizedDescription }
@@ -636,7 +647,10 @@ struct Browsing: View {
             }
             result.clips = held
         }
-        if account.connected && !library.privateMode && notice == nil { result.clips = await account.dates(result.clips) }
+        if account.connected && !library.privateMode && notice == nil {
+            result.clips = await account.dates(result.clips,includeRelative:request == .shorts)
+        }
+        if request == .shorts { result.clips = await Catalog.shared.recentShorts(result.clips) }
         try Task.checkCancellation()
         let recommendation = await ranked(result.clips,more:more)
         result.clips = recommendation.page.clips

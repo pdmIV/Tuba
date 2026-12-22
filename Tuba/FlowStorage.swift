@@ -49,19 +49,22 @@ extension FlowState {
         return self
     }
 
-    mutating func bootstrap(_ clips:[Clip],dated:[String:Date]) {
+    mutating func bootstrap(_ clips:[Clip],dated:[String:Date],limit:Int = 2000) {
         var corpus = home.corpus ?? FlowCorpus()
         let snapshot = corpus
         let rate = home.interactions > 50 && home.general.terms.count > 10 ? 0.015 : 0.035
         var counts = [String:Int](), total = 0
         var plays = home.plays ?? []
         var ids = Set(plays.map(\.id))
-        for c in clips.prefix(2000) where !c.id.isEmpty && !c.title.isEmpty && c.title != c.id {
+        for c in clips.prefix(max(0,limit)) where !c.id.isEmpty && !c.title.isEmpty && c.title != c.id {
             guard !Task.isCancelled else { return }
             let channel = c.channelID.isEmpty ? c.channel : c.channelID
-            if !corpus.ids.contains(c.id),total < 500,(channel.isEmpty || counts[channel,default:0] < 20) {
+            if !corpus.ids.contains(c.id) {
                 let f = FlowFeatures(c,corpus:snapshot)
-                let effective = rate*(1-Double(total)/500*0.4)
+                // Keep learning from larger imports while reducing the weight of highly repeated channels.
+                let repeats = channel.isEmpty ? 0 : counts[channel,default:0]
+                let channelWeight = min(1,20/Double(max(1,repeats+1)))
+                let effective = rate*(1-Double(min(total,500))/500*0.4)*channelWeight
                 home.general.update(f,event:.open,amount:effective/0.15,rate:effective,capacity:300,
                                     protected:home.preferences?.preferred ?? [],phraseFirst:false)
                 corpus.document(c.id,terms:f.documentTerms)

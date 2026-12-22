@@ -322,6 +322,72 @@ private struct Replay:Decodable {
     }
 }
 
+@MainActor private func transcriptLearningTests(video:Clip,other:Clip,check:(Bool,String) -> Void) async {
+    let suite = "FlowTranscript."+UUID().uuidString
+    let insightsStorage = UserDefaults(suiteName:suite)!
+    defer { insightsStorage.removePersistentDomain(forName:suite) }
+    insightsStorage.set(true,forKey:"flowNeuro")
+    let learning = FlowEngine(ephemeral:false,storage:insightsStorage) { id in
+        id == video.id || id == other.id ? ["jazz","Jazz","jazz guitar"] : []
+    }
+    let tags = Array(repeating:"piano",count:15)
+    let baseline = FlowFeatures(video,tags:tags,learning:true)
+    let enriched = FlowFeatures(video,tags:tags,transcriptTopics:["jazz","Jazz"],learning:true)
+    check(enriched.topics["jazz"] != nil && baseline.topics["jazz"] == nil &&
+          enriched.tagKeys == baseline.tagKeys && enriched.formats == baseline.formats,"independent caption topics")
+    check(enriched.topics == FlowFeatures(video,tags:tags,transcriptTopics:["jazz"],learning:true).topics,
+          "caption topic deduplication")
+    learning.record(.like,clip:video,tags:tags)
+    await learning.drain()
+    let jazz = FlowFeatures(Clip(id:"xyzxy123456",title:"Jazz"))
+    check(learning.state.home.interactions == 1 && learning.state.home.general.match(jazz) > FlowWeights().match(jazz),
+          "caption learning changes candidate match without an extra event")
+    let candidates = [Clip(id:"other123456",title:"Golf"),Clip(id:"music123456",title:"Jazz")]
+    let ranked = learning.state.home.rank(candidates,watched:[],subscribed:[])
+    check(ranked.first?.title == "Jazz","caption-only topic promotes the related recommendation")
+    learning.record(.watch(1,0.25),clip:other)
+    await learning.drain()
+    check(learning.state.shorts.interactions == 1 && learning.state.shorts.general.terms["jazz",default:0] > 0,
+          "Shorts learn transcript topics")
+    learning.reset()
+    final class Captions { var topics:[String] = [] }
+    let captions = Captions()
+    let late = FlowEngine(ephemeral:false,storage:insightsStorage) { _ in captions.topics }
+    late.record(.watch(1,0.25),clip:other)
+    await late.drain()
+    let originalTerms = late.state.shorts.general.terms
+    captions.topics = ["Jazz"]
+    late.transcriptReady(for:video.id)
+    await late.drain()
+    check(late.state.shorts.general.terms == originalTerms,"late transcript must match video")
+    late.transcriptReady(for:other.id)
+    late.transcriptReady(for:other.id)
+    await late.drain()
+    let enrichedTerms = late.state.shorts.general.terms
+    check(enrichedTerms["jazz",default:0] > 0 && originalTerms.allSatisfy { enrichedTerms[$0.key] == $0.value }
+          && late.state.shorts.interactions == 1 && late.state.home.interactions == 1,"late Short topics without replay")
+    captions.topics = []
+    late.record(.save,clip:video)
+    await late.drain()
+    let prior = late.state.home.general.terms
+    captions.topics = ["Violin"]
+    late.transcriptReady(for:video.id)
+    await late.drain()
+    check(late.state.home.general.terms.count > prior.count && late.state.home.interactions == 2 &&
+          prior.allSatisfy { late.state.home.general.terms[$0.key] == $0.value },"late Home topics without replay")
+    captions.topics = []
+    late.record(.like,clip:video)
+    await late.drain()
+    let beforePause = late.state.home.general.terms
+    late.pause(true)
+    captions.topics = ["Telescope"]
+    late.pause(false)
+    late.transcriptReady(for:video.id)
+    await late.drain()
+    check(beforePause == late.state.home.general.terms,"pause discards pending transcript feedback")
+    late.reset()
+}
+
 @MainActor private func routeTests() async throws -> [String] {
     var errors:[String] = []
     func check(_ test:Bool,_ name:String) { if !test { errors.append(name) } }
@@ -339,6 +405,7 @@ private struct Replay:Decodable {
     check(engine.state.home.interactions == 101 && storage.data(forKey:"flowProfileV3") != nil,"migrate")
     let video = Clip(id:"abcde123456",title:"Orbital",channel:"Artist",channelID:"UCArtist",category:"Music")
     let other = Clip(id:"abcd1234567",title:"Coffee roasting",channelID:"UC2",short:true)
+    await transcriptLearningTests(video:video,other:other,check:check)
     engine.pause(true)
     engine.record(.open,clip:video)
     engine.expose(video.id)

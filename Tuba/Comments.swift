@@ -102,7 +102,7 @@ struct DiscussionStart: Sendable {
     }
 
     func featured(at seconds:Double,duration:Double) -> DiscussionItem? {
-        let nearby = discussion.rows.enumerated().prefix(24).compactMap { index,row -> (DiscussionItem,Double)? in
+        let nearby = discussion.rows.enumerated().compactMap { index,row -> (DiscussionItem,Double)? in
             let gap = row.timestamps.lazy.filter { duration <= 0 || Double($0.seconds) <= duration }
                 .map { abs(Double($0.seconds) - seconds) }.min() ?? .infinity
             guard gap <= 20 else { return nil }

@@ -287,12 +287,9 @@ struct AccountHistory:View {
         List {
             Group {
                 Section {
-                    Link("Open live history on YouTube",destination:URL(string:"https://www.youtube.com/feed/history")!)
-                    DisclosureGroup("Import from Google Takeout") {
-                        Text("Select YouTube and YouTube Music, choose only History and set its format to JSON. Unzip the download and select history/watch-history.json.").font(.footnote)
-                        Link("Google Takeout",destination:URL(string:"https://takeout.google.com/")!)
-                    }
-                    if account.pending.contains("history") { ProgressView("Importing…") }
+                    if !account.connected {
+                        AccountLink()
+                    } else if account.pending.contains("history") { ProgressView("Importing…") }
                     else {
                         Button(account.imported.isEmpty ? "Import watch-history.json" : "Replace imported history") {
                             problem = nil
@@ -309,11 +306,21 @@ struct AccountHistory:View {
                         Label("iCloud Drive unavailable. History is saved on this device.",systemImage:"icloud.slash")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    Button("Choose iCloud Drive folder",systemImage:"folder") { pickingFolder = true }
-                        .disabled(account.pending.contains("history"))
+                    if account.connected {
+                        Button("Choose iCloud Drive folder",systemImage:"folder") { pickingFolder = true }
+                            .disabled(account.pending.contains("history"))
+                    }
+                    DisclosureGroup("Get watch-history.json from Google Takeout") {
+                        Text("Select YouTube and YouTube Music, choose only History and set its format to JSON. Unzip the download and select history/watch-history.json.").font(.footnote)
+                        Link("Google Takeout",destination:URL(string:"https://takeout.google.com/")!)
+                    }
+                    Link("Open live history on YouTube",destination:URL(string:"https://www.youtube.com/feed/history")!)
                 } footer: {
-                    Text("Tuba keeps the latest Takeout JSON for this YouTube channel in iCloud Drive when available, and a copy on this device. Matched videos are excluded from For You. The snapshot stays out of library exports.")
+                    Text(account.connected ?
+                         "Tuba keeps the latest Takeout JSON for this YouTube channel in iCloud Drive when available, and a copy on this device. Matched videos are excluded from For You. The snapshot stays out of library exports." :
+                         "Sign in to associate the Takeout file with your YouTube channel.")
                 }
+                FlowHistorySection()
                 if !account.imported.isEmpty {
                     Section("Imported · \(account.imported.count) videos") {
                         ForEach(matches) { row in

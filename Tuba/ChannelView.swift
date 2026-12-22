@@ -1,18 +1,20 @@
 import SwiftUI
 
 enum ChannelTab:String,CaseIterable {
-    case featured = "Featured", uploads = "Uploads", streams = "Livestreams"
+    case featured = "Featured", uploads = "Uploads", recommended = "Recommended", streams = "Livestreams"
 
     func feed(_ id:String) -> Feed {
         switch self {
         case .featured: .channelHome(id)
-        case .uploads: .channel(id)
+        case .uploads,.recommended: .channel(id)
         case .streams: .channelStreams(id)
         }
     }
 }
 
 struct ChannelView: View {
+    @Environment(Library.self) private var library
+    @AppStorage("flowNeuro") private var flowEnabled = false
     let owner:Clip
     @State private var tab = ChannelTab.featured
     @State private var profile:Page?
@@ -31,6 +33,7 @@ struct ChannelView: View {
                  channelHeader:ChannelHeader(owner:creator,banner:profile?.banner,tab:$tab),onChannelPage:{ page in
             if profile == nil || page.banner != nil { profile = page }
         })
+            .id(tab.rawValue + (tab == .recommended && flowEnabled && !library.privateMode ? "-personal" : ""))
             .navigationTitle(creator.channel)
             .navigationBarTitleDisplayMode(.inline)
     }
@@ -45,8 +48,8 @@ struct ChannelHeader: View {
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             if let banner {
-                CachedArtwork(url:banner) { Color.clear }
-                    .frame(height:108).frame(maxWidth:.infinity).clipShape(.rect(cornerRadius:14))
+                CachedArtwork(url:banner,mode:.fit) { Color.clear.aspectRatio(6,contentMode:.fit) }
+                    .frame(minWidth:0,maxWidth:.infinity).clipShape(.rect(cornerRadius:14))
                     .accessibilityHidden(true)
             }
             HStack {
@@ -54,9 +57,16 @@ struct ChannelHeader: View {
                 Spacer()
                 ChannelButton(clip:owner)
             }
-            Picker("Channel videos",selection:$tab) {
-                ForEach(ChannelTab.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
+            ScrollView(.horizontal) {
+                HStack(spacing:8) {
+                    ForEach(ChannelTab.allCases,id:\.self) { choice in
+                        Button(choice.rawValue) { tab = choice }
+                            .font(.subheadline.weight(.semibold)).buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule).tint(tab == choice ? Color.accentColor : .secondary)
+                            .accessibilityAddTraits(tab == choice ? .isSelected : [])
+                    }
+                }
+            }.scrollIndicators(.hidden)
         }
     }
 }

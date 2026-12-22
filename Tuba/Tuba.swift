@@ -101,9 +101,9 @@ struct RootView: View {
                             if showHeader {
                                 HStack(spacing:10) {
                                     Spacer()
-                                    Button("Search",systemImage:"magnifyingglass") { search = true }
-                                    Button("Settings",systemImage:"gearshape") { settings = true }
-                                }.labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
+                                    Button { search = true } label: { homeIcon("Search",symbol:"magnifyingglass") }
+                                    Button { settings = true } label: { homeIcon("Settings",symbol:"gearshape") }
+                                }.buttonStyle(.plain)
                                 .frame(height:56).padding(.horizontal)
                                 .transition(.move(edge:.top).combined(with:.opacity))
                             }
@@ -146,6 +146,10 @@ struct RootView: View {
         .preferredColorScheme(theme == "Dark" || theme == "OLED Black" ? .dark : theme == "Light" ? .light : nil)
         .onChange(of: hideShorts) { _, hidden in if hidden && tab == 1 { tab = 0 } }
         .onChange(of:tab) { old,new in if old == 1 && new != 1 { skipDirectShorts = false } }
+    }
+    private func homeIcon(_ title:String,symbol:String) -> some View {
+        Label(title,systemImage:symbol).labelStyle(.iconOnly).font(.title3.weight(.semibold))
+            .frame(width:44,height:44).contentShape(Rectangle())
     }
 }
 
@@ -198,7 +202,8 @@ struct MiniPlayer: View {
                     VStack(alignment: .leading) {
                         Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if placement != .inline {
-                            Text(p.error != nil ? "Playback unavailable" : clip.channel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(p.error != nil ? "Playback unavailable" : p.buffering ? "Buffering…" : clip.channel)
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -208,7 +213,7 @@ struct MiniPlayer: View {
             else if p.error != nil {
                 Button("Retry", systemImage: "arrow.clockwise") { p.play(clip, at: p.elapsed) }
             } else {
-                Button(p.playing ? "Pause" : "Play", systemImage: p.playing ? "pause.fill" : "play.fill") { p.toggle() }
+                Button(p.wantsPlayback ? "Pause" : "Play",systemImage:p.wantsPlayback ? "pause.fill" : "play.fill") { p.toggle() }
             }
             if placement != .inline && p.nextClip != nil {
                 Button("Next", systemImage: "forward.end.fill") { p.next() }

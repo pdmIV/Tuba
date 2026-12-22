@@ -241,6 +241,35 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Play Refreshed 0"].firstMatch.waitForExistence(timeout:8))
     }
 
+    @MainActor func testMusicSwitchesCatalogs() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture"]
+        app.launch()
+        let music = app.buttons["Music"].firstMatch
+        XCTAssertTrue(music.waitForExistence(timeout:10))
+        music.tap()
+        let quick = app.buttons["Play Quick picks fixture"].firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout:6))
+        app.segmentedControls.buttons["Radio"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Play Radio fixture"].firstMatch.waitForExistence(timeout:6))
+        XCTAssertFalse(quick.exists)
+        app.segmentedControls.buttons["Discover"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Play Discover fixture"].firstMatch.waitForExistence(timeout:6))
+    }
+
+    @MainActor func testWatchHistoryShortcutShowsProfileLimit() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-flowHistoryLimit","2000"]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout:10))
+        settings.tap()
+        let history = app.descendants(matching:.any)["settings-watch-history"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout:6))
+        history.tap()
+        XCTAssertTrue(app.sliders["Takeout videos to use"].firstMatch.waitForExistence(timeout:6))
+    }
+
     @MainActor func testWatchRotation() throws {
         let app = XCUIApplication()
         XCUIDevice.shared.orientation = .portrait

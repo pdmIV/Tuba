@@ -60,18 +60,20 @@ actor ArtworkCache {
 
 struct CachedArtwork<Placeholder:View>: View {
     let url:URL?
+    private let mode:ContentMode
     private let placeholder:() -> Placeholder
     @State private var loaded:(url:URL,image:UIImage)?
 
-    init(url:URL?,@ViewBuilder placeholder:@escaping () -> Placeholder) {
+    init(url:URL?,mode:ContentMode = .fill,@ViewBuilder placeholder:@escaping () -> Placeholder) {
         self.url = url
+        self.mode = mode
         self.placeholder = placeholder
     }
 
     var body:some View {
         Group {
             if let loaded, loaded.url == url {
-                Image(uiImage:loaded.image).resizable().scaledToFill()
+                Image(uiImage:loaded.image).resizable().aspectRatio(contentMode:mode)
             } else {
                 placeholder()
             }

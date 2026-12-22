@@ -65,9 +65,11 @@ struct ShortsPlayer: View {
                     .ignoresSafeArea(edges:immersive ? .all : [])
                     .overlay {
                         if p.loading || p.current?.id != clip.id {
-                            Color.black.ignoresSafeArea()
+                             Color.black.ignoresSafeArea()
+                             ProgressView().tint(.white)
+                        } else if p.buffering {
                             ProgressView().tint(.white)
-                        } else if p.error == nil && !p.playing {
+                        } else if p.error == nil && !p.wantsPlayback {
                             Image(systemName:"play.fill").font(.title).padding(20).background(.black.opacity(0.5),in:Circle())
                         }
                     }
@@ -79,7 +81,7 @@ struct ShortsPlayer: View {
                         advance(move.translation.height < 0 ? 1 : -1)
                     })
                     .accessibilityElement()
-                    .accessibilityLabel(p.playing ? "Pause Short" : "Play Short")
+                     .accessibilityLabel(p.wantsPlayback ? "Pause Short" : "Play Short")
                     .accessibilityAction { p.toggle() }
                     .accessibilityAdjustableAction { direction in advance(direction == .increment ? 1 : -1) }
                 LinearGradient(colors:[.black.opacity(0.33),.clear,.clear,.black.opacity(0.7)],

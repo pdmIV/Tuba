@@ -1,5 +1,33 @@
 import Foundation
 
+struct TranscriptEndpoint:Equatable,Sendable {
+    let url:URL
+    let model:String
+    var usesResponses:Bool { url.path.hasSuffix("/responses") }
+    var account:String { "Compatible:" + url.absoluteString }
+
+    init(address:String,model:String) throws {
+        let address = address.trimmingCharacters(in:.whitespacesAndNewlines)
+        let model = model.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !model.isEmpty,model.utf8.count <= 256,!model.contains(where:\.isNewline),
+              address.utf8.count <= 1024,!address.contains(where:\.isWhitespace),!address.contains("\\"),
+              var parts = URLComponents(string:address),parts.scheme?.lowercased() == "https",
+              let host = parts.host,!host.isEmpty,parts.user == nil,parts.password == nil,
+              parts.query == nil,parts.fragment == nil,(1...65535).contains(parts.port ?? 443)
+        else { throw TranscriptError.invalidEndpoint }
+        var path = parts.percentEncodedPath
+        while path.last == "/" { path.removeLast() }
+        if path.isEmpty { path = "/v1" }
+        if !path.hasSuffix("/chat/completions") && !path.hasSuffix("/responses") {
+            path += "/chat/completions"
+        }
+        parts.percentEncodedPath = path
+        guard let url = parts.url else { throw TranscriptError.invalidEndpoint }
+        self.url = url
+        self.model = model
+    }
+}
+
 enum OpenAITranscript {
     static let model = "gpt-6-luna"
     private static let endpoint = URL(string:"https://api.openai.com/v1/responses")!
@@ -49,15 +77,52 @@ enum OpenAITranscript {
         let usage:Usage?
 
         func summary() throws -> TranscriptSummary {
-            guard status == "completed",let text = output?.flatMap({ $0.content ?? [] })
-                .first(where:{ $0.type == "output_text" })?.text,
-                let summary = try? JSONDecoder().decode(TranscriptSummary.self,from:Data(text.utf8))
+            guard status == "completed",var text = output?.flatMap({ $0.content ?? [] })
+                .first(where:{ $0.type == "output_text" })?.text?.trimmingCharacters(in:.whitespacesAndNewlines)
+            else { throw TranscriptError.noSummary }
+            if text.hasPrefix("```"),text.hasSuffix("```"),let newline = text.firstIndex(of:"\n") {
+                text = String(text[newline...].dropLast(3))
+            }
+            guard let summary = try? JSONDecoder().decode(TranscriptSummary.self,from:Data(text.utf8))
             else { throw TranscriptError.noSummary }
             return try summary.checked()
         }
     }
 
-    static func analyze(_ transcript:String,instructions:String,key:String) async throws -> Response {
+    private struct ChatCompletion:Decodable {
+        struct Choice:Decodable {
+            struct Message:Decodable { let content:String }
+            let message:Message
+            let finishReason:String?
+        }
+        let choices:[Choice]
+    }
+
+    static func request(_ transcript:String,instructions:String,key:String?,custom:TranscriptEndpoint?) throws -> URLRequest {
+        var request = URLRequest(url:custom?.url ?? endpoint,timeoutInterval:60)
+        request.httpMethod = "POST"
+        if let key { request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization") }
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        if let custom {
+            // Many compatible servers lack strict schema, reasoning and caching options.
+            let prompt = instructions + #"""
+
+                Return ONLY a JSON object of the form {"summary":"...","topics":["..."]}. No Markdown.
+                """#
+            var body:[String:Any] = ["model":custom.model]
+            if custom.usesResponses {
+                body["instructions"] = prompt
+                body["input"] = transcript
+                body["store"] = false
+                body["max_output_tokens"] = 768
+            } else {
+                body["messages"] = [["role":"system","content":prompt],["role":"user","content":transcript]]
+                body["max_tokens"] = 768
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject:body)
+            return request
+        }
+        guard key != nil else { throw TranscriptError.missingKey }
         let schema:[String:Any] = ["type":"object","additionalProperties":false,"required":["summary","topics"],
                                   "properties":["summary":["type":"string"],
                                                 "topics":["type":"array","items":["type":"string"]]]]
@@ -67,16 +132,37 @@ enum OpenAITranscript {
             "instructions":instructions,"input":transcript,
             "text":["format":["type":"json_schema","name":"transcript_summary","strict":true,"schema":schema]]
         ]
-        var request = URLRequest(url:endpoint,timeoutInterval:45)
-        request.httpMethod = "POST"
-        request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization")
-        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject:payload)
-        let (data,response) = try await session.data(for:request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw TranscriptError.openAI(status) }
+        return request
+    }
+
+    static func decode(_ data:Data,status:Int,custom:TranscriptEndpoint?) throws -> Response {
+        guard (200..<300).contains(status) else {
+            throw custom == nil ? TranscriptError.openAI(status) : TranscriptError.compatible(status)
+        }
+        guard data.count <= 2_000_000 else { throw TranscriptError.noSummary }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try decoder.decode(Response.self,from:data)
+        if custom?.usesResponses == false {
+            guard let chat = try? decoder.decode(ChatCompletion.self,from:data),let choice = chat.choices.first,
+                  choice.finishReason == nil || choice.finishReason == "stop" else { throw TranscriptError.noSummary }
+            let text = Response.Item.Content(type:"output_text",text:choice.message.content)
+            return Response(status:"completed",output:[.init(content:[text])],usage:nil)
+        }
+        if custom != nil {
+            // Ignore vendor-specific usage fields. The meter uses only OpenAI's prices.
+            struct Output:Decodable { let status:String; let output:[Response.Item] }
+            guard let value = try? decoder.decode(Output.self,from:data) else { throw TranscriptError.noSummary }
+            return Response(status:value.status,output:value.output,usage:nil)
+        }
+        guard let value = try? decoder.decode(Response.self,from:data) else { throw TranscriptError.noSummary }
+        return value
+    }
+
+    static func analyze(_ transcript:String,instructions:String,key:String?,custom:TranscriptEndpoint?) async throws -> Response {
+        let request = try request(transcript,instructions:instructions,key:key,custom:custom)
+        let (data,response) = try await session.data(for:request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return try decode(data,status:status,custom:custom)
     }
 }
