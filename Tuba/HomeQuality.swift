@@ -344,7 +344,7 @@ final class HomeQuality {
         let rest = Array(clips.dropFirst(preserveTop))
         let channelMedians = HomeVelocity.channelMedians(rest, now: now)
         let batchMedian = HomeVelocity.median(rest.compactMap { HomeVelocity.velocity($0, now: now) })
-        let n = Double(rest.count)
+        let n = max(20.0, Double(rest.count))
         let scored = rest.enumerated().map { index, clip -> (Clip, Double, Int) in
             let base = 1.0 - Double(index) / n
             let vBoost = HomeVelocity.boost(clip, channelMedians: channelMedians, batchMedian: batchMedian, now: now)
