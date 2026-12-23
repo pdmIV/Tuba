@@ -160,6 +160,25 @@ final class TubaTests: XCTestCase {
         XCTAssertThrowsError(try PublicMedia.parse(invalid,id:id)?.source(audioOnly:false))
         let restricted = html.replacingOccurrences(of:"OK",with:"LOGIN_REQUIRED")
         XCTAssertThrowsError(try PublicMedia.parse(restricted,id:id)?.source(audioOnly:false))
+
+        let botCheckHTML = #"""
+        <script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}};</script>
+        """#
+        let botMedia = try XCTUnwrap(PublicMedia.parse(botCheckHTML,id:id))
+        XCTAssertEqual(botMedia.reason,"Sign in to confirm you're not a bot")
+        do {
+            _ = try botMedia.source(audioOnly:false)
+            XCTFail("Expected unavailable error")
+        } catch let error as PlaybackError {
+            XCTAssertTrue(error.errorDescription?.contains("not a bot") == true)
+        }
+
+        let processingHTML = #"""
+        <script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"UNPLAYABLE","messages":["This video is still processing."]}};</script>
+        """#
+        let processingMedia = try XCTUnwrap(PublicMedia.parse(processingHTML,id:id))
+        XCTAssertEqual(processingMedia.reason,"This video is still processing.")
+        XCTAssertEqual(PlaybackError.unavailable("LOGIN_REQUIRED").errorDescription,"YouTube requires sign-in for this request.")
     }
 
     func testLiveBroadcastAndReplay() throws {

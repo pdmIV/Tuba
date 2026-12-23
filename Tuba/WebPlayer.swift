@@ -1,16 +1,23 @@
 import SwiftUI
 import WebKit
 
-// This path deliberately uses the visible site. It has its own controls and no
-// access to the app's player queue or any persistent session.
+// This path uses the visible YouTube web player with its own controls and no
+// access to the app's playback queue. When the user has already connected
+// YouTube Home (and isn't in private mode), reuse that isolated WebKit profile
+// so signed-in sessions work inside the web player.
 struct WebPlayer: UIViewRepresentable {
     let clip: Clip
     let seconds: Int
+    var profile: UUID? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        if let profile {
+            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: profile)
+        } else {
+            config.websiteDataStore = .nonPersistent()
+        }
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         let view = WKWebView(frame:.zero, configuration:config)
@@ -44,10 +51,13 @@ struct WebPlayer: UIViewRepresentable {
 struct WebSheet: View {
     let clip: Clip
     let seconds: Int
+    @Environment(YouTubeAccount.self) private var account
+    @Environment(Library.self) private var library
     @Environment(\.dismiss) var dismiss
     var body: some View {
+        let profile = library.privateMode ? nil : account.homeSession.identifier
         NavigationStack {
-            WebPlayer(clip:clip,seconds:seconds)
+            WebPlayer(clip:clip,seconds:seconds,profile:profile)
                 .navigationTitle("YouTube web player")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

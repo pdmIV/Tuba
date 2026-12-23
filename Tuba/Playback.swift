@@ -71,13 +71,25 @@ struct MediaSource: Sendable {
 
 enum PlaybackError: LocalizedError {
     case unsupported
-    case unavailable(String)
+    case unavailable(String, reason:String? = nil)
     var errorDescription: String? {
         switch self {
         case .unsupported: "No compatible stream is available for this video."
-        case .unavailable("LOGIN_REQUIRED"): "YouTube requires sign-in for this request."
-        case .unavailable("LIVE_STREAM_OFFLINE"): "This livestream hasn’t started or is offline."
-        case .unavailable: "YouTube marked this video unavailable."
+        case .unavailable("LOGIN_REQUIRED", let reason):
+            if let reason, reason.localizedCaseInsensitiveContains("not a bot") {
+                "YouTube asked to confirm you’re not a bot on this network. Try Web player (if signed in), Open in YouTube, or another network."
+            } else if let reason, !reason.isEmpty {
+                "YouTube requires sign-in: \(reason)"
+            } else {
+                "YouTube requires sign-in for this request."
+            }
+        case .unavailable("LIVE_STREAM_OFFLINE", _): "This livestream hasn’t started or is offline."
+        case .unavailable(_, let reason):
+            if let reason, !reason.isEmpty {
+                "YouTube marked this video unavailable: \(reason)"
+            } else {
+                "YouTube marked this video unavailable."
+            }
         }
     }
 }

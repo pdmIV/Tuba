@@ -6,6 +6,7 @@ struct PublicMedia: Sendable {
     let id: String
     let status: String
     let title: String?
+    var reason: String? = nil
     var description: String?
     var category:String?
     var views:Int?
@@ -29,7 +30,13 @@ struct PublicMedia: Sendable {
               let availability = payload["playabilityStatus"] as? ObjectMap,
               let status = availability["status"] as? String else { return nil }
         let details = payload["videoDetails"] as? ObjectMap
-        guard status == "OK" else { return Self(id:id,status:status,title:nil) }
+        guard status == "OK" else {
+            let rawReason = (availability["reason"] as? String)
+                ?? (availability["messages"] as? [String])?.joined(separator:" ")
+            let trimmed = rawReason?.trimmingCharacters(in:.whitespacesAndNewlines)
+            let reason = trimmed.flatMap { $0.isEmpty ? nil : String($0.prefix(240)) }
+            return Self(id:id,status:status,title:nil,reason:reason)
+        }
         guard details?["videoId"] as? String == id else { return nil }
         var result = Self(id:id,status:status,title:details?["title"] as? String)
         let preferredLanguage:String = {
@@ -119,7 +126,7 @@ struct PublicMedia: Sendable {
         return result
     }
     func source(audioOnly:Bool) throws -> MediaSource {
-        guard status == "OK" else { throw PlaybackError.unavailable(status) }
+        guard status == "OK" else { throw PlaybackError.unavailable(status,reason:reason) }
         if live == true {
             guard let manifest else { throw PlaybackError.unsupported }
             return MediaSource(url:manifest,title:title,label:"Live HLS",adaptive:true,live:true)
