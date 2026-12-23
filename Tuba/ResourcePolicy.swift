@@ -11,7 +11,7 @@ final class ResourcePolicy: Sendable {
     }
 
     private let flags = OSAllocatedUnfairLock(initialState:NetworkFlags())
-    private nonisolated(unsafe) let monitor = NWPathMonitor()
+    private let monitor = NWPathMonitor()
 
     private init() {
         let flags = flags

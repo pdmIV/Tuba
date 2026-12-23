@@ -243,7 +243,7 @@ final class LiveChatTests: XCTestCase {
         ) { request in
             XCTAssertEqual(request.url?.absoluteString,"https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false&key=AIzaTestKey")
             XCTAssertEqual(request.value(forHTTPHeaderField:"Origin"),"https://www.youtube.com")
-            XCTAssertEqual(request.value(forHTTPHeaderField:"Referer"),"https://www.youtube.com/live_chat?is_popout=1&v=abcdefghijk")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Referer"),"https://www.youtube.com/watch?v=abcdefghijk")
             XCTAssertEqual(request.value(forHTTPHeaderField:"X-YouTube-Client-Name"),"1")
             XCTAssertEqual(request.value(forHTTPHeaderField:"X-YouTube-Client-Version"),"2.20261222.00.00")
             XCTAssertNil(request.value(forHTTPHeaderField:"X-Goog-Visitor-Id"))
