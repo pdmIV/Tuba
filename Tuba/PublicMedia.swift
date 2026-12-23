@@ -84,6 +84,7 @@ struct PublicMedia: Sendable {
                   url.user == nil, url.password == nil, url.port == nil else { return nil }
             return url
         }
+        result.manifest = trusted(data["hlsManifestUrl"])
         func audioPriority(_ track:ObjectMap) -> Int {
             let info = track["audioTrack"] as? ObjectMap
             let tag = info?["id"] as? String
