@@ -444,6 +444,49 @@ final class CloudSyncTests: XCTestCase {
 
         let merged = CloudMerge.mergeFlow(local: payloadA, remote: payloadB, lastSyncedRevision: 0)
         XCTAssertEqual(merged.flowState.home.interactions, baselineInteractions, "Duplicate event ID must not be replayed twice")
+
+        // Distinct concurrent event on the secondary device must still be replayed once.
+        let clip2 = Clip(id: "M7lc1UVf-VE", title: "YouTube Data API Overview", channel: "Google", channelID: "UCgoogle1234567890123456")
+        let evt2 = FlowCloudEvent(
+            id: "evt_unique_2",
+            kind: .like,
+            clip: clip2,
+            deviceID: "devB",
+            timestamp: now.addingTimeInterval(5)
+        )
+        var stateB = baseState
+        evt2.apply(to: &stateB)
+        let concurrentB = CloudFlowPayload(
+            revision: 1,
+            updatedAt: now.addingTimeInterval(5),
+            deviceID: "devB",
+            flowState: stateB,
+            homeQuality: HomeQualityState(),
+            recentEvents: [evt, evt2],
+            appliedEventIDs: [evt.id, evt2.id]
+        )
+        let clip3 = Clip(id: "aqz-KE-bpKQ", title: "Big Buck Bunny", channel: "Blender", channelID: "UCblender123456789012345")
+        let evt3 = FlowCloudEvent(
+            id: "evt_unique_3",
+            kind: .like,
+            clip: clip3,
+            deviceID: "devA",
+            timestamp: now.addingTimeInterval(6)
+        )
+        var stateA = baseState
+        evt3.apply(to: &stateA)
+        let concurrentA = CloudFlowPayload(
+            revision: 1,
+            updatedAt: now.addingTimeInterval(6),
+            deviceID: "devA",
+            flowState: stateA,
+            homeQuality: HomeQualityState(),
+            recentEvents: [evt, evt3],
+            appliedEventIDs: [evt.id, evt3.id]
+        )
+        let mergedConcurrent = CloudMerge.mergeFlow(local: concurrentA, remote: concurrentB, lastSyncedRevision: 0)
+        XCTAssertEqual(mergedConcurrent.flowState.home.interactions, baselineInteractions + 2, "Both distinct concurrent events should be represented exactly once")
+        XCTAssertEqual(Set(mergedConcurrent.appliedEventIDs), Set([evt.id, evt2.id, evt3.id]))
     }
 
     func testMusicHistoryMergeDeduplicatesTimestamps() {

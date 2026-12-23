@@ -272,10 +272,13 @@ enum CloudMerge {
         var mergedState = base.flowState
         var appliedSet = Set(base.appliedEventIDs)
         var appliedOrder = base.appliedEventIDs
+        // Treat events already present in `base.recentEvents` as seen too so a payload
+        // missing an ID from `appliedEventIDs` can never double-apply the same event.
+        var seenByBase = appliedSet.union(base.recentEvents.map(\.id))
 
-        // Replay only unseen events from the secondary side onto the base snapshot.
+        // Replay only unseen, deduplicated events from the secondary side onto the base snapshot.
         let unseenEvents = other.recentEvents
-            .filter { !appliedSet.contains($0.id) }
+            .filter { seenByBase.insert($0.id).inserted }
             .sorted { a, b in
                 if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
                 return a.id < b.id
@@ -283,8 +286,9 @@ enum CloudMerge {
 
         for event in unseenEvents {
             event.apply(to: &mergedState)
-            appliedSet.insert(event.id)
-            appliedOrder.append(event.id)
+            if appliedSet.insert(event.id).inserted {
+                appliedOrder.append(event.id)
+            }
         }
 
         // Merge commutative/idempotent profile preferences and suppression sets (never lose a block/hide/seen).
