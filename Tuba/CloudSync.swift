@@ -110,6 +110,20 @@ actor CloudSyncWorker {
         return (winner.manifest, winner.file.id, duplicates)
     }
 
+    private func withFreshToken<T>(
+        token: String,
+        tokenProvider: (@Sendable () async throws -> String)?,
+        _ op: (String) async throws -> T
+    ) async throws -> (value: T, token: String) {
+        do {
+            return (try await op(token), token)
+        } catch CloudError.authExpired {
+            guard let tokenProvider else { throw CloudError.authExpired }
+            let refreshed = try await tokenProvider()
+            return (try await op(refreshed), refreshed)
+        }
+    }
+
     func performSync(
         accountHash: String,
         token: String,
@@ -136,20 +150,14 @@ actor CloudSyncWorker {
         var didModifyManifest = false
         var activeKey = masterKey
 
-        func retryWithFreshToken<T>(_ op: (String) async throws -> T) async throws -> T {
-            do {
-                return try await op(activeToken)
-            } catch CloudError.authExpired {
-                guard let tokenProvider else { throw CloudError.authExpired }
-                activeToken = try await tokenProvider()
-                return try await op(activeToken)
-            }
-        }
-
         // 1. Discover & validate manifest (merge duplicates if any)
-        let remoteInfo = try await retryWithFreshToken { t in
+        let (remoteInfo, tokenAfterManifest) = try await withFreshToken(
+            token: activeToken,
+            tokenProvider: tokenProvider
+        ) { t in
             try await fetchRemoteManifest(accountHash: accountHash, token: t)
         }
+        activeToken = tokenAfterManifest
         var manifest: CloudManifest
         var manifestFileID: String?
         let isInitialRemote = (remoteInfo == nil)
@@ -193,9 +201,13 @@ actor CloudSyncWorker {
         }
 
         // 2. Discover all appDataFolder files for duplicate handling.
-        let allRemoteFiles = try await retryWithFreshToken { t in
+        let (allRemoteFiles, tokenAfterList) = try await withFreshToken(
+            token: activeToken,
+            tokenProvider: tokenProvider
+        ) { t in
             try await drive.listFiles(name: nil, token: t)
         }
+        activeToken = tokenAfterList
         let filesByName = Dictionary(grouping: allRemoteFiles, by: \.name)
 
         // 3. Preferences (unencrypted)
@@ -1072,6 +1084,7 @@ final class CloudSyncCoordinator {
 
     /// Creates a new 256-bit master key and returns the high-entropy recovery key for one-time user backup.
     func setupNewVault() async throws -> String {
+        if let existing = activeSyncTask { await existing.value }
         guard let host, let accountHash = activeAccountHash else { throw CloudError.notSignedIn }
         guard host.hasDriveScope else { throw CloudError.driveScopeRequired }
         // Refuse to silently replace an existing encrypted remote archive.
@@ -1127,6 +1140,7 @@ final class CloudSyncCoordinator {
 
     /// Unlocks an existing cloud archive with the user's recovery key and restores encrypted categories.
     func unlockWithRecoveryKey(_ keyText: String) async throws {
+        if let existing = activeSyncTask { await existing.value }
         guard let host, let accountHash = activeAccountHash else { throw CloudError.notSignedIn }
         let token = try await host.driveAccessToken()
         let remoteInfo = try await worker.fetchRemoteManifest(accountHash: accountHash, token: token)
@@ -1150,6 +1164,7 @@ final class CloudSyncCoordinator {
 
     /// Rotates the recovery key while keeping the existing master key and encrypted data intact.
     func rotateRecoveryKey() async throws -> String {
+        if let existing = activeSyncTask { await existing.value }
         guard let host, let accountHash = activeAccountHash else { throw CloudError.notSignedIn }
         guard vaultUnlocked, activeMasterKey != nil else { throw CloudError.vaultLocked }
         let rotated = try vault.rotateRecoveryKey(accountHash: accountHash)
@@ -1173,6 +1188,7 @@ final class CloudSyncCoordinator {
 
     /// Explicitly confirmed destructive reset of the encrypted vault.
     func resetEncryptedVault() async throws -> String {
+        if let existing = activeSyncTask { await existing.value }
         guard let host, let accountHash = activeAccountHash else { throw CloudError.notSignedIn }
         let token = try await host.driveAccessToken()
         let remoteInfo = try await worker.fetchRemoteManifest(accountHash: accountHash, token: token)

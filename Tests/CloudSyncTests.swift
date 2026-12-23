@@ -565,7 +565,8 @@ final class CloudSyncTests: XCTestCase {
 
         XCTAssertEqual(cloud.phase, .incompatibleSchema(99))
         // Remote manifest must remain untouched at revision 5.
-        let stillRaw = try XCTUnwrap(await drive.rawData(named: CloudSchema.manifestFileName))
+        let rawManifest = await drive.rawData(named: CloudSchema.manifestFileName)
+        let stillRaw = try XCTUnwrap(rawManifest)
         let stillManifest = try CloudJSON.makeDecoder().decode(CloudManifest.self, from: stillRaw)
         XCTAssertEqual(stillManifest.revision, 5)
         XCTAssertEqual(stillManifest.schemaVersion, 99)
