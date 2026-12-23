@@ -374,7 +374,11 @@ enum LiveChatClient {
               let message = error["message"] as? String else { return nil }
         let clean = message.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !clean.isEmpty else { return nil }
-        return String(clean.prefix(160))
+        let reason = (error["errors"] as? [ObjectMap])?.first?["reason"] as? String
+        let status = error["status"] as? String
+        let extra = [status,reason].compactMap { $0 }.filter { !$0.isEmpty && !clean.contains($0) }
+        let combined = extra.isEmpty ? clean : "\(clean) (\(extra.joined(separator:", ")))"
+        return String(combined.prefix(200))
     }
 
     static func htmlField(_ key:String,in html:String) -> String {
@@ -703,13 +707,43 @@ final class LiveChatFeed {
     private(set) var ended = false
     private(set) var problem:String?
 
+    private struct SessionConfig: Sendable {
+        var version = ""
+        var visitor = ""
+        var apiKey:String?
+        var clientNameID = "1"
+        var clientContext:[String:String] = [:]
+        var rawContextJSON:Data?
+
+        var isComplete:Bool {
+            !version.isEmpty && apiKey != nil && rawContextJSON != nil
+        }
+
+        static func from(watchPage:Page) -> SessionConfig {
+            SessionConfig(
+                version:watchPage.version,
+                visitor:watchPage.visitor,
+                apiKey:watchPage.innerTubeAPIKey,
+                clientNameID:"1",
+                clientContext:[:],
+                rawContextJSON:watchPage.innerTubeContextJSON
+            )
+        }
+
+        static func from(initialPage:LiveChatInitialPage) -> SessionConfig {
+            SessionConfig(
+                version:initialPage.version,
+                visitor:initialPage.visitor,
+                apiKey:initialPage.apiKey,
+                clientNameID:initialPage.clientNameID,
+                clientContext:initialPage.clientContext,
+                rawContextJSON:initialPage.rawContextJSON
+            )
+        }
+    }
+
     @ObservationIgnored private var activeToken:String?
-    @ObservationIgnored private var version = ""
-    @ObservationIgnored private var visitor = ""
-    @ObservationIgnored private var apiKey:String?
-    @ObservationIgnored private var clientNameID = "1"
-    @ObservationIgnored private var clientContext:[String:String] = [:]
-    @ObservationIgnored private var rawContextJSON:Data?
+    @ObservationIgnored private var config = SessionConfig()
     @ObservationIgnored private var clickTrackingParams:String?
     @ObservationIgnored private var startTimeMs:Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     @ObservationIgnored private var liveOffsetMs:Int64 = 0
@@ -728,16 +762,12 @@ final class LiveChatFeed {
             modeTokens = [:]
             mode = .live
             activeToken = nil
-            version = ""
-            visitor = ""
-            apiKey = nil
-            clientNameID = "1"
-            clientContext = [:]
-            rawContextJSON = nil
+            config = SessionConfig()
             clickTrackingParams = nil
             startTimeMs = Int64(Date().timeIntervalSince1970 * 1000)
             liveOffsetMs = 0
             useHTMLPolling = false
+            currentSource = Page()
             loading = false
             ended = false
             problem = nil
@@ -811,7 +841,7 @@ final class LiveChatFeed {
 
         var initialDelayMs = 0
         var diagnostics:[String] = []
-        if activeToken == nil || version.isEmpty {
+        if activeToken == nil || config.version.isEmpty {
             loading = true
             startTimeMs = Int64(Date().timeIntervalSince1970 * 1000)
             liveOffsetMs = 0
@@ -824,10 +854,8 @@ final class LiveChatFeed {
                     watchPage = fetched
                 }
             }
-            if !watchPage.version.isEmpty { version = watchPage.version }
-            if !watchPage.visitor.isEmpty { visitor = watchPage.visitor }
-            if let key = watchPage.innerTubeAPIKey,!key.isEmpty { apiKey = key }
-            if let raw = watchPage.innerTubeContextJSON { rawContextJSON = raw }
+            let watchConfig = SessionConfig.from(watchPage:watchPage)
+            if !watchConfig.version.isEmpty { config = watchConfig }
 
             // Step 2 (mirrors yt-dlp frag_index == 1): GET /live_chat?continuation=<reloadToken>
             let initialPage:LiveChatInitialPage?
@@ -865,12 +893,11 @@ final class LiveChatFeed {
                 if let latest = initial.batch.latestTimestampMs {
                     liveOffsetMs = max(0,latest - startTimeMs)
                 }
-                if !initial.version.isEmpty && version.isEmpty { version = initial.version }
-                if !initial.visitor.isEmpty && visitor.isEmpty { visitor = initial.visitor }
-                if apiKey == nil,let key = initial.apiKey { apiKey = key }
-                if rawContextJSON == nil,let raw = initial.rawContextJSON { rawContextJSON = raw }
-                clientNameID = initial.clientNameID
-                clientContext = initial.clientContext
+                // Keep session configuration atomic: never mix fields across watch and chat pages.
+                let chatConfig = SessionConfig.from(initialPage:initial)
+                if !watchConfig.isComplete && (!chatConfig.version.isEmpty || chatConfig.rawContextJSON != nil) {
+                    config = chatConfig
+                }
                 clickTrackingParams = initial.batch.clickTrackingParams
                 activeToken = initial.batch.nextToken ?? initial.batch.modeTokens[.live]
                 loading = false
@@ -899,7 +926,7 @@ final class LiveChatFeed {
         var failures = 0
         var refreshedSession = false
         while !Task.isCancelled && self.generation == token {
-            guard let continuation = activeToken,!version.isEmpty || useHTMLPolling else {
+            guard let continuation = activeToken,!config.version.isEmpty || useHTMLPolling else {
                 ended = true
                 return
             }
@@ -916,22 +943,19 @@ final class LiveChatFeed {
                         page = try await LiveChatClient.fetchInitialPage(videoID:clip.id)
                     }
                     guard !Task.isCancelled,self.generation == token else { return }
-                    if !page.version.isEmpty { version = page.version }
-                    visitor = page.visitor
-                    apiKey = page.apiKey
-                    clientNameID = page.clientNameID
-                    clientContext = page.clientContext
+                    let updatedConfig = SessionConfig.from(initialPage:page)
+                    if !updatedConfig.version.isEmpty { config = updatedConfig }
                     batch = page.batch
                 } else {
                     batch = try await LiveChatClient.fetch(
                         continuation:continuation,
-                        version:version,
-                        visitor:visitor,
-                        apiKey:apiKey,
+                        version:config.version,
+                        visitor:config.visitor,
+                        apiKey:config.apiKey,
                         videoID:clip.id,
-                        clientNameID:clientNameID,
-                        clientContext:clientContext,
-                        rawContextJSON:rawContextJSON,
+                        clientNameID:config.clientNameID,
+                        clientContext:config.clientContext,
+                        rawContextJSON:config.rawContextJSON,
                         clickTrackingParams:clickTrackingParams,
                         playerOffsetMs:liveOffsetMs
                     )
@@ -983,11 +1007,8 @@ final class LiveChatFeed {
                         guard !Task.isCancelled,self.generation == token else { return }
                         if !page.batch.modeTokens.isEmpty { modeTokens = page.batch.modeTokens }
                         chat.apply(page.batch)
-                        if !page.version.isEmpty { version = page.version }
-                        visitor = page.visitor
-                        apiKey = page.apiKey
-                        clientNameID = page.clientNameID
-                        clientContext = page.clientContext
+                        let pageConfig = SessionConfig.from(initialPage:page)
+                        if !pageConfig.version.isEmpty { config = pageConfig }
                         if let next = page.batch.nextToken {
                             activeToken = next
                             failures = 0
@@ -1008,11 +1029,8 @@ final class LiveChatFeed {
                             guard !Task.isCancelled,self.generation == token else { return }
                             if !fresh.batch.modeTokens.isEmpty { modeTokens = fresh.batch.modeTokens }
                             chat.apply(fresh.batch)
-                            if !fresh.version.isEmpty { version = fresh.version }
-                            visitor = fresh.visitor
-                            apiKey = fresh.apiKey
-                            clientNameID = fresh.clientNameID
-                            clientContext = fresh.clientContext
+                            let freshConfig = SessionConfig.from(initialPage:fresh)
+                            if !freshConfig.version.isEmpty { config = freshConfig }
                             if let next = fresh.batch.nextToken {
                                 activeToken = next
                                 failures = 0
