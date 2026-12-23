@@ -325,6 +325,7 @@ struct Preferences: View {
     @Environment(\.dismiss) var dismiss
     @AppStorage("showContinue") private var showContinue = true
     @AppStorage("hideShorts") var hideShorts = false
+    @AppStorage("exploreIncludeShorts") private var exploreIncludeShorts = true
     @AppStorage("directShorts") private var directShorts = false
     @AppStorage("preloadShorts") private var preloadShorts = true
     @AppStorage("theme") var theme = "Dark"
@@ -370,6 +371,7 @@ struct Preferences: View {
                         Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }
                         NavigationLink("Colors") { ColorSettings() }
                         Toggle("Show Continue Watching",isOn:$showContinue)
+                        Toggle("Include Shorts in Explore",isOn:$exploreIncludeShorts)
                         Toggle("Hide Shorts tab",isOn:$hideShorts)
                         if !hideShorts {
                             Toggle("Open Shorts full screen",isOn:$directShorts)

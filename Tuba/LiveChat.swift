@@ -1153,6 +1153,8 @@ struct LiveChatView: View {
     @State private var ownedFeed = LiveChatFeed()
     @State private var consumerID = UUID()
     @State private var atBottom = true
+    @State private var isUserScrolling = false
+    @State private var didInitialScroll = false
 
     init(clip:Clip,source:Page,feed:LiveChatFeed? = nil) {
         self.clip = clip
@@ -1173,7 +1175,10 @@ struct LiveChatView: View {
                                 ForEach(LiveChatMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                             }
                             .pickerStyle(.segmented)
-                            .onChange(of:feed.mode) { _,_ in atBottom = true }
+                            .onChange(of:feed.mode) { _,_ in
+                                atBottom = true
+                                didInitialScroll = false
+                            }
                         }
                         if feed.chat.messages.isEmpty {
                             if feed.loading {
@@ -1208,23 +1213,36 @@ struct LiveChatView: View {
                             .font(.footnote)
                         Color.clear.frame(height:1)
                             .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets())
                             .id("live-chat-bottom")
                             .onScrollVisibilityChange(threshold:0.1) { visible in
-                                atBottom = visible
+                                if visible { atBottom = true }
+                                else if isUserScrolling { atBottom = false }
                             }
                     }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
                 }
                 .oledList()
-                .onChange(of:feed.chat.messages.last?.id) { _,_ in
-                    guard atBottom else { return }
-                    withAnimation(.easeOut(duration:0.18)) {
+                .onScrollPhaseChange { _,phase,_ in
+                    isUserScrolling = phase == .interacting || phase == .decelerating
+                }
+                .task(id:feed.chat.messages.last?.id) {
+                    guard atBottom,feed.chat.messages.last != nil else { return }
+                    try? await Task.sleep(for:.milliseconds(16))
+                    guard !Task.isCancelled,atBottom else { return }
+                    if didInitialScroll {
+                        withAnimation(.easeOut(duration:0.18)) {
+                            proxy.scrollTo("live-chat-bottom",anchor:.bottom)
+                        }
+                    } else {
                         proxy.scrollTo("live-chat-bottom",anchor:.bottom)
+                        didInitialScroll = true
                     }
                 }
                 .overlay(alignment:.bottom) {
                     if !atBottom && !feed.chat.messages.isEmpty {
                         Button("Latest messages",systemImage:"arrow.down") {
                             atBottom = true
+                            didInitialScroll = true
                             withAnimation(.easeOut(duration:0.2)) {
                                 proxy.scrollTo("live-chat-bottom",anchor:.bottom)
                             }
@@ -1257,6 +1275,7 @@ struct LiveChatView: View {
             }
             .onChange(of:clip.id) { _,_ in
                 atBottom = true
+                didInitialScroll = false
                 feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
             }
             .onDisappear {
@@ -1278,6 +1297,8 @@ struct LiveChatOverlay: View {
 
     @State private var consumerID = UUID()
     @State private var atBottom = true
+    @State private var isUserScrolling = false
+    @State private var didInitialScroll = false
 
     var body:some View {
         let panelWidth = min(300,max(210,maxWidth * 0.34))
@@ -1339,23 +1360,35 @@ struct LiveChatOverlay: View {
                         Color.clear.frame(height:1)
                             .id("overlay-chat-bottom")
                             .onScrollVisibilityChange(threshold:0.1) { visible in
-                                atBottom = visible
+                                if visible { atBottom = true }
+                                else if isUserScrolling { atBottom = false }
                             }
                     }
                     .padding(.horizontal,10)
                     .padding(.vertical,6)
                 }
                 .scrollIndicators(.hidden)
-                .onChange(of:feed.chat.messages.last?.id) { _,_ in
-                    guard atBottom else { return }
-                    withAnimation(.easeOut(duration:0.18)) {
+                .onScrollPhaseChange { _,phase,_ in
+                    isUserScrolling = phase == .interacting || phase == .decelerating
+                }
+                .task(id:feed.chat.messages.last?.id) {
+                    guard atBottom,feed.chat.messages.last != nil else { return }
+                    try? await Task.sleep(for:.milliseconds(16))
+                    guard !Task.isCancelled,atBottom else { return }
+                    if didInitialScroll {
+                        withAnimation(.easeOut(duration:0.18)) {
+                            proxy.scrollTo("overlay-chat-bottom",anchor:.bottom)
+                        }
+                    } else {
                         proxy.scrollTo("overlay-chat-bottom",anchor:.bottom)
+                        didInitialScroll = true
                     }
                 }
                 .overlay(alignment:.bottom) {
                     if !atBottom && !feed.chat.messages.isEmpty {
                         Button {
                             atBottom = true
+                            didInitialScroll = true
                             withAnimation(.easeOut(duration:0.2)) {
                                 proxy.scrollTo("overlay-chat-bottom",anchor:.bottom)
                             }
@@ -1390,6 +1423,7 @@ struct LiveChatOverlay: View {
         }
         .onChange(of:clip.id) { _,_ in
             atBottom = true
+            didInitialScroll = false
             feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
         }
         .onDisappear {

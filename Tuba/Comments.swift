@@ -26,13 +26,14 @@ struct DiscussionItem: Identifiable, Sendable {
         timestamps = CommentTimestamp.matches(text)
     }
 
-    func linkedText(thread:Bool = false) -> AttributedString {
+    func linkedText(thread:Bool = false,highlight:Color? = nil) -> AttributedString {
         var result = AttributedString()
         var start = text.startIndex
         for stamp in timestamps {
             result += fragment(text[start..<stamp.range.lowerBound],thread:thread)
             var link = AttributedString(String(text[stamp.range]))
             link.link = URL(string:"tuba-comment://time/\(stamp.seconds)")
+            if let highlight { link.foregroundColor = highlight }
             result += link
             start = stamp.range.upperBound
         }
@@ -610,6 +611,7 @@ private struct ThreadView: View {
     let posted:[DiscussionItem]
     var onTimestampSeek:(() -> Void)? = nil
     let reply:() -> Void
+    @AppStorage("timestampRGB") private var timestampRGB = Palette.red
     @Environment(YouTubeAccount.self) private var account
     @Environment(Playback.self) private var playback
     @State private var expanded = false
@@ -701,9 +703,11 @@ private struct ThreadView: View {
                     Spacer(minLength:0)
                 }
                 if !row.text.isEmpty {
-                    Text(row.linkedText())
+                    let highlight = Palette.color(timestampRGB)
+                    Text(row.linkedText(highlight:highlight))
                         .font(.subheadline)
                         .lineSpacing(2)
+                        .tint(highlight)
                         .textSelection(.enabled)
                         .environment(\.openURL,OpenURLAction { url in
                             guard url.scheme == "tuba-comment",url.host == "time",

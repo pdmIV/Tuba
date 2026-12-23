@@ -400,6 +400,10 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(start.featured(at:3720,duration:4000)?.id,later.id)
         XCTAssertEqual(DiscussionSort.likes.order([top,later]).map(\.id),[later.id,top.id])
         XCTAssertTrue(later.linkedText().runs.contains { $0.link?.lastPathComponent == "3723" })
+        let custom = Palette.color(0x3DBC73)
+        let styled = later.linkedText(highlight:custom)
+        XCTAssertTrue(styled.runs.contains { $0.link?.lastPathComponent == "3723" && $0.foregroundColor == custom })
+        XCTAssertTrue(styled.runs.contains { $0.link == nil && $0.foregroundColor != custom })
     }
 
     func testCommentMediaParsingAndValidation() throws {

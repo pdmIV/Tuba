@@ -233,6 +233,7 @@ struct WatchView: View {
 }
 
 private struct FeaturedComment: View {
+    @AppStorage("timestampRGB") private var timestampRGB = Palette.red
     @Environment(Playback.self) private var playback
     let discussion:DiscussionStart
     let open:(String) -> Void
@@ -256,7 +257,9 @@ private struct FeaturedComment: View {
                     }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 if !row.text.isEmpty {
-                    Text(row.linkedText(thread:true)).font(.callout).lineLimit(3)
+                    let highlight = Palette.color(timestampRGB)
+                    Text(row.linkedText(thread:true,highlight:highlight)).font(.callout).lineLimit(3)
+                        .tint(highlight)
                         .environment(\.openURL,OpenURLAction { url in
                             if url.host == "thread" { open(row.id); return .handled }
                             if url.host == "time",let seconds = Double(url.lastPathComponent) {

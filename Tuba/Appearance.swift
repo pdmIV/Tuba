@@ -18,6 +18,7 @@ struct ColorSettings: View {
     @AppStorage("theme") private var rowTheme = "Dark"
     @AppStorage("accentRGB") private var accent = Palette.red
     @AppStorage("progressRGB") private var progress = Palette.red
+    @AppStorage("timestampRGB") private var timestamp = Palette.red
     private let choices = [Palette.red,0xFF8A32,0x3DBC73,0x16BCD6,0x427CFF,0xA472FF,0xFA5594]
     private func binding(_ code:Binding<Int>) -> Binding<Color> {
         Binding(get:{Palette.color(code.wrappedValue)},set:{ color in
@@ -31,27 +32,28 @@ struct ColorSettings: View {
                     HStack {
                         Label("Now playing",systemImage:"play.fill").foregroundStyle(Palette.color(accent))
                         Spacer()
-                        Text("1:42").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("1:42").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(Palette.color(timestamp))
                     }
                     ProgressView(value:0.62).tint(Palette.color(progress))
                 } header: { Text("Preview") }
                 Section("Choose a color") {
                     ColorPicker("Accent",selection:binding($accent),supportsOpacity:false)
                     ColorPicker("Playback progress",selection:binding($progress),supportsOpacity:false)
+                    ColorPicker("Comment timestamps",selection:binding($timestamp),supportsOpacity:false)
                 }
-                Section("Match both colors") {
+                Section("Match all colors") {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:36))]) {
                         ForEach(choices,id:\.self) { rgb in
-                            Button { accent = rgb; progress = rgb } label: {
+                            Button { accent = rgb; progress = rgb; timestamp = rgb } label: {
                                 Circle().fill(Palette.color(rgb)).frame(width:34,height:34).overlay {
-                                    if accent == rgb && progress == rgb {
+                                    if accent == rgb && progress == rgb && timestamp == rgb {
                                         Image(systemName:"checkmark").font(.caption.bold()).foregroundStyle(.white)
                                     }
                                 }
                             }.buttonStyle(.plain).accessibilityLabel(String(format:"Color #%06X",rgb))
                         }
                     }
-                    Button("Reset colors") { accent = Palette.red; progress = Palette.red }
+                    Button("Reset colors") { accent = Palette.red; progress = Palette.red; timestamp = Palette.red }
                 }
             }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
         }.oledList().navigationTitle("Colors").navigationBarTitleDisplayMode(.inline)

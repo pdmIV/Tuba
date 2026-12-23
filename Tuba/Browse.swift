@@ -174,6 +174,7 @@ final class HomeScroll {
 
 struct Browsing: View {
     @AppStorage("showContinue") private var showContinue = true
+    @AppStorage("exploreIncludeShorts") private var exploreIncludeShorts = true
     @Environment(YouTubeAccount.self) private var account
     @AppStorage("flowNeuro") private var flowNeuro = false
     @AppStorage("flowDiscovery") private var discovery = false
@@ -243,7 +244,9 @@ struct Browsing: View {
         let hidden = library.data.hidden.union(library.membersOnly)
         let disliked = library.data.disliked ?? []
         let ratings = account.ratings
+        let excludeShorts = source == .explore && !exploreIncludeShorts
         let allowed = page.clips.filter {
+            (!excludeShorts || !$0.short) &&
             !hidden.contains($0.id) && (!usesRatingFilter || (!disliked.contains($0.id) && ratings[$0.id] != .dislike))
         }
         guard forYou else {
@@ -441,8 +444,9 @@ struct Browsing: View {
         let homeRanking = feed == .home || recommended ? HomeRanking(refresh:more ? 0 : refreshSeed) : nil
         let watched = history, hidden = library.data.hidden.union(library.membersOnly)
         let disliked = library.data.disliked ?? [], ratings = account.ratings, filterRatings = usesRatingFilter
+        let excludeShorts = source == .explore && !exploreIncludeShorts
         func eligible(_ clip:Clip) -> Bool {
-            (!shorts || clip.isRecentShort(at:now)) && !hidden.contains(clip.id) &&
+            (!shorts || clip.isRecentShort(at:now)) && (!excludeShorts || !clip.short) && !hidden.contains(clip.id) &&
                 (!filterRatings || (!disliked.contains(clip.id) && ratings[clip.id] != .dislike)) &&
                 !known.contains(clip.id) && watched.allows(clip.id,personal:personal)
         }
