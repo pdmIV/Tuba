@@ -150,3 +150,99 @@ struct InnerTubeHome {
         throw CatalogError.noResults
     }
 }
+
+struct RemoteWatchEntry: Sendable, Equatable {
+    let clip: Clip
+    let percentWatched: Double?
+    var estimatedDurationSeconds: Double?
+
+    var resumeSeconds: Double? {
+        guard clip.live != true,
+              let percentWatched, percentWatched.isFinite,
+              percentWatched > 0, percentWatched < 0.98,
+              let duration = estimatedDurationSeconds, duration.isFinite, duration > 0 else { return nil }
+        return duration * percentWatched
+    }
+}
+
+enum YouTubeWatchHistory {
+    static func parseDurationSeconds(_ length: String) -> Double? {
+        let parts = length.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ":").compactMap { Double($0) }
+        guard (2...3).contains(parts.count),
+              parts.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+        if parts.count == 2 { return parts[0] * 60 + parts[1] }
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    }
+
+    static func parse(_ data: Data) throws -> [RemoteWatchEntry] {
+        guard data.count <= 12_000_000,
+              let root = try JSONSerialization.jsonObject(with: data) as? ObjectMap,
+              root["error"] == nil else { throw CatalogError.incompatible }
+        let context = root["responseContext"] as? ObjectMap
+        let web = context?["mainAppWebResponseContext"] as? ObjectMap
+        if web?["loggedOut"] as? Bool == true { throw CatalogError.restricted }
+
+        let page = try FeedParser.parse(data)
+        let percents = resumePercents(in: root)
+        var seen = Set<String>()
+        var entries: [RemoteWatchEntry] = []
+        for clip in page.clips where Clip.valid(clip.id) && seen.insert(clip.id).inserted {
+            let pct = percents[clip.id]
+            entries.append(RemoteWatchEntry(
+                clip: clip,
+                percentWatched: pct,
+                estimatedDurationSeconds: parseDurationSeconds(clip.length)
+            ))
+        }
+        return entries
+    }
+
+    private static func resumePercents(in root: Any) -> [String: Double] {
+        let types: Set<String> = [
+            "videoRenderer", "compactVideoRenderer", "gridVideoRenderer",
+            "videoWithContextRenderer", "reelItemRenderer", "shortsLockupViewModel",
+            "lockupViewModel", "playlistVideoRenderer", "videoViewModel"
+        ]
+        var result: [String: Double] = [:]
+        var stack: [Any] = [root]
+        while let current = stack.popLast() {
+            if let array = current as? [Any] {
+                for child in array.reversed() where child is ObjectMap || child is [Any] {
+                    stack.append(child)
+                }
+                continue
+            }
+            guard let map = current as? ObjectMap else { continue }
+            var matchedRenderer = false
+            for (key, value) in map where types.contains(key) {
+                guard let row = value as? ObjectMap else { continue }
+                matchedRenderer = true
+                let id = (row["videoId"] ?? row["contentId"] ?? FeedParser.first("videoId", in: row)) as? String ?? ""
+                guard Clip.valid(id), result[id] == nil else { continue }
+                if let raw = extractPercent(in: row) {
+                    result[id] = min(1, max(0, raw / 100.0))
+                }
+            }
+            if matchedRenderer { continue }
+            for key in map.keys.sorted().reversed() where !["trackingParams", "header", "topbar", "sidebar"].contains(key) {
+                if let value = map[key], value is ObjectMap || value is [Any] {
+                    stack.append(value)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func extractPercent(in row: ObjectMap) -> Double? {
+        if let legacy = FeedParser.first("thumbnailOverlayResumePlaybackRenderer", in: row) as? ObjectMap {
+            if let value = legacy["percentDurationWatched"] as? Int { return Double(value) }
+            if let value = legacy["percentDurationWatched"] as? Double { return value }
+        }
+        if let bar = FeedParser.first("thumbnailOverlayProgressBarViewModel", in: row) as? ObjectMap {
+            if let value = bar["startPercent"] as? Int { return Double(value) }
+            if let value = bar["startPercent"] as? Double { return value }
+        }
+        return nil
+    }
+}

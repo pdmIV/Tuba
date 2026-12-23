@@ -8,6 +8,8 @@ final class YouTubeHomeSession {
     private static let key = "youtubeHomeWebProfile"
     private(set) var identifier: UUID?
     @ObservationIgnored private var reader: HomeBrowser?
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var lastHistorySync: Date?
 
     init() {
         identifier = UserDefaults.standard.string(forKey: Self.key).flatMap(UUID.init(uuidString:))
@@ -20,15 +22,76 @@ final class YouTubeHomeSession {
     }
 
     func stopReading() {
+        syncTask?.cancel()
+        syncTask = nil
         reader?.view.stopLoading()
         reader = nil
     }
 
     func disconnect() {
         stopReading()
+        lastHistorySync = nil
         if let identifier { HomeBrowser.clear(identifier) }
         identifier = nil
         UserDefaults.standard.removeObject(forKey: Self.key)
+    }
+
+    func syncHistoryIfNeeded(into library: Library, channel: String?, force: Bool = false) {
+        guard !library.privateMode, let profile = identifier, syncTask == nil else { return }
+        if !force, let lastHistorySync, Date().timeIntervalSince(lastHistorySync) < 180 { return }
+        let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
+        syncTask = Task { [weak self, weak library] in
+            defer { self?.syncTask = nil }
+            guard let self, let library else { return }
+            do {
+                let entries = try await self.watchHistory(profile: profile, channel: expected)
+                guard !Task.isCancelled, self.identifier == profile, !library.privateMode else { return }
+                self.lastHistorySync = Date()
+                var updated = library.data
+                if updated.mergeRemoteHistory(entries) {
+                    library.data = updated
+                }
+            } catch {
+                // Best-effort background sync; never interrupt playback or Home browsing.
+            }
+        }
+    }
+
+    func watchHistory(profile: UUID, channel: String?) async throws -> [RemoteWatchEntry] {
+        guard identifier == profile else { throw CancellationError() }
+        let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
+        var lastError: Error?
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            guard identifier == profile else { throw CancellationError() }
+            let browser: HomeBrowser
+            if attempt == 0, let reader, reader.id == profile, reader.isReusable {
+                browser = reader
+            } else {
+                reader?.stop()
+                browser = HomeBrowser(id: profile, interactive: false)
+                reader = browser
+                browser.openHome()
+            }
+            do {
+                let data = try await browser.historyData(channel: expected)
+                guard identifier == profile, reader === browser else { throw CancellationError() }
+                return try await Task.detached(priority: .utility) {
+                    try YouTubeWatchHistory.parse(data)
+                }.value
+            } catch {
+                try Task.checkCancellation()
+                guard identifier == profile else { throw CancellationError() }
+                lastError = error
+                if reader === browser {
+                    browser.stop()
+                    reader = nil
+                }
+                guard attempt == 0, InnerTubeHome.shouldRetry(error) else { throw error }
+                try await Task.sleep(for: .milliseconds(350))
+            }
+        }
+        throw lastError ?? CatalogError.incompatible
     }
 
     func page(profile: UUID, channel: String?, after token: String?) async throws -> Page {
@@ -296,9 +359,10 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (s3) parts.push(`SAPISID3PHASH ${await sign(s3)}`);
         return parts.join(' ');
     };
-    let data = window.ytInitialData;
-    if (!cursor && !hasFeed(data) && document.readyState !== 'complete') return 'pending';
-    if (cursor || !hasFeed(data)) {
+    let forceBrowse = Boolean(browseId);
+    let data = forceBrowse ? null : window.ytInitialData;
+    if (!cursor && !forceBrowse && !hasFeed(data) && document.readyState !== 'complete') return 'pending';
+    if (cursor || forceBrowse || !hasFeed(data)) {
         const context = cfg.get('INNERTUBE_CONTEXT');
         if (!context?.client) return 'pending';
         const headers = { 'Content-Type': 'application/json', 'X-Origin': location.origin };
@@ -320,7 +384,7 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         const path = apiKey
             ? '/youtubei/v1/browse?prettyPrint=false&key=' + encodeURIComponent(String(apiKey))
             : '/youtubei/v1/browse?prettyPrint=false';
-        const body = cursor ? {context, continuation: cursor} : {context, browseId: 'FEwhat_to_watch'};
+        const body = cursor ? {context, continuation: cursor} : {context, browseId: browseId || 'FEwhat_to_watch'};
         let response;
         try {
             response = await fetch(path, {
@@ -347,6 +411,14 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     """
 
     func homeData(channel: String?, after token: String?) async throws -> Data {
+        try await browseData(channel: channel, after: token, browseID: "")
+    }
+
+    func historyData(channel: String?) async throws -> Data {
+        try await browseData(channel: channel, after: nil, browseID: "FEhistory")
+    }
+
+    private func browseData(channel: String?, after token: String?, browseID: String) async throws -> Data {
         let deadline = ContinuousClock.now.advanced(by: .seconds(16))
         var signedOutCount = 0
         var wrongPageCount = 0
@@ -363,7 +435,8 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                 let value: String
                 do {
                     value = try await withCheckedThrowingContinuation { continuation in
-                        view.callAsyncJavaScript(Self.readHome, arguments: ["cursor": token ?? "", "expected": channel ?? ""],
+                        view.callAsyncJavaScript(Self.readHome,
+                                                 arguments: ["cursor": token ?? "", "expected": channel ?? "", "browseId": browseID],
                                                  in: nil, in: .page) { result in
                             continuation.resume(with: result.map { $0 as? String ?? "unavailable" })
                         }
@@ -418,6 +491,7 @@ private struct HomeLoginPage: UIViewRepresentable {
 
 struct HomeConnectionSheet: View {
     @Environment(YouTubeAccount.self) private var account
+    @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var browser = HomeBrowser()
     @State private var checking = false
@@ -469,6 +543,7 @@ struct HomeConnectionSheet: View {
                     try await browser.verifyHome(channel: account.channel?.id)
                     guard !Task.isCancelled, account.connected, account.sessionID == session else { return }
                     account.homeSession.connect(browser.id)
+                    account.homeSession.syncHistoryIfNeeded(into: library, channel: account.channel?.id, force: true)
                     saved = true
                     dismiss()
                 } catch { self.error = error.localizedDescription }

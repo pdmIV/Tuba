@@ -177,4 +177,82 @@ final class InnerTubeHomeTests: XCTestCase {
         XCTAssertEqual(InnerTubeHome.errorCode(CatalogError.incompatible),"bad-resp")
         XCTAssertEqual(InnerTubeHome.errorCode(URLError(.timedOut)),"timeout")
     }
+
+    func testYouTubeWatchHistoryParsingAndMerge() throws {
+        XCTAssertEqual(YouTubeWatchHistory.parseDurationSeconds("10:19"),619)
+        XCTAssertEqual(YouTubeWatchHistory.parseDurationSeconds("1:02:03"),3723)
+        XCTAssertNil(YouTubeWatchHistory.parseDurationSeconds("LIVE"))
+
+        let json = Data(#"""
+        {"responseContext":{"mainAppWebResponseContext":{"loggedOut":false}},
+         "contents":[
+           {"videoRenderer":{
+             "videoId":"aaaaaaaaaaa",
+             "title":{"simpleText":"Legacy progress"},
+             "lengthText":{"simpleText":"10:00"},
+             "thumbnailOverlays":[{"thumbnailOverlayResumePlaybackRenderer":{"percentDurationWatched":40}}]
+           }},
+           {"lockupViewModel":{
+             "contentId":"bbbbbbbbbbb",
+             "metadata":{"lockupMetadataViewModel":{"title":{"content":"Modern progress"}}},
+             "contentImage":{"thumbnailViewModel":{"overlays":[
+               {"thumbnailBottomOverlayViewModel":{"badges":[{"thumbnailBadgeViewModel":{"text":"20:00"}}]}},
+               {"thumbnailOverlayProgressBarViewModel":{"startPercent":99}}
+             ]}}
+           }},
+           {"videoRenderer":{
+             "videoId":"ccccccccccc",
+             "title":{"simpleText":"Live stream"},
+             "badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_LIVE_NOW"}}],
+             "thumbnailOverlays":[{"thumbnailOverlayResumePlaybackRenderer":{"percentDurationWatched":50}}]
+           }}
+         ]}
+        """#.utf8)
+        let entries = try YouTubeWatchHistory.parse(json)
+        XCTAssertEqual(entries.count,3)
+        XCTAssertEqual(entries[0].percentWatched ?? 0,0.4,accuracy:0.001)
+        XCTAssertEqual(entries[0].resumeSeconds ?? 0,240,accuracy:0.01)
+        XCTAssertEqual(entries[1].percentWatched ?? 0,0.99,accuracy:0.001)
+        XCTAssertNil(entries[1].resumeSeconds)
+
+        var data = LibraryData()
+        // Pre-seed a more precise local timestamp that shouldn't be rewound by a coarser %.
+        data.remember(Clip(id:"aaaaaaaaaaa",title:"Legacy progress"),at:300,duration:600)
+        XCTAssertTrue(data.mergeRemoteHistory(entries))
+        XCTAssertEqual(data.position["aaaaaaaaaaa"] ?? 0,300,accuracy:0.01)
+        XCTAssertEqual(data.progress["aaaaaaaaaaa"] ?? 0,0.5,accuracy:0.01)
+        XCTAssertTrue(data.seen("bbbbbbbbbbb"))
+        XCTAssertEqual(data.progress["bbbbbbbbbbb"],1)
+        XCTAssertNil(data.position["bbbbbbbbbbb"])
+        XCTAssertTrue(data.seen("ccccccccccc"))
+        XCTAssertNil(data.position["ccccccccccc"])
+        XCTAssertNil(data.progress["ccccccccccc"])
+
+        // Re-merging identical entries is a no-op.
+        XCTAssertFalse(data.mergeRemoteHistory(entries))
+
+        // Higher local completion (100%) is never rewound by a lower remote percentage.
+        let finishedLocal = [RemoteWatchEntry(
+            clip:Clip(id:"bbbbbbbbbbb",title:"Modern progress",length:"20:00"),
+            percentWatched:0.5,
+            estimatedDurationSeconds:1200
+        )]
+        XCTAssertFalse(data.mergeRemoteHistory(finishedLocal))
+        XCTAssertEqual(data.progress["bbbbbbbbbbb"],1)
+        XCTAssertNil(data.position["bbbbbbbbbbb"])
+
+        // Higher remote percentage wins over lower local progress.
+        let aheadRemote = [RemoteWatchEntry(
+            clip:Clip(id:"aaaaaaaaaaa",title:"Legacy progress",length:"10:00"),
+            percentWatched:0.75,
+            estimatedDurationSeconds:600
+        )]
+        XCTAssertTrue(data.mergeRemoteHistory(aheadRemote))
+        XCTAssertEqual(data.progress["aaaaaaaaaaa"] ?? 0,0.75,accuracy:0.001)
+        XCTAssertEqual(data.position["aaaaaaaaaaa"] ?? 0,450,accuracy:0.01)
+
+        // Logged-out response is rejected.
+        let guest = Data(#"{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"#.utf8)
+        XCTAssertThrowsError(try YouTubeWatchHistory.parse(guest))
+    }
 }

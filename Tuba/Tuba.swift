@@ -56,9 +56,15 @@ struct TubaApp: App {
                 .task(id:account.sessionID) {
                     if account.connected && account.channel == nil && !account.busy { await account.refresh() }
                     cloud.refreshAccountBinding()
+                    if scene == .active {
+                        account.homeSession.syncHistoryIfNeeded(into: player.library, channel: account.channel?.id)
+                    }
                 }
-                .onChange(of: account.channel?.id) { _, _ in
+                .onChange(of: account.channel?.id) { _, channelID in
                     cloud.refreshAccountBinding()
+                    if scene == .active {
+                        account.homeSession.syncHistoryIfNeeded(into: player.library, channel: channelID)
+                    }
                 }
                 .onChange(of: player.library.privateMode) { _, paused in
                     if paused { account.homeSession.stopReading() }
@@ -73,6 +79,7 @@ struct TubaApp: App {
                         account.refreshClientID()
                         spotify.refreshClientID()
                         account.scheduleHistoryRestore()
+                        account.homeSession.syncHistoryIfNeeded(into: player.library, channel: account.channel?.id)
                         cloud.handleForeground()
                     } else {
                         account.homeSession.stopReading()

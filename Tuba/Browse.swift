@@ -85,11 +85,19 @@ struct VideoCard: View {
     var visibility:((Bool) -> Void)?
     @Environment(Playback.self) var p
     @Environment(Library.self) var store
+    private func playClip() {
+        let saved = store.privateMode ? nil : store.data.position[clip.id]
+        let offset = clip.live == true ? nil : HomePreview.resolveStartOffset(
+            previewTime:preview?.resumeOffset(for:clip.id),
+            savedPosition:saved
+        )
+        p.play(clip,at:offset)
+    }
     var body: some View {
         let layout = compact ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) :
             AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
         layout {
-            Button { p.play(clip) } label: {
+            Button { playClip() } label: {
                 Poster(clip: clip)
                     .aspectRatio(16/9, contentMode: .fit)
                     .overlay {
@@ -124,7 +132,7 @@ struct VideoCard: View {
                 }
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button { p.play(clip) } label: {
+                    Button { playClip() } label: {
                         Text(clip.title).font(compact ? .subheadline.weight(.semibold) : .headline)
                             .multilineTextAlignment(.leading).lineLimit(2)
                     }

@@ -181,6 +181,16 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(PlaybackError.unavailable("LOGIN_REQUIRED").errorDescription,"YouTube requires sign-in for this request.")
     }
 
+    func testHomePreviewResolveStartOffset() {
+        XCTAssertNil(HomePreview.resolveStartOffset(previewTime:nil,savedPosition:nil))
+        XCTAssertNil(HomePreview.resolveStartOffset(previewTime:0.4,savedPosition:0))
+        XCTAssertEqual(HomePreview.resolveStartOffset(previewTime:12.5,savedPosition:nil),12.5)
+        XCTAssertEqual(HomePreview.resolveStartOffset(previewTime:nil,savedPosition:45),45)
+        XCTAssertEqual(HomePreview.resolveStartOffset(previewTime:4,savedPosition:300),300)
+        XCTAssertEqual(HomePreview.resolveStartOffset(previewTime:45,savedPosition:20),45)
+        XCTAssertNil(HomePreview.resolveStartOffset(previewTime:.nan,savedPosition:-1))
+    }
+
     func testLiveBroadcastAndReplay() throws {
         let feed = #"{"items":[{"videoRenderer":{"videoId":"abcdefghijk","title":"On air","badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_LIVE_NOW"}}]}},{"lockupViewModel":{"contentId":"12345678901","metadata":{"lockupMetadataViewModel":{"title":"Also live"}},"image":{"thumbnailBadgeViewModel":{"text":"LIVE"}}}},{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"Replay","lengthText":"5:00"}}]}"#
         let clips = try FeedParser.parse(Data(feed.utf8)).clips

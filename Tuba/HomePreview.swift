@@ -74,6 +74,24 @@ final class HomePreview {
         }
     }
 
+    static func resolveStartOffset(previewTime:Double?,savedPosition:Double?) -> Double? {
+        let preview = previewTime.flatMap { $0.isFinite && $0 >= 1 ? $0 : nil }
+        let saved = savedPosition.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        switch (preview,saved) {
+        case (let p?,let s?): return max(p,s)
+        case (let p?,nil): return p
+        case (nil,let s?): return s
+        case (nil,nil): return nil
+        }
+    }
+
+    func resumeOffset(for id:String) -> Double? {
+        guard active == id,
+              let player,
+              player.currentItem?.status == .readyToPlay else { return nil }
+        return Self.resolveStartOffset(previewTime:player.currentTime().seconds,savedPosition:nil)
+    }
+
     func stop() {
         request?.cancel()
         request = nil

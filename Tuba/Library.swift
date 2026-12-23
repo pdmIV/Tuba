@@ -56,6 +56,48 @@ struct LibraryData: Codable, Sendable {
             }
         }
     }
+
+    @discardableResult
+    mutating func mergeRemoteHistory(_ entries:[RemoteWatchEntry]) -> Bool {
+        guard !entries.isEmpty else { return false }
+        var changed = false
+        let existingIDs = Set(history.map(\.id))
+        var newlyAdded:[Clip] = []
+        for entry in entries.reversed() {
+            let clip = entry.clip
+            guard clip.id != Clip.sample.id, Clip.valid(clip.id) else { continue }
+            if !seen(clip.id) {
+                markSeen(clip.id)
+                changed = true
+            }
+            if !existingIDs.contains(clip.id), !newlyAdded.contains(where:{ $0.id == clip.id }) {
+                newlyAdded.append(clip)
+                changed = true
+            }
+            guard clip.live != true, let rawPercent = entry.percentWatched,
+                  rawPercent.isFinite, rawPercent > 0 else { continue }
+            let normalized = min(1, max(0, rawPercent))
+            let savedPos = position[clip.id] ?? 0
+            let impliedProgress = entry.estimatedDurationSeconds.flatMap { $0 > 0 && savedPos > 0 ? min(1, savedPos / $0) : nil } ?? 0
+            let currentProgress = max(progress[clip.id] ?? 0, impliedProgress)
+            if currentProgress >= 0.98 { continue }
+            if normalized >= 0.98 {
+                progress[clip.id] = 1
+                position[clip.id] = nil
+                changed = true
+            } else if normalized > currentProgress + 0.005 {
+                progress[clip.id] = normalized
+                changed = true
+                if let resume = entry.resumeSeconds, resume > savedPos + 2 {
+                    position[clip.id] = resume
+                }
+            }
+        }
+        for clip in newlyAdded where history.count < 400 {
+            history.insert(clip, at: 0)
+        }
+        return changed
+    }
 }
 
 @MainActor @Observable
