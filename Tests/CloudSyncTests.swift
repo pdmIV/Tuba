@@ -169,7 +169,9 @@ final class CloudSyncTests: XCTestCase {
     private func makeDefaults() -> UserDefaults {
         let suite = "io.github.pdmiv.Tuba.CloudTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        }
         return defaults
     }
 
