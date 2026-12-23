@@ -1,5 +1,26 @@
 import Foundation
 
+enum RelativeDateLabel {
+    @MainActor static let abbreviated:RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter
+    }()
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static let fullFormatter:RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter
+    }()
+
+    static func fullString(_ date:Date,relativeTo now:Date = Date()) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return fullFormatter.localizedString(for:date,relativeTo:now)
+    }
+}
+
 struct Clip: Identifiable, Hashable, Codable, Sendable {
     let id: String
     var title: String
@@ -25,11 +46,7 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
         short && live != true && (-86400...31 * 86400).contains(uploadAge(at:now))
     }
     var ageLabel:String {
-        if let published {
-            let formatter = RelativeDateTimeFormatter()
-            formatter.unitsStyle = .full
-            return formatter.localizedString(for:published,relativeTo:Date())
-        }
+        if let published { return RelativeDateLabel.fullString(published) }
         return detail.components(separatedBy:" · ").first { $0.contains("ago") } ?? ""
     }
     var metadata:String {
@@ -524,6 +541,65 @@ enum FeedParser {
     }
 }
 
+actor WatchPageCoalescer {
+    static let shared = WatchPageCoalescer()
+
+    private struct Entry {
+        let id = UUID()
+        let task:Task<Page,Error>
+        var listeners:Set<UUID>
+    }
+
+    private var entries:[String:Entry] = [:]
+
+    func run(key:String,operation:@escaping @Sendable () async throws -> Page) async throws -> Page {
+        try Task.checkCancellation()
+        let listener = UUID()
+        let entryID:UUID
+        let task:Task<Page,Error>
+        if var existing = entries[key] {
+            existing.listeners.insert(listener)
+            entries[key] = existing
+            entryID = existing.id
+            task = existing.task
+        } else {
+            let created = Task<Page,Error> { try await operation() }
+            let entry = Entry(task:created,listeners:[listener])
+            entries[key] = entry
+            entryID = entry.id
+            task = created
+        }
+        return try await withTaskCancellationHandler {
+            do {
+                let page = try await task.value
+                removeListener(listener,for:key,entryID:entryID,completed:true)
+                try Task.checkCancellation()
+                return page
+            } catch {
+                removeListener(listener,for:key,entryID:entryID,completed:true)
+                throw error
+            }
+        } onCancel: {
+            Task { await self.removeListener(listener,for:key,entryID:entryID,completed:false) }
+        }
+    }
+
+    private func removeListener(_ listener:UUID,for key:String,entryID:UUID,completed:Bool) {
+        guard var entry = entries[key],entry.id == entryID else { return }
+        if completed {
+            entries[key] = nil
+            return
+        }
+        entry.listeners.remove(listener)
+        if entry.listeners.isEmpty {
+            entries[key] = nil
+            entry.task.cancel()
+        } else {
+            entries[key] = entry
+        }
+    }
+}
+
 struct Catalog: Sendable {
     static let shared = Catalog()
     static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15"
@@ -535,6 +611,15 @@ struct Catalog: Sendable {
     }()
 
     func page(_ feed: Feed, after previous: Page? = nil, comments: Bool = false) async throws -> Page {
+        if case .related(let id) = feed, previous == nil {
+            return try await WatchPageCoalescer.shared.run(key:id) {
+                try await fetchPage(feed,after:nil,comments:comments)
+            }
+        }
+        return try await fetchPage(feed,after:previous,comments:comments)
+    }
+
+    private func fetchPage(_ feed: Feed, after previous: Page? = nil, comments: Bool = false) async throws -> Page {
         var url = URLComponents(string: "https://www.youtube.com")!
         var endpoint = "browse"
         var query = [URLQueryItem(name: "hl", value: "en")]

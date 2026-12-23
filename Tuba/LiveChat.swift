@@ -536,6 +536,7 @@ final class LiveChatFeed {
             return
         }
 
+        var initialDelayMs = 0
         if activeToken == nil || version.isEmpty {
             loading = true
             // Prefer YouTube's dedicated popout live_chat page: it returns initial
@@ -547,11 +548,15 @@ final class LiveChatFeed {
                 if !initial.version.isEmpty { version = initial.version }
                 visitor = initial.visitor
                 apiKey = initial.apiKey
-                activeToken = initial.batch.modeTokens[.live] ?? initial.batch.nextToken
+                let preferredToken = initial.batch.modeTokens[.live] ?? initial.batch.nextToken
+                activeToken = preferredToken
                 loading = false
                 if activeToken == nil && initial.batch.messages.isEmpty {
                     ended = true
                     return
+                }
+                if preferredToken == initial.batch.nextToken,!initial.batch.messages.isEmpty {
+                    initialDelayMs = initial.batch.timeoutMs
                 }
             } else if let initial = source.liveChatToken,!source.version.isEmpty {
                 activeToken = initial
@@ -580,6 +585,10 @@ final class LiveChatFeed {
                 }
                 loading = false
             }
+        }
+
+        if initialDelayMs > 0 {
+            do { try await Task.sleep(for:.milliseconds(initialDelayMs)) } catch { return }
         }
 
         var failures = 0

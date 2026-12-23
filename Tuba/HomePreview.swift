@@ -24,41 +24,52 @@ final class HomePreview {
         request = Task { [weak self] in
             do {
                 try await Task.sleep(for:.milliseconds(550))
-                let page = Task<Page?,Never> { try? await Catalog.shared.page(.related(clip.id)) }
-                defer { page.cancel() }
-                try await withTaskCancellationHandler {
-                    let source = try await MediaSource.resolve(clip,audio:false,alternate:false,page:page)
-                    guard let self,!Task.isCancelled,source.live != true else { return }
-                    let asset = AVURLAsset(url:source.url)
-                    let item = AVPlayerItem(asset:asset)
-                    item.preferredPeakBitRate = 900_000
-                    item.preferredForwardBufferDuration = 3
-                    let player = AVPlayer(playerItem:item)
-                    player.allowsExternalPlayback = false
-                    player.appliesMediaSelectionCriteriaAutomatically = false
-                    async let loadedAudio = try? asset.loadMediaSelectionGroup(for:.audible)
-                    async let loadedCaptions = try? asset.loadMediaSelectionGroup(for:.legible)
-                    if let audio = await loadedAudio,!audio.options.isEmpty {
-                        guard !Task.isCancelled else { return }
-                        self.audioGroup = audio
-                        if let option = PreferredLanguage.bestAudioOption(in:audio) {
-                            item.select(option,in:audio)
-                        }
-                    }
+                var fallbackPage:Page?
+                let source:MediaSource
+                do {
+                    source = try await MediaSource.resolve(clip,audio:false,alternate:false)
+                } catch {
+                    try Task.checkCancellation()
+                    let loaded = try? await Catalog.shared.page(.related(clip.id))
+                    guard let media = loaded?.media,media.id == clip.id else { throw error }
+                    fallbackPage = loaded
+                    source = try media.source(audioOnly:false)
+                }
+                guard let self,!Task.isCancelled,source.live != true else { return }
+                let asset = AVURLAsset(url:source.url)
+                let item = AVPlayerItem(asset:asset)
+                item.preferredPeakBitRate = 900_000
+                item.preferredForwardBufferDuration = 3
+                let player = AVPlayer(playerItem:item)
+                player.allowsExternalPlayback = false
+                player.appliesMediaSelectionCriteriaAutomatically = false
+                async let loadedAudio = try? asset.loadMediaSelectionGroup(for:.audible)
+                async let loadedCaptions = try? asset.loadMediaSelectionGroup(for:.legible)
+                if let audio = await loadedAudio,!audio.options.isEmpty {
                     guard !Task.isCancelled else { return }
-                    self.player = player
+                    self.audioGroup = audio
+                    if let option = PreferredLanguage.bestAudioOption(in:audio) {
+                        item.select(option,in:audio)
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                self.player = player
+                self.applySound()
+                player.play()
+                let group = await loadedCaptions
+                guard !Task.isCancelled,self.player === player else { return }
+                if let group,!group.options.isEmpty {
+                    self.captions = group
                     self.applySound()
-                    player.play()
-                    let group = await loadedCaptions
-                    guard !Task.isCancelled,self.player === player else { return }
-                    if let group,!group.options.isEmpty {
-                        self.captions = group
-                        self.applySound()
-                    } else if let url = await page.value?.media?.captions {
+                } else {
+                    if fallbackPage == nil {
+                        fallbackPage = try? await Catalog.shared.page(.related(clip.id))
+                    }
+                    if let url = fallbackPage?.media?.captions {
                         let cues = (try? await CaptionCue.load(url)) ?? []
                         if !Task.isCancelled,self.player === player { self.cues = cues }
                     }
-                } onCancel: { page.cancel() }
+                }
             } catch {}
         }
     }

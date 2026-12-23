@@ -231,12 +231,12 @@ final class NotificationCenterStore {
         var anyFailed = false
 
         if !targets.isEmpty {
+            let work = targets.map { ($0,rule(for:$0.id)) }
             let cutoff = Date().addingTimeInterval(-14 * 86_400)
             let channelResults = await withTaskGroup(of:([AppNotification],Bool).self) { group in
-                var pending = targets.makeIterator()
+                var pending = work.makeIterator()
                 func enqueueNext() {
-                    guard let channel = pending.next() else { return }
-                    let pref = rule(for:channel.id)
+                    guard let (channel,pref) = pending.next() else { return }
                     group.addTask {
                         var rows:[AppNotification] = []
                         var failed = false
@@ -462,9 +462,7 @@ private struct NotificationRow: View {
     let unread:Bool
 
     private func relativeAge(_ date:Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for:date,relativeTo:Date())
+        RelativeDateLabel.abbreviated.localizedString(for:date,relativeTo:Date())
     }
 
     var body:some View {

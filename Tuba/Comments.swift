@@ -680,9 +680,7 @@ private struct ThreadView: View {
     }
 
     private func relativeAge(_ date:Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for:date,relativeTo:Date())
+        RelativeDateLabel.abbreviated.localizedString(for:date,relativeTo:Date())
     }
 
     private func comment(_ row:DiscussionItem,avatarSize:CGFloat) -> some View {
