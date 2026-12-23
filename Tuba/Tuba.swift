@@ -37,6 +37,9 @@ struct TubaApp: App {
                     if paused { account.homeSession.stopReading() }
                     player.historyModeChanged()
                 }
+                .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    Task { await ArtworkCache.shared.trim() }
+                }
                 .onChange(of:scene) { _,phase in
                     if phase == .active {
                         account.refreshClientID()

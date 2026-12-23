@@ -16,7 +16,7 @@ final class ShortCache {
         private var warm:Task<Void,Never>?
         private var activated = false
 
-        init(_ clip:Clip, speculative:Bool) {
+        init(_ clip:Clip, speculative:Bool, warmPlayerItem:Bool = true) {
             self.speculative = speculative
             let priority:TaskPriority = speculative ? .utility : .userInitiated
             let lookup = Task<Page?,Never>(priority:priority) {
@@ -28,13 +28,20 @@ final class ShortCache {
                 try Task.checkCancellation()
                 return try await MediaSource.resolve(clip,audio:false,alternate:false,page:lookup)
             }
-            if speculative {
-                warm = Task(priority:.utility) { [weak self,source] in
-                    guard let media = try? await source.value, !Task.isCancelled, let self else { return }
-                    let asset = self.prepared(media)
-                    guard (try? await asset.load(.isPlayable)) == true,!Task.isCancelled,!self.activated else { return }
-                    self.item = self.makeItem(asset)
-                }
+            if speculative && warmPlayerItem {
+                preparePlayerItemIfNeeded()
+            }
+        }
+        var needsPlayerItemWarm:Bool {
+            speculative && !activated && item == nil && warm == nil
+        }
+        func preparePlayerItemIfNeeded() {
+            guard needsPlayerItemWarm else { return }
+            warm = Task(priority:.utility) { [weak self,source] in
+                guard let media = try? await source.value, !Task.isCancelled, let self else { return }
+                let asset = self.prepared(media)
+                guard (try? await asset.load(.isPlayable)) == true,!Task.isCancelled,!self.activated else { return }
+                self.item = self.makeItem(asset)
             }
         }
         private func prepared(_ media:MediaSource) -> AVURLAsset {
@@ -103,14 +110,24 @@ final class ShortCache {
     }
 
     func warmNeighbors() {
-        guard enabled,!ProcessInfo.processInfo.isLowPowerModeEnabled,work == nil,
-              adjacent.contains(where:{ entries[$0.id] == nil }) else { return }
-        work = Task(priority:.utility) { [weak self,adjacent] in
+        let depth = ResourcePolicy.shared.shortsPrefetchCount
+        guard enabled, depth > 0, work == nil else { return }
+        let targets = Array(adjacent.prefix(depth))
+        let needsWork = targets.enumerated().contains { offset, clip in
+            guard let existing = entries[clip.id] else { return true }
+            return offset == 0 && existing.needsPlayerItemWarm
+        }
+        guard needsWork else { return }
+        work = Task(priority:.utility) { [weak self,targets] in
             do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
             guard let self,!Task.isCancelled else { return }
-            for clip in adjacent {
-                guard self.entries[clip.id] == nil else { continue }
-                self.entries[clip.id] = Entry(clip,speculative:true)
+            let liveDepth = ResourcePolicy.shared.shortsPrefetchCount
+            for (offset, clip) in targets.prefix(liveDepth).enumerated() {
+                if let existing = self.entries[clip.id] {
+                    if offset == 0 { existing.preparePlayerItemIfNeeded() }
+                    continue
+                }
+                self.entries[clip.id] = Entry(clip,speculative:true,warmPlayerItem:offset == 0)
             }
             self.work = nil
         }

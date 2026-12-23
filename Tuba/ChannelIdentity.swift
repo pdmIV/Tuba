@@ -81,7 +81,7 @@ final class ChannelDirectory {
         }
         guard !TubaApp.testing, !requested.contains(id) else { return }
         if !account.connected {
-            guard allowPublic, records[id]?.count == nil, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+            guard allowPublic, records[id]?.count == nil, ResourcePolicy.shared.allowSpeculativeMedia,
                   id.range(of:"^UC[A-Za-z0-9_-]{22}$",options:.regularExpression) != nil else { return }
             // Avoid fetching a channel page for each thumbnail during a fast scroll.
             do {
@@ -129,7 +129,7 @@ struct ChannelIdentity:View {
         let count = info?.count ?? clip.creator?.count
         let size:CGFloat = compact ? 26 : 38
         HStack(spacing:compact ? 7 : 10) {
-            CachedArtwork(url:photo) {
+            CachedArtwork(url:photo,size:.avatar) {
                 Circle().fill(.secondary.opacity(0.2)).overlay {
                     Text(String(clip.channel.prefix(1)).uppercased()).font(.caption.bold())
                 }

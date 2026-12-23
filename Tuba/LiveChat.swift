@@ -52,7 +52,29 @@ struct LiveChatInitialPage: Sendable {
 }
 
 enum LiveChatError: LocalizedError, Sendable {
-    case unavailable, noInitialData, missingContinuation, invalidResponse, http(Int), rejected(Int,String), network
+    case unavailable, noInitialData, missingContinuation, invalidResponse, http(Int), rejected(Int,String), rateLimited(retryAfter:Int?,message:String?), network
+
+    var statusCode:Int? {
+        switch self {
+        case .http(let status),.rejected(let status,_): status
+        case .rateLimited: 429
+        default: nil
+        }
+    }
+
+    var isTerminal:Bool {
+        switch self {
+        case .unavailable,.http(401),.http(403),.rejected(401,_),.rejected(403,_): true
+        default: false
+        }
+    }
+
+    var shouldFallbackToInitialPage:Bool {
+        switch self {
+        case .http(400),.rejected(400,_),.missingContinuation,.noInitialData: true
+        default: false
+        }
+    }
 
     var errorDescription:String? {
         switch self {
@@ -60,6 +82,9 @@ enum LiveChatError: LocalizedError, Sendable {
         case .invalidResponse: "Tuba couldn’t read the live chat feed."
         case .http(let status): "YouTube declined the live chat request (HTTP \(status))."
         case .rejected(let status,let message): "YouTube declined the live chat request (HTTP \(status): \(message))."
+        case .rateLimited(_,let message):
+            if let message,!message.isEmpty { "YouTube declined the live chat request (HTTP 429: \(message))." }
+            else { "YouTube declined the live chat request (HTTP 429)." }
         case .network: "Couldn’t refresh live chat. Check your connection."
         }
     }
@@ -72,8 +97,18 @@ enum LiveChatError: LocalizedError, Sendable {
         case .invalidResponse: "bad-resp"
         case .http(let status): "http-\(status)"
         case .rejected(let status,_): "http-\(status)"
+        case .rateLimited: "http-429"
         case .network: "net"
         }
+    }
+
+    func retryDelaySeconds(attempt:Int) -> Int {
+        let exponent = min(3,max(0,attempt - 1))
+        if case .rateLimited(let retryAfter,_) = self {
+            if let retryAfter { return max(2,min(60,retryAfter)) }
+            return min(30,5 * (1 << exponent))
+        }
+        return min(15,3 * (1 << exponent))
     }
 }
 
@@ -320,12 +355,32 @@ enum LiveChatParser {
 
 struct LiveChatState: Sendable {
     static let limit = 250
+    static let seenLimit = 5_000
     private(set) var messages:[LiveChatMessage] = []
     private var seen = Set<String>()
+    private var seenOrder:[String] = []
+    private var seenHead = 0
 
     mutating func reset() {
         messages = []
         seen = []
+        seenOrder = []
+        seenHead = 0
+    }
+
+    private mutating func recordSeen(_ id:String) -> Bool {
+        guard seen.insert(id).inserted else { return false }
+        seenOrder.append(id)
+        if seen.count > Self.seenLimit {
+            let evicted = seenOrder[seenHead]
+            seenHead += 1
+            seen.remove(evicted)
+            if seenHead >= Self.seenLimit / 2 {
+                seenOrder.removeFirst(seenHead)
+                seenHead = 0
+            }
+        }
+        return true
     }
 
     mutating func apply(_ batch:LiveChatBatch) {
@@ -335,7 +390,7 @@ struct LiveChatState: Sendable {
                     || (!$0.authorID.isEmpty && batch.deletedAuthorIDs.contains($0.authorID))
             }
         }
-        for message in batch.messages where seen.insert(message.id).inserted {
+        for message in batch.messages where recordSeen(message.id) {
             messages.append(message)
         }
         if messages.count > Self.limit {
@@ -365,6 +420,22 @@ enum LiveChatClient {
         case "zh-hant": "zh-TW"
         default: code.isEmpty ? "en" : code
         }
+    }
+
+    static func retryAfterSeconds(from response:URLResponse) -> Int? {
+        guard let raw = (response as? HTTPURLResponse)?.value(forHTTPHeaderField:"Retry-After")?
+            .trimmingCharacters(in:.whitespacesAndNewlines),
+              let seconds = Int(raw),seconds >= 0 else { return nil }
+        return seconds
+    }
+
+    private static func httpError(status:Int,data:Data,response:URLResponse) -> LiveChatError {
+        let message = errorMessage(from:data)
+        if status == 429 {
+            return .rateLimited(retryAfter:retryAfterSeconds(from:response),message:message)
+        }
+        if let message { return .rejected(status,message) }
+        return .http(status)
     }
 
     static func errorMessage(from data:Data) -> String? {
@@ -538,7 +609,7 @@ enum LiveChatClient {
         }
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw LiveChatError.http(status) }
+        guard status == 200 else { throw httpError(status:status,data:data,response:response) }
         guard data.count <= 8_000_000 else { throw LiveChatError.invalidResponse }
         return try parseInitialPage(html:String(decoding:data,as:UTF8.self))
     }
@@ -576,10 +647,7 @@ enum LiveChatClient {
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
-            if let message = errorMessage(from:data) {
-                throw LiveChatError.rejected(status,message)
-            }
-            throw LiveChatError.http(status)
+            throw httpError(status:status,data:data,response:response)
         }
         guard data.count <= 8_000_000 else { throw LiveChatError.invalidResponse }
         return try parseInitialPage(html:String(decoding:data,as:UTF8.self))
@@ -679,10 +747,7 @@ enum LiveChatClient {
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
-            if let message = errorMessage(from:data) {
-                throw LiveChatError.rejected(status,message)
-            }
-            throw LiveChatError.http(status)
+            throw httpError(status:status,data:data,response:response)
         }
         return try LiveChatParser.parse(data)
     }
@@ -934,12 +999,15 @@ final class LiveChatFeed {
                 let batch:LiveChatBatch
                 if useHTMLPolling {
                     let page:LiveChatInitialPage
-                    if let updated = try? await LiveChatClient.fetchContinuationPage(
-                        continuation:continuation,
-                        videoID:clip.id
-                    ) {
-                        page = updated
-                    } else {
+                    do {
+                        page = try await LiveChatClient.fetchContinuationPage(
+                            continuation:continuation,
+                            videoID:clip.id
+                        )
+                    } catch is CancellationError {
+                        return
+                    } catch let contError as LiveChatError where contError.shouldFallbackToInitialPage {
+                        diagnostics.append("cont:\(contError.shortCode)")
                         page = try await LiveChatClient.fetchInitialPage(videoID:clip.id)
                     }
                     guard !Task.isCancelled,self.generation == token else { return }
@@ -990,15 +1058,18 @@ final class LiveChatFeed {
                     ended = true
                     return
                 }
-                let isBadRequest:Bool
-                switch error {
-                case .http(400),.rejected(400,_): isBadRequest = true
-                default: isBadRequest = false
+                if error.isTerminal {
+                    let baseMessage = error.errorDescription ?? "Live chat unavailable."
+                    problem = diagnostics.isEmpty ? baseMessage : "\(baseMessage) [\(diagnostics.joined(separator:", "))]"
+                    return
                 }
+                var activeError = error
+                let isBadRequest = error.statusCode == 400
                 // On HTTP 400 from InnerTube JSON POST, switch seamlessly to YouTube's
                 // popout HTML continuation endpoint (which never requires InnerTube API context).
                 if isBadRequest,!useHTMLPolling {
                     useHTMLPolling = true
+                    var allowFreshRetry = true
                     do {
                         let page = try await LiveChatClient.fetchContinuationPage(
                             continuation:continuation,
@@ -1018,11 +1089,21 @@ final class LiveChatFeed {
                         }
                     } catch is CancellationError {
                         return
+                    } catch let contError as LiveChatError {
+                        diagnostics.append("cont:\(contError.shortCode)")
+                        if contError.isTerminal {
+                            let baseMessage = contError.errorDescription ?? "Live chat unavailable."
+                            problem = "\(baseMessage) [\(diagnostics.joined(separator:", "))]"
+                            return
+                        }
+                        if !contError.shouldFallbackToInitialPage {
+                            activeError = contError
+                            allowFreshRetry = false
+                        }
                     } catch {
-                        let code = (error as? LiveChatError)?.shortCode ?? "err"
-                        diagnostics.append("cont:\(code)")
+                        diagnostics.append("cont:err")
                     }
-                    if !refreshedSession {
+                    if allowFreshRetry,!refreshedSession {
                         refreshedSession = true
                         do {
                             let fresh = try await LiveChatClient.fetchInitialPage(videoID:clip.id)
@@ -1047,10 +1128,10 @@ final class LiveChatFeed {
                     }
                 }
                 failures += 1
-                let baseMessage = error.errorDescription ?? "Live chat unavailable."
+                let baseMessage = activeError.errorDescription ?? "Live chat unavailable."
                 problem = diagnostics.isEmpty ? baseMessage : "\(baseMessage) [\(diagnostics.joined(separator:", "))]"
                 if failures >= 3 { return }
-                do { try await Task.sleep(for:.seconds(min(10,failures * 3))) } catch { return }
+                do { try await Task.sleep(for:.seconds(activeError.retryDelaySeconds(attempt:failures))) } catch { return }
             } catch {
                 guard self.generation == token else { return }
                 failures += 1

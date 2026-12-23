@@ -48,7 +48,7 @@ struct ChannelHeader: View {
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             if let banner {
-                CachedArtwork(url:banner,mode:.fit) { Color.clear.aspectRatio(6,contentMode:.fit) }
+                CachedArtwork(url:banner,size:.banner,mode:.fit) { Color.clear.aspectRatio(6,contentMode:.fit) }
                     .frame(minWidth:0,maxWidth:.infinity).clipShape(.rect(cornerRadius:14))
                     .accessibilityHidden(true)
             }

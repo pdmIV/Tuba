@@ -380,4 +380,60 @@ final class LiveChatTests: XCTestCase {
         XCTAssertEqual(batch.nextToken,"c2")
         XCTAssertEqual(batch.clickTrackingParams,"ctp-2")
     }
+
+    func testStateDeduplicationIsBoundedFIFO() {
+        var state = LiveChatState()
+        let overflow = LiveChatState.seenLimit + 10
+        let batch = (0..<overflow).map {
+            LiveChatMessage(id:"id-\($0)",author:"User",text:"msg \($0)")
+        }
+        state.apply(LiveChatBatch(messages:batch))
+        XCTAssertEqual(state.messages.count,LiveChatState.limit)
+
+        // Most recent IDs are still deduplicated.
+        state.apply(LiveChatBatch(messages:[
+            LiveChatMessage(id:"id-\(overflow - 1)",author:"User",text:"dup")
+        ]))
+        XCTAssertEqual(state.messages.last?.text,"msg \(overflow - 1)")
+
+        // Evicted oldest ID is accepted again once outside the FIFO window.
+        state.apply(LiveChatBatch(messages:[
+            LiveChatMessage(id:"id-0",author:"User",text:"replayed")
+        ]))
+        XCTAssertEqual(state.messages.last?.id,"id-0")
+    }
+
+    func testErrorRecoveryClassificationAndRetryAfter() async {
+        XCTAssertTrue(LiveChatError.http(401).isTerminal)
+        XCTAssertTrue(LiveChatError.http(403).isTerminal)
+        XCTAssertTrue(LiveChatError.rejected(403,"Forbidden").isTerminal)
+        XCTAssertFalse(LiveChatError.http(500).isTerminal)
+        XCTAssertFalse(LiveChatError.rateLimited(retryAfter:nil,message:nil).isTerminal)
+
+        XCTAssertTrue(LiveChatError.http(400).shouldFallbackToInitialPage)
+        XCTAssertTrue(LiveChatError.missingContinuation.shouldFallbackToInitialPage)
+        XCTAssertTrue(LiveChatError.noInitialData.shouldFallbackToInitialPage)
+        XCTAssertFalse(LiveChatError.http(429).shouldFallbackToInitialPage)
+        XCTAssertFalse(LiveChatError.http(503).shouldFallbackToInitialPage)
+        XCTAssertFalse(LiveChatError.network.shouldFallbackToInitialPage)
+
+        do {
+            _ = try await LiveChatClient.fetchContinuationPage(continuation:"c1",videoID:"abcdefghijk") { request in
+                let response = HTTPURLResponse(
+                    url:request.url!,
+                    statusCode:429,
+                    httpVersion:nil,
+                    headerFields:["Retry-After":"12"]
+                )!
+                return (Data(),response)
+            }
+            XCTFail("Expected rateLimited error")
+        } catch let error as LiveChatError {
+            XCTAssertEqual(error.statusCode,429)
+            XCTAssertEqual(error.shortCode,"http-429")
+            XCTAssertEqual(error.retryDelaySeconds(attempt:1),12)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }

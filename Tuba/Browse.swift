@@ -235,7 +235,8 @@ struct Browsing: View {
     private var history:WatchIndex { WatchIndex(library.data,imported:account.importedIDs) }
     private var usesRatingFilter:Bool { feed == .home || feed == .shorts || channelHeader?.tab == .recommended }
     private var previewTarget:Clip? {
-        guard allowPreviews,scrollIdle,scenePhase == .active,p.current == nil,!busy,!TubaApp.testing else { return nil }
+        guard allowPreviews,scrollIdle,scenePhase == .active,p.current == nil,!busy,!TubaApp.testing,
+              ResourcePolicy.shared.allowSpeculativeMedia else { return nil }
         return visible.first { onScreen.contains($0.id) && !$0.short && $0.live != true && Clip.valid($0.id) }
     }
     var visible:[Clip] {
