@@ -33,21 +33,39 @@ final class YouTubeHomeSession {
 
     func page(profile: UUID, channel: String?, after token: String?) async throws -> Page {
         guard identifier == profile else { throw CancellationError() }
-        let browser: HomeBrowser
-        if let reader, token != nil {
-            browser = reader
-        } else {
-            reader?.view.stopLoading()
-            browser = HomeBrowser(id: profile, interactive: false)
-            reader = browser
-            browser.openHome()
-        }
         let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
-        let data = try await browser.homeData(channel: expected, after: token)
-        guard identifier == profile, reader === browser else { throw CancellationError() }
-        return try await Task.detached(priority: .userInitiated) {
-            try InnerTubeHome.parse(data, previous: token)
-        }.value
+        var lastError: Error?
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            guard identifier == profile else { throw CancellationError() }
+            let browser: HomeBrowser
+            if attempt == 0, token != nil, let reader, reader.id == profile, reader.isReusable {
+                browser = reader
+            } else {
+                reader?.stop()
+                browser = HomeBrowser(id: profile, interactive: false)
+                reader = browser
+                browser.openHome()
+            }
+            do {
+                let data = try await browser.homeData(channel: expected, after: token)
+                guard identifier == profile, reader === browser else { throw CancellationError() }
+                return try await Task.detached(priority: .userInitiated) {
+                    try InnerTubeHome.parse(data, previous: token)
+                }.value
+            } catch {
+                try Task.checkCancellation()
+                guard identifier == profile else { throw CancellationError() }
+                lastError = error
+                if reader === browser {
+                    browser.stop()
+                    reader = nil
+                }
+                guard attempt == 0, InnerTubeHome.shouldRetry(error) else { throw error }
+                try await Task.sleep(for: .milliseconds(350))
+            }
+        }
+        throw lastError ?? CatalogError.incompatible
     }
 }
 
@@ -61,6 +79,12 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var verifying = false
     @ObservationIgnored private var manualLoads = [ObjectIdentifier: URL]()
     @ObservationIgnored private var reloadedURLs = [ObjectIdentifier: Set<URL>]()
+    @ObservationIgnored private var provisionalFailure: Error?
+    @ObservationIgnored private var processTerminated = false
+
+    var isReusable: Bool {
+        !processTerminated && provisionalFailure == nil && view.url?.path == "/"
+    }
 
     init(id: UUID = UUID(), interactive: Bool = true) {
         self.id = id
@@ -84,11 +108,13 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     func openHome() {
         closePopup()
         navigationError = nil
+        provisionalFailure = nil
+        processTerminated = false
         let url = URL(string: "https://www.youtube.com/")!
         let key = ObjectIdentifier(view)
         reloadedURLs[key] = nil
         manualLoads[key] = url
-        view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12))
+        view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
     }
 
     func closePopup() {
@@ -194,19 +220,27 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if interactive && webView === (popup ?? view) && (error as NSError).code != NSURLErrorCancelled && navigationError == nil {
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
+        if !interactive && webView === view {
+            provisionalFailure = error
+        } else if interactive && webView === (popup ?? view) && navigationError == nil {
             navigationError = "The sign-in page couldn’t load. Check your connection and retry."
         }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if interactive && webView === (popup ?? view) && (error as NSError).code != NSURLErrorCancelled && navigationError == nil {
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
+        if !interactive && webView === view {
+            provisionalFailure = error
+        } else if interactive && webView === (popup ?? view) && navigationError == nil {
             navigationError = "The sign-in page couldn’t load. Check your connection and retry."
         }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if interactive && webView === (popup ?? view) {
+        if !interactive && webView === view {
+            processTerminated = true
+        } else if interactive && webView === (popup ?? view) {
             navigationError = "The sign-in page stopped. Reload it to resume verification."
         }
     }
@@ -221,57 +255,156 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     // YouTube embeds its initial InnerTube response in the signed-in Home page.
-    // Only return feed data, never the web client's configuration or credentials.
+    // Auth headers (SAPISIDHASH) are computed strictly inside WebKit so cookies
+    // never leave the browser. Only return feed data, never credentials or config.
     private static let readHome = """
     if (!['https://www.youtube.com','https://m.youtube.com'].includes(location.origin)
         || location.pathname !== '/') return 'wrong-page';
     const cfg = window.ytcfg;
     if (!cfg?.get || cfg.get('LOGGED_IN') === undefined) return 'pending';
-    if (cfg.get('LOGGED_IN') !== true) return 'signed-out';
+    if (cfg.get('LOGGED_IN') !== true) return document.readyState === 'complete' ? 'signed-out' : 'pending';
     const channel = cfg.get('CHANNEL_ID');
     if (expected && channel && expected !== channel) return 'wrong-account';
+    const hasFeed = (payload) => Boolean(
+        payload && (payload.contents || payload.onResponseReceivedActions
+            || payload.onResponseReceivedEndpoints || payload.continuationContents)
+    );
+    const getCookie = (name) => {
+        const prefix = name + '=';
+        for (const part of document.cookie.split(';')) {
+            const item = part.trim();
+            if (item.startsWith(prefix)) {
+                try { return decodeURIComponent(item.slice(prefix.length)); }
+                catch { return item.slice(prefix.length); }
+            }
+        }
+        return '';
+    };
+    const makeAuth = async (origin) => {
+        const sapisid = getCookie('SAPISID') || getCookie('__Secure-3PAPISID') || getCookie('__Secure-1PAPISID');
+        if (!sapisid || !crypto?.subtle) return null;
+        const ts = Math.floor(Date.now() / 1000);
+        const sign = async (value) => {
+            const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${ts} ${value} ${origin}`));
+            const hex = Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+            return `${ts}_${hex}`;
+        };
+        const parts = [`SAPISIDHASH ${await sign(sapisid)}`];
+        const s1 = getCookie('__Secure-1PAPISID');
+        if (s1) parts.push(`SAPISID1PHASH ${await sign(s1)}`);
+        const s3 = getCookie('__Secure-3PAPISID');
+        if (s3) parts.push(`SAPISID3PHASH ${await sign(s3)}`);
+        return parts.join(' ');
+    };
     let data = window.ytInitialData;
-    if (!cursor && !data && document.readyState === 'loading') return 'pending';
-    if (cursor || !data) {
+    if (!cursor && !hasFeed(data) && document.readyState !== 'complete') return 'pending';
+    if (cursor || !hasFeed(data)) {
         const context = cfg.get('INNERTUBE_CONTEXT');
         if (!context?.client) return 'pending';
+        const headers = { 'Content-Type': 'application/json', 'X-Origin': location.origin };
+        const clientName = cfg.get('INNERTUBE_CONTEXT_CLIENT_NAME');
+        if (clientName !== undefined && clientName !== null && clientName !== '') {
+            headers['X-YouTube-Client-Name'] = String(clientName);
+        }
+        const clientVersion = cfg.get('INNERTUBE_CLIENT_VERSION') || context.client.clientVersion;
+        if (clientVersion) headers['X-YouTube-Client-Version'] = String(clientVersion);
+        const visitor = cfg.get('VISITOR_DATA') || context.client.visitorData;
+        if (visitor) headers['X-Goog-Visitor-Id'] = String(visitor);
+        const authUser = cfg.get('SESSION_INDEX');
+        headers['X-Goog-AuthUser'] = (authUser !== undefined && authUser !== null && authUser !== '') ? String(authUser) : '0';
+        const delegated = cfg.get('DELEGATED_SESSION_ID');
+        if (delegated) headers['X-Goog-PageId'] = String(delegated);
+        const auth = await makeAuth(location.origin);
+        if (auth) headers['Authorization'] = auth;
+        const apiKey = cfg.get('INNERTUBE_API_KEY');
+        const path = apiKey
+            ? '/youtubei/v1/browse?prettyPrint=false&key=' + encodeURIComponent(String(apiKey))
+            : '/youtubei/v1/browse?prettyPrint=false';
         const body = cursor ? {context, continuation: cursor} : {context, browseId: 'FEwhat_to_watch'};
-        const response = await fetch('/youtubei/v1/browse?prettyPrint=false', {
-            method: 'POST', credentials: 'same-origin', redirect: 'error',
-            headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
-            signal: AbortSignal.timeout(8000)
-        });
+        let response;
+        try {
+            response = await fetch(path, {
+                method: 'POST', credentials: 'same-origin', redirect: 'error',
+                headers, body: JSON.stringify(body),
+                signal: AbortSignal.timeout(10000)
+            });
+        } catch {
+            return 'retryable';
+        }
+        if (response.status === 401 || response.status === 403) return 'signed-out';
+        if (response.status === 429 || response.status >= 500) return 'retryable';
         if (!response.ok) return 'unavailable';
-        data = await response.json();
-        if (data?.responseContext?.mainAppWebResponseContext?.loggedOut !== false) return 'signed-out';
+        try { data = await response.json(); } catch { return 'retryable'; }
+        if (data?.error) return 'unavailable';
+        if (data?.responseContext?.mainAppWebResponseContext?.loggedOut === true) return 'signed-out';
+        if (!hasFeed(data)) return 'unavailable';
     }
     if (!data || data.responseContext?.mainAppWebResponseContext?.loggedOut === true) return 'signed-out';
+    if (!hasFeed(data)) return document.readyState === 'complete' ? 'unavailable' : 'pending';
     return JSON.stringify({contents:data.contents, onResponseReceivedActions:data.onResponseReceivedActions,
         onResponseReceivedEndpoints:data.onResponseReceivedEndpoints, continuationContents:data.continuationContents,
         responseContext:{mainAppWebResponseContext:{loggedOut:data.responseContext?.mainAppWebResponseContext?.loggedOut}}});
     """
 
     func homeData(channel: String?, after token: String?) async throws -> Data {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(16))
+        var signedOutCount = 0
+        var wrongPageCount = 0
+        var transientErrors = 0
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
+            if processTerminated {
+                throw URLError(.networkConnectionLost)
+            }
+            if let failure = provisionalFailure {
+                throw failure
+            }
             if view.url?.path == "/" && (!view.isLoading || view.estimatedProgress >= 0.5) {
-                let value: String = try await withCheckedThrowingContinuation { continuation in
-                    view.callAsyncJavaScript(Self.readHome, arguments: ["cursor": token ?? "", "expected": channel ?? ""],
-                                             in: nil, in: .page) { result in
-                        continuation.resume(with: result.map { $0 as? String ?? "unavailable" })
+                let value: String
+                do {
+                    value = try await withCheckedThrowingContinuation { continuation in
+                        view.callAsyncJavaScript(Self.readHome, arguments: ["cursor": token ?? "", "expected": channel ?? ""],
+                                                 in: nil, in: .page) { result in
+                            continuation.resume(with: result.map { $0 as? String ?? "unavailable" })
+                        }
                     }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    transientErrors += 1
+                    if transientErrors >= 3 { throw error }
+                    try await Task.sleep(for: .milliseconds(250))
+                    continue
                 }
+                transientErrors = 0
                 switch value {
-                case "pending": break
-                case "wrong-account": throw HomeConnectionError.wrongAccount
-                case "signed-out", "wrong-page": throw HomeConnectionError.signIn
-                case "": throw CatalogError.incompatible
-                case "unavailable": throw CatalogError.incompatible
-                default: return Data(value.utf8)
+                case "pending", "retryable":
+                    signedOutCount = 0
+                    wrongPageCount = 0
+                case "wrong-account":
+                    throw HomeConnectionError.wrongAccount
+                case "signed-out":
+                    wrongPageCount = 0
+                    if !view.isLoading {
+                        signedOutCount += 1
+                        if signedOutCount >= 3 { throw HomeConnectionError.signIn }
+                    }
+                case "wrong-page":
+                    signedOutCount = 0
+                    if !view.isLoading {
+                        wrongPageCount += 1
+                        if wrongPageCount >= 3 { throw HomeConnectionError.signIn }
+                    }
+                case "", "unavailable":
+                    throw CatalogError.incompatible
+                default:
+                    return Data(value.utf8)
                 }
-            } else if view.url != nil && !view.isLoading { throw HomeConnectionError.signIn }
-            try await Task.sleep(for: .milliseconds(180))
+            } else if view.url != nil && !view.isLoading {
+                wrongPageCount += 1
+                if wrongPageCount >= 3 { throw HomeConnectionError.signIn }
+            }
+            try await Task.sleep(for: .milliseconds(200))
         }
         throw URLError(.timedOut)
     }

@@ -674,6 +674,145 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(channel.creator?.photo?.lastPathComponent,"avatar")
     }
 
+    func testCollaboratorChannelsParsing() throws {
+        // 1. Classic ownerText runs (both with " and " and adjacent without separator)
+        let runsJSON = #"""
+        {"videoRenderer":{
+          "videoId":"aaaaaaaaaaa",
+          "title":{"simpleText":"Collab video"},
+          "ownerText":{"runs":[
+            {"text":"Alpha","navigationEndpoint":{"browseEndpoint":{"browseId":"UC1111111111111111111111"}}},
+            {"text":" and "},
+            {"text":"Beta","navigationEndpoint":{"browseEndpoint":{"browseId":"UC2222222222222222222222"}}}
+          ]}
+        }}
+        """#
+        let runsClip = try XCTUnwrap(FeedParser.parse(Data(runsJSON.utf8)).clips.first)
+        XCTAssertEqual(runsClip.channel,"Alpha")
+        XCTAssertEqual(runsClip.channelID,"UC1111111111111111111111")
+        XCTAssertEqual(runsClip.channels.map(\.name),["Alpha","Beta"])
+        XCTAssertEqual(runsClip.channels.map(\.id),["UC1111111111111111111111","UC2222222222222222222222"])
+
+        let adjacentJSON = #"""
+        {"videoRenderer":{
+          "videoId":"bbbbbbbbbbb",
+          "title":{"simpleText":"Adjacent collab"},
+          "ownerText":{"runs":[
+            {"text":"First","navigationEndpoint":{"browseEndpoint":{"browseId":"UC1111111111111111111111"}}},
+            {"text":"Second","navigationEndpoint":{"browseEndpoint":{"browseId":"UC2222222222222222222222"}}}
+          ]}
+        }}
+        """#
+        let adjacentClip = try XCTUnwrap(FeedParser.parse(Data(adjacentJSON.utf8)).clips.first)
+        XCTAssertEqual(adjacentClip.channels.map(\.name),["First","Second"])
+
+        // 2. Modern lockupViewModel with showDialogCommand -> listItemViewModel
+        let dialogJSON = #"""
+        {"lockupViewModel":{
+          "contentId":"ccccccccccc",
+          "metadata":{"lockupMetadataViewModel":{
+            "title":{"content":"Dialog collab"},
+            "metadata":{"contentMetadataViewModel":{"metadataRows":[
+              {"metadataParts":[{"text":{
+                "content":"Creator A and Creator B",
+                "commandRuns":[{"onTap":{"innertubeCommand":{"showDialogCommand":{
+                  "panelLoadingStrategy":{"inlineContent":{"dialogViewModel":{
+                    "customContent":{"listViewModel":{"listItems":[
+                      {"listItemViewModel":{
+                        "title":{"content":"Creator A"},
+                        "subtitle":{"content":"120K subscribers"},
+                        "leadingImage":{"sources":[{"url":"https://yt3.ggpht.com/a"}]},
+                        "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{"browseEndpoint":{"browseId":"UCaaaaaaaaaaaaaaaaaaaaaa"}}}}}
+                      }},
+                      {"listItemViewModel":{
+                        "title":{"content":"Creator B"},
+                        "subtitle":{"content":"45K subscribers"},
+                        "leadingImage":{"sources":[{"url":"https://yt3.ggpht.com/b"}]},
+                        "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{"browseEndpoint":{"browseId":"UCbbbbbbbbbbbbbbbbbbbbbb"}}}}}
+                      }}
+                    ]}}
+                  }}}
+                }}}}]
+              }}]},
+              {"metadataParts":[{"text":{"content":"99K views"}},{"text":{"content":"2 days ago"}}]}
+            ]}}
+          }}
+        }}
+        """#
+        let dialogClip = try XCTUnwrap(FeedParser.parse(Data(dialogJSON.utf8)).clips.first)
+        XCTAssertEqual(dialogClip.channel,"Creator A")
+        XCTAssertEqual(dialogClip.channels.map(\.name),["Creator A","Creator B"])
+        XCTAssertEqual(dialogClip.channels.map(\.id),["UCaaaaaaaaaaaaaaaaaaaaaa","UCbbbbbbbbbbbbbbbbbbbbbb"])
+        XCTAssertEqual(dialogClip.channels[0].creator?.count,"120K subscribers")
+        XCTAssertEqual(dialogClip.channels[1].creator?.photo?.lastPathComponent,"b")
+
+        // 3. Watch page videoOwnerRenderer with showDialogCommand
+        let ownerJSON = #"""
+        {"videoOwnerRenderer":{
+          "title":{"simpleText":"Creator A and Creator B"},
+          "navigationEndpoint":{"showDialogCommand":{"panelLoadingStrategy":{"inlineContent":{"dialogViewModel":{
+            "customContent":{"listViewModel":{"listItems":[
+              {"listItemViewModel":{
+                "title":{"content":"Creator A"},
+                "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{"browseEndpoint":{"browseId":"UCaaaaaaaaaaaaaaaaaaaaaa"}}}}}
+              }},
+              {"listItemViewModel":{
+                "title":{"content":"Creator B"},
+                "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{"browseEndpoint":{"browseId":"UCbbbbbbbbbbbbbbbbbbbbbb"}}}}}
+              }}
+            ]}}
+          }}}}}
+        }}
+        """#
+        let ownerPage = try FeedParser.parse(Data(ownerJSON.utf8))
+        XCTAssertEqual(ownerPage.owner,"Creator A")
+        XCTAssertEqual(ownerPage.ownerID,"UCaaaaaaaaaaaaaaaaaaaaaa")
+        XCTAssertEqual(ownerPage.collaborators.map(\.name),["Creator B"])
+
+        // 4. avatarStackViewModel with compound label vs "and N others"
+        let stackJSON = #"""
+        {"lockupViewModel":{
+          "contentId":"ddddddddddd",
+          "metadata":{"lockupMetadataViewModel":{
+            "title":{"content":"Stack collab"},
+            "metadata":{"contentMetadataViewModel":{"metadataRows":[
+              {"metadataParts":[{"avatarStack":{"avatarStackViewModel":{
+                "avatars":[
+                  {"avatarViewModel":{"image":{"sources":[{"url":"https://yt3.ggpht.com/x"}]}}},
+                  {"avatarViewModel":{"image":{"sources":[{"url":"https://yt3.ggpht.com/y"}]}}}
+                ],
+                "text":{"content":"One and Two"}
+              }}}]}
+            ]}}
+          }}
+        }}
+        """#
+        let stackClip = try XCTUnwrap(FeedParser.parse(Data(stackJSON.utf8)).clips.first)
+        XCTAssertEqual(stackClip.channel,"One")
+        XCTAssertEqual(stackClip.channels.map(\.name),["One","Two"])
+        XCTAssertEqual(stackClip.channels.map(\.id),["",""])
+        XCTAssertEqual(FeedParser.splitCollaboratorNames("Alpha and 2 others"),[])
+
+        // 5. Single channel named "Hall and Oates" is never split
+        let singleJSON = #"""
+        {"videoRenderer":{
+          "videoId":"eeeeeeeeeee",
+          "title":{"simpleText":"Live song"},
+          "ownerText":{"runs":[{"text":"Hall and Oates","navigationEndpoint":{"browseEndpoint":{"browseId":"UC9999999999999999999999"}}}]}
+        }}
+        """#
+        let singleClip = try XCTUnwrap(FeedParser.parse(Data(singleJSON.utf8)).clips.first)
+        XCTAssertEqual(singleClip.channel,"Hall and Oates")
+        XCTAssertNil(singleClip.collaborators)
+        XCTAssertEqual(singleClip.channels.count,1)
+
+        // 6. Backwards-compatible decoding without collaborators key
+        let legacyData = Data(#"{"id":"abcDEF-123_","title":"Legacy","channel":"Solo","channelID":"UC1","length":"","detail":"","short":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(Clip.self,from:legacyData)
+        XCTAssertNil(decoded.collaborators)
+        XCTAssertEqual(decoded.channels.map(\.name),["Solo"])
+    }
+
     func testProgress() throws {
         let clip = Clip(id: "abcDEF-123_", title: "First")
         var data = LibraryData()

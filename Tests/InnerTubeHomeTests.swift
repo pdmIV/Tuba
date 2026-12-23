@@ -146,4 +146,35 @@ final class InnerTubeHomeTests: XCTestCase {
             XCTAssertEqual(attempts,1)
         }
     }
+
+    func testContinuationAcceptsOmittedLoggedOutWhenFeedPresent() throws {
+        let omittedWithClips = Data(#"""
+        {"responseContext":{"mainAppWebResponseContext":{}},
+         "onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[
+           {"videoRenderer":{"videoId":"aaaaaaaaaaa","title":{"simpleText":"Next video"}}}
+         ]}}]}
+        """#.utf8)
+        let page = try InnerTubeHome.parse(omittedWithClips,previous:"cursor-1")
+        XCTAssertEqual(page.clips.map(\.title),["Next video"])
+
+        let omittedEmpty = Data(#"{"responseContext":{"mainAppWebResponseContext":{}}}"#.utf8)
+        XCTAssertThrowsError(try InnerTubeHome.parse(omittedEmpty,previous:"cursor-1"))
+    }
+
+    func testRetryPolicyAndErrorCodes() {
+        XCTAssertFalse(InnerTubeHome.shouldRetry(CancellationError()))
+        XCTAssertFalse(InnerTubeHome.shouldRetry(HomeConnectionError.wrongAccount))
+        XCTAssertFalse(InnerTubeHome.shouldRetry(CatalogError.noResults))
+        XCTAssertTrue(InnerTubeHome.shouldRetry(HomeConnectionError.signIn))
+        XCTAssertTrue(InnerTubeHome.shouldRetry(CatalogError.incompatible))
+        XCTAssertTrue(InnerTubeHome.shouldRetry(CatalogError.restricted))
+        XCTAssertTrue(InnerTubeHome.shouldRetry(URLError(.timedOut)))
+
+        XCTAssertEqual(InnerTubeHome.errorCode(HomeConnectionError.wrongAccount),"wrong-account")
+        XCTAssertEqual(InnerTubeHome.errorCode(HomeConnectionError.signIn),"signed-out")
+        XCTAssertEqual(InnerTubeHome.errorCode(CatalogError.noResults),"empty")
+        XCTAssertEqual(InnerTubeHome.errorCode(CatalogError.restricted),"restricted")
+        XCTAssertEqual(InnerTubeHome.errorCode(CatalogError.incompatible),"bad-resp")
+        XCTAssertEqual(InnerTubeHome.errorCode(URLError(.timedOut)),"timeout")
+    }
 }

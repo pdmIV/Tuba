@@ -65,6 +65,7 @@ struct TubaApp: App {
                     player.historyModeChanged()
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    account.homeSession.stopReading()
                     Task { await ArtworkCache.shared.trim() }
                 }
                 .onChange(of:scene) { _,phase in
@@ -74,6 +75,7 @@ struct TubaApp: App {
                         account.scheduleHistoryRestore()
                         cloud.handleForeground()
                     } else {
+                        account.homeSession.stopReading()
                         player.endBoost()
                         player.savePosition()
                         player.library.flush()

@@ -161,16 +161,22 @@ struct WatchView: View {
     private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString + (p.isLive ? "-live" : "") }
 
     private func channel(_ clip:Clip) -> some View {
-        HStack(spacing:10) {
-            if clip.channelID.isEmpty { Text(clip.channel).font(.subheadline.bold()).lineLimit(2) }
-            else {
-                NavigationLink {
-                     ChannelView(owner:clip)
-                } label: {
-                    ChannelIdentity(clip:clip)
-                        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                ChannelButton(clip:clip).layoutPriority(1)
+        let channels = clip.channels
+        return VStack(alignment:.leading,spacing:8) {
+            ForEach(Array(channels.enumerated()),id:\.offset) { _,entry in
+                let target = channels.count > 1 ? entry.ownerClip : clip
+                HStack(spacing:10) {
+                    if target.channelID.isEmpty { Text(target.channel).font(.subheadline.bold()).lineLimit(2) }
+                    else {
+                        NavigationLink {
+                            ChannelView(owner:target)
+                        } label: {
+                            ChannelIdentity(clip:target)
+                                .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        ChannelButton(clip:target).id(target.channelID).layoutPriority(1)
+                    }
+                }
             }
         }
     }

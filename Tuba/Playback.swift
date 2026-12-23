@@ -342,6 +342,7 @@ final class Playback {
                     self?.current?.channel = result.owner
                     self?.current?.channelID = result.ownerID
                     if let creator = result.creator { self?.current?.creator = creator }
+                    self?.current?.collaborators = result.collaborators.isEmpty ? nil : result.collaborators
                 }
                 self?.related = result
                 if let active = self?.current,active.id == clip.id,active.musicTrack {

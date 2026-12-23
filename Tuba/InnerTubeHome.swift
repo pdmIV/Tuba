@@ -83,6 +83,35 @@ enum HomeMode: String, CaseIterable {
 // A continuation belongs to the exact signed-in web profile that returned it.
 // Never give it to Catalog's public browse transport.
 struct InnerTubeHome {
+    static func errorCode(_ error: Error) -> String {
+        if error is CancellationError { return "cancelled" }
+        if let home = error as? HomeConnectionError {
+            return home == .wrongAccount ? "wrong-account" : "signed-out"
+        }
+        if let catalog = error as? CatalogError {
+            switch catalog {
+            case .noResults: return "empty"
+            case .restricted: return "restricted"
+            case .incompatible: return "bad-resp"
+            }
+        }
+        if let url = error as? URLError {
+            return url.code == .timedOut ? "timeout" : "net-\(url.code.rawValue)"
+        }
+        return "web-err"
+    }
+
+    static func shouldRetry(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if let home = error as? HomeConnectionError {
+            return home == .signIn
+        }
+        if let catalog = error as? CatalogError {
+            return catalog != .noResults
+        }
+        return true
+    }
+
     static func parse(_ data: Data, previous: String?) throws -> Page {
         guard data.count <= 12_000_000,
               let root = try JSONSerialization.jsonObject(with: data) as? ObjectMap,
@@ -90,10 +119,16 @@ struct InnerTubeHome {
         let context = root["responseContext"] as? ObjectMap
         let web = context?["mainAppWebResponseContext"] as? ObjectMap
         if web?["loggedOut"] as? Bool == true { throw CatalogError.restricted }
-        if previous != nil && web?["loggedOut"] as? Bool != false { throw CatalogError.restricted }
         var page = try FeedParser.parse(data)
         page.clips.removeAll { $0.short || $0.musicTrack }
         if page.token == previous || page.token?.isEmpty == true { page.token = nil }
+        // Protobuf responses may omit loggedOut when false. Reject missing loggedOut
+        // on continuations only when the payload lacks authenticated feed content.
+        if previous != nil && web?["loggedOut"] as? Bool != false {
+            guard context != nil, !page.clips.isEmpty || page.token != nil else {
+                throw CatalogError.restricted
+            }
+        }
         return page
     }
 

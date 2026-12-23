@@ -107,7 +107,29 @@ struct ShortsPlayer: View {
                     HStack(alignment:.bottom,spacing:10) {
                         VStack(alignment:.leading,spacing:7) {
                             let current = p.current?.id == clip.id ? (p.current ?? clip) : clip
-                            if !current.channel.isEmpty {
+                            let channels = current.channels
+                            if channels.count > 1 {
+                                VStack(alignment:.leading,spacing:5) {
+                                    ForEach(Array(channels.prefix(2).enumerated()),id:\.offset) { _,entry in
+                                        let target = entry.ownerClip
+                                        HStack(spacing:8) {
+                                            if !target.channelID.isEmpty {
+                                                Button { channelClip = target } label: {
+                                                    ChannelIdentity(clip:target,compact:true).contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .accessibilityLabel("Open \(target.channel) channel")
+                                                ChannelButton(clip:target).id(target.channelID).controlSize(.small)
+                                            } else {
+                                                ChannelIdentity(clip:target,compact:true)
+                                            }
+                                        }
+                                    }
+                                    if channels.count > 2 {
+                                        Text("+\(channels.count - 2) more").font(.caption2).foregroundStyle(.white.opacity(0.85))
+                                    }
+                                }
+                            } else if !current.channel.isEmpty {
                                 if !current.channelID.isEmpty {
                                     Button { channelClip = current } label: {
                                         ChannelIdentity(clip:current).contentShape(Rectangle())
@@ -117,8 +139,8 @@ struct ShortsPlayer: View {
                                 } else {
                                     ChannelIdentity(clip:current)
                                 }
+                                if !current.channelID.isEmpty { ChannelButton(clip:current).id(current.channelID).controlSize(.small) }
                             }
-                            if !current.channelID.isEmpty { ChannelButton(clip:current).id(current.channelID).controlSize(.small) }
                             if !current.ageLabel.isEmpty { Text(current.ageLabel).font(.caption).foregroundStyle(.white.opacity(0.85)) }
                             Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(3)
                                 .accessibilityIdentifier("short-title")

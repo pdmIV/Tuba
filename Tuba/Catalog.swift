@@ -21,6 +21,16 @@ enum RelativeDateLabel {
     }
 }
 
+struct ChannelReference: Identifiable, Hashable, Codable, Sendable {
+    let id: String
+    let name: String
+    var creator: ChannelInfo? = nil
+
+    var ownerClip: Clip {
+        Clip(id: "", title: name, channel: name, channelID: id, creator: creator)
+    }
+}
+
 struct Clip: Identifiable, Hashable, Codable, Sendable {
     let id: String
     var title: String
@@ -31,10 +41,36 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     var short = false
     var published: Date?
     var creator:ChannelInfo?
+    var collaborators:[ChannelReference]? = nil
     var live:Bool?
     var category:String?
     var views:Int?
     var likes:Int?
+
+    var channels:[ChannelReference] {
+        var list:[ChannelReference] = []
+        var seenIDs = Set<String>()
+        var seenNames = Set<String>()
+        func append(_ ref:ChannelReference) {
+            let trimmed = ref.name.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let key = trimmed.lowercased()
+            if !ref.id.isEmpty {
+                guard seenIDs.insert(ref.id).inserted else { return }
+                seenNames.insert(key)
+            } else {
+                guard seenNames.insert(key).inserted else { return }
+            }
+            list.append(ChannelReference(id:ref.id,name:trimmed,creator:ref.creator))
+        }
+        if !channel.isEmpty {
+            append(ChannelReference(id:channelID,name:channel,creator:creator))
+        }
+        for extra in collaborators ?? [] {
+            append(extra)
+        }
+        return list
+    }
     static func publication(_ raw:String) -> Date? {
         let value = raw.count == 10 ? raw + "T00:00:00Z" : raw
         return try? Date.ISO8601FormatStyle().parse(value)
@@ -143,6 +179,7 @@ struct Page: Sendable {
     var owner = ""
     var ownerID = ""
     var creator:ChannelInfo?
+    var collaborators:[ChannelReference] = []
     var clips: [Clip] = []
     var token: String?
     var endpoint:String?
@@ -214,6 +251,109 @@ enum FeedParser {
         guard let d = value as? ObjectMap else { return "" }
         if let s = (d["simpleText"] ?? d["content"]) as? String { return s }
         return (d["runs"] as? [ObjectMap])?.compactMap { $0["text"] as? String }.joined() ?? ""
+    }
+
+    static func splitCollaboratorNames(_ raw: String) -> [String] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let lowered = trimmed.lowercased()
+        if lowered.range(of: #"\s+and\s+(\d+\s+)?others?$"#, options: .regularExpression) != nil {
+            return []
+        }
+        let normalized = trimmed
+            .replacingOccurrences(of: ", and ", with: "\n")
+            .replacingOccurrences(of: " and ", with: "\n")
+            .replacingOccurrences(of: ", ", with: "\n")
+        let names = normalized.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return names.count >= 2 ? names : []
+    }
+
+    static func parseChannels(
+        from sources: [Any?],
+        fallbackName: String = "",
+        fallbackID: String = "",
+        fallbackCreator: ChannelInfo? = nil
+    ) -> [ChannelReference] {
+        var dialogChannels: [ChannelReference] = []
+        var runChannels: [ChannelReference] = []
+        var stackChannels: [ChannelReference] = []
+        var seenDialog = Set<String>()
+        var seenRuns = Set<String>()
+
+        for source in sources {
+            guard let source else { continue }
+
+            // 1. Collaborator dialog: showDialogCommand -> dialogViewModel -> listViewModel -> listItems
+            if dialogChannels.count < 2,
+               let dialog = first("showDialogCommand", in: source) as? ObjectMap,
+               let list = first("listViewModel", in: dialog) as? ObjectMap,
+               let items = list["listItems"] as? [ObjectMap] {
+                var parsed: [ChannelReference] = []
+                var ids = Set<String>()
+                for entry in items {
+                    guard let item = entry["listItemViewModel"] as? ObjectMap else { continue }
+                    let name = text(item["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let id = (first("browseId", in: item["rendererContext"]) ?? first("browseId", in: item)) as? String ?? ""
+                    guard !name.isEmpty, id.hasPrefix("UC"), ids.insert(id).inserted else { continue }
+                    var creator = ChannelInfo.parse(item["leadingImage"])
+                    let subtitle = text(item["subtitle"])
+                    if creator.count == nil && subtitle.lowercased().contains("subscriber") {
+                        creator.count = subtitle
+                    }
+                    let info = (creator.photo != nil || creator.count != nil) ? creator : nil
+                    parsed.append(ChannelReference(id: id, name: name, creator: info))
+                }
+                if parsed.count >= 2 {
+                    for ref in parsed where seenDialog.insert(ref.id).inserted {
+                        dialogChannels.append(ref)
+                    }
+                }
+            }
+
+            // 2. Classic runs with multiple channel browseEndpoints (with or without " and " separator)
+            if runChannels.count < 2,
+               let map = source as? ObjectMap,
+               let runs = map["runs"] as? [ObjectMap] {
+                var parsed: [ChannelReference] = []
+                var ids = Set<String>()
+                for run in runs {
+                    let name = (run["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let id = (first("browseId", in: run["navigationEndpoint"]) ?? first("browseId", in: run["rendererContext"])) as? String ?? ""
+                    guard !name.isEmpty, id.hasPrefix("UC"), ids.insert(id).inserted else { continue }
+                    parsed.append(ChannelReference(id: id, name: name))
+                }
+                if parsed.count >= 2 {
+                    for ref in parsed where seenRuns.insert(ref.id).inserted {
+                        runChannels.append(ref)
+                    }
+                }
+            }
+
+            // 3. avatarStackViewModel with multiple avatars and a compound label
+            if stackChannels.count < 2,
+               let stack = first("avatarStackViewModel", in: source) as? ObjectMap,
+               let avatars = stack["avatars"] as? [ObjectMap],
+               avatars.count >= 2 {
+                let names = splitCollaboratorNames(text(stack["text"]))
+                if names.count >= 2 {
+                    stackChannels = names.enumerated().map { index, name in
+                        let creator = index < avatars.count ? ChannelInfo.parse(avatars[index]) : nil
+                        let info = creator.flatMap { ($0.photo != nil || $0.count != nil) ? $0 : nil }
+                        return ChannelReference(id: "", name: name, creator: info)
+                    }
+                }
+            }
+        }
+
+        if dialogChannels.count >= 2 { return dialogChannels }
+        if runChannels.count >= 2 { return runChannels }
+        if stackChannels.count >= 2 { return stackChannels }
+
+        let name = fallbackName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return [] }
+        return [ChannelReference(id: fallbackID.hasPrefix("UC") ? fallbackID : "", name: name, creator: fallbackCreator)]
     }
 
     static func first(_ key: String, in value: Any?) -> Any? {
@@ -319,9 +459,26 @@ enum FeedParser {
                 }
                 guard let d = item as? ObjectMap else { continue }
                 if let v = d["videoOwnerRenderer"] as? ObjectMap {
-                    result.owner = text(v["title"])
-                    result.creator = ChannelInfo.parse(v)
-                    result.ownerID = first("browseId", in:v) as? String ?? ""
+                    let ownerCreator = ChannelInfo.parse(v)
+                    let ownerName = text(v["title"] ?? v["attributedTitle"])
+                    let ownerID = first("browseId", in: v) as? String ?? ""
+                    let channels = parseChannels(
+                        from: [v["title"], v["attributedTitle"], v],
+                        fallbackName: ownerName,
+                        fallbackID: ownerID,
+                        fallbackCreator: ownerCreator
+                    )
+                    if let primary = channels.first {
+                        result.owner = primary.name
+                        result.ownerID = primary.id.isEmpty ? (ownerID.hasPrefix("UC") ? ownerID : "") : primary.id
+                        result.creator = primary.creator ?? ownerCreator
+                        result.collaborators = Array(channels.dropFirst())
+                    } else {
+                        result.owner = ownerName
+                        result.ownerID = ownerID
+                        result.creator = ownerCreator
+                        result.collaborators = []
+                    }
                     continue
                 }
                 if let v = d["chapterRenderer"] as? ObjectMap, let ms = v["timeRangeStartMillis"] as? Int,
@@ -397,12 +554,28 @@ enum FeedParser {
                     let meta = (first("lockupMetadataViewModel", in: v) ?? v["metadata"]) as? ObjectMap
                     let rows = first("metadataRows", in: meta) as? [ObjectMap] ?? []
                     let lines = rows.map { row in
-                        (row["metadataParts"] as? [ObjectMap] ?? []).map { text($0["text"]) }.joined(separator: " · ")
+                        (row["metadataParts"] as? [ObjectMap] ?? []).map { part in
+                            let value = part["text"] ?? (part["avatarStack"] as? ObjectMap).flatMap { first("text", in: $0) }
+                            return text(value)
+                        }.filter { !$0.isEmpty }.joined(separator: " · ")
                     }
                     let by = v["ownerText"] ?? v["shortBylineText"] ?? v["longBylineText"]
                     let owner = text(by)
-                    let channel = owner.isEmpty ? (lines.first ?? "") : owner
+                    let rawChannel = owner.isEmpty ? (lines.first ?? "") : owner
                     let browse = first("browseId", in: by ?? meta) as? String ?? ""
+                    let avatar = v["channelThumbnailSupportedRenderers"] ?? v["channelThumbnail"] ?? first("avatarViewModel",in:meta)
+                    let defaultCreator = avatar.map { ChannelInfo.parse($0) }
+                    let parsedChannels = parseChannels(
+                        from: [by, meta?["metadata"], meta?["image"], v["avatarStack"]],
+                        fallbackName: rawChannel,
+                        fallbackID: browse,
+                        fallbackCreator: defaultCreator
+                    )
+                    let primary = parsedChannels.first
+                    let channel = primary?.name ?? rawChannel
+                    let resolvedBrowse = (primary?.id.hasPrefix("UC") == true ? primary?.id : nil) ?? (browse.hasPrefix("UC") ? browse : "")
+                    let creator = primary?.creator ?? defaultCreator
+                    let collaborators = parsedChannels.count > 1 ? Array(parsedChannels.dropFirst()) : nil
                     let title = text(v["title"] ?? v["headline"] ?? meta?["title"] ?? first("primaryText", in: v))
                     guard !title.isEmpty else { continue outer }
                     let badge = (first("thumbnailBadgeViewModel", in: v) ?? first("thumbnailOverlayBadgeViewModel",in:v)) as? ObjectMap
@@ -420,12 +593,10 @@ enum FeedParser {
                     if !detail.contains("ago"),let age = (lines + views).first(where:{ $0.contains("ago") }) {
                         detail = [detail,age].filter { !$0.isEmpty }.joined(separator:" · ")
                     }
-                    let avatar = v["channelThumbnailSupportedRenderers"] ?? v["channelThumbnail"] ?? first("avatarViewModel",in:meta)
-                    let creator = avatar.map { ChannelInfo.parse($0) }
                     seen.insert(id)
                     result.clips.append(Clip(id: id, title: title, channel: channel,
-                        channelID: browse.hasPrefix("UC") ? browse : "", length:length,detail:detail,
-                        short:short && !live,creator:creator,live:live ? true : nil))
+                        channelID: resolvedBrowse, length:length,detail:detail,
+                        short:short && !live,creator:creator,collaborators:collaborators,live:live ? true : nil))
                     continue outer
                 }
                 let isComments = comments || (d["targetId"] as? String)?.contains("comment") == true

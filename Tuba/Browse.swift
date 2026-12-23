@@ -129,7 +129,23 @@ struct VideoCard: View {
                             .multilineTextAlignment(.leading).lineLimit(2)
                     }
                     if !clip.channel.isEmpty {
-                        if !clip.channelID.isEmpty {
+                        let channels = clip.channels
+                        if channels.count > 1 {
+                            VStack(alignment:.leading,spacing:3) {
+                                ForEach(Array(channels.prefix(2).enumerated()),id:\.offset) { _,entry in
+                                    if !entry.id.isEmpty {
+                                        NavigationLink {
+                                            ChannelView(owner:entry.ownerClip)
+                                        } label: { ChannelIdentity(clip:entry.ownerClip,compact:true) }
+                                    } else {
+                                        Text(entry.name).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
+                                if channels.count > 2 {
+                                    Text("+\(channels.count - 2) more").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        } else if !clip.channelID.isEmpty {
                             NavigationLink {
                                 ChannelView(owner:clip)
                             } label: { ChannelIdentity(clip:clip,compact:true) }
@@ -397,7 +413,6 @@ struct Browsing: View {
         .onDisappear {
             discoveryTask?.cancel()
             preview.stop()
-            if feed == .home { account.homeSession.stopReading() }
         }
         .onAppear { preview.show(previewTarget) }
         .task(id:key) {
@@ -639,6 +654,7 @@ struct Browsing: View {
 
         let requested = key
         if let mode = requested.homeMode, mode.usesYouTube, !more || window.youtubeHome {
+            var failureCode:String?
             if let profile = requested.homeProfile {
                 do {
                     let known = more ? Set(page.clips.map(\.id)) : []
@@ -661,12 +677,19 @@ struct Browsing: View {
                 } catch {
                     try Task.checkCancellation()
                     guard key == requested else { throw CancellationError() }
+                    failureCode = InnerTubeHome.errorCode(error)
                 }
             }
             // A web cursor cannot be used with the public catalog or the local channel pager.
             var local = try await fetchLocal(request,personal:personal,more:false,previousIDs:previousIDs)
-            let reason = requested.homeProfile == nil ? "Connect YouTube Home in Settings → Recommendations." :
-                "YouTube Home unavailable. Refresh to retry."
+            let reason:String
+            if requested.homeProfile == nil {
+                reason = "Connect YouTube Home in Settings → Recommendations."
+            } else if let failureCode {
+                reason = "YouTube Home unavailable [\(failureCode)]. Refresh to retry."
+            } else {
+                reason = "YouTube Home unavailable. Refresh to retry."
+            }
             local.notice = ["Using FlowNeuro. " + reason,local.notice].compactMap { $0 }.joined(separator:" ")
             return local
         }
@@ -806,7 +829,8 @@ struct Browsing: View {
         if let owner {
             let featured = request == .channelHome(owner.channelID)
             for index in result.clips.indices {
-                if !featured || result.clips[index].channelID == owner.channelID {
+                let isCollab = !(result.clips[index].collaborators ?? []).isEmpty
+                if !isCollab && (!featured || result.clips[index].channelID == owner.channelID) {
                     result.clips[index].channelID = owner.channelID
                     result.clips[index].channel = owner.channel
                     result.clips[index].creator = result.creator ?? owner.creator

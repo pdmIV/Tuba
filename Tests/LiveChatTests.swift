@@ -436,4 +436,88 @@ final class LiveChatTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testAutoScrollMetricsAndFollowState() {
+        let short = LiveChatScrollMetrics(contentOffsetY:-60,contentHeight:80,containerHeight:200,topInset:60,bottomInset:20)
+        XCTAssertEqual(short.distanceFromBottom,0,accuracy:0.01)
+
+        let bottom = LiveChatScrollMetrics(contentOffsetY:820,contentHeight:1000,containerHeight:200,topInset:60,bottomInset:20)
+        XCTAssertEqual(bottom.distanceFromBottom,0,accuracy:0.01)
+
+        var state = LiveChatFollowState()
+
+        // Zero container height waits for layout.
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:0,contentHeight:600,containerHeight:0,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.none)
+        XCTAssertFalse(state.didInitialScroll)
+
+        // Initial load jumps directly to the bottom.
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:0,contentHeight:900,containerHeight:300,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.jump)
+        XCTAssertTrue(state.followLatest)
+        XCTAssertTrue(state.didInitialScroll)
+
+        // Reach bottom, then incremental message arrives -> animates.
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:600,contentHeight:900,containerHeight:300,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.none)
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:600,contentHeight:948,containerHeight:300,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.animate)
+
+        // Container resize (e.g., rotation to landscape) snaps cleanly to keep bottom pinned.
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:648,contentHeight:948,containerHeight:240,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.jump)
+
+        // New batch arriving while user flicked slightly down at bottom does NOT cancel following.
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:708,contentHeight:948,containerHeight:240,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.none)
+        state.userScrollChanged(true)
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:708,contentHeight:1010,containerHeight:240,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.none)
+        XCTAssertTrue(state.followLatest)
+
+        // User drags upward past threshold -> pauses auto-scroll.
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:600,contentHeight:1010,containerHeight:240,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.none)
+        XCTAssertFalse(state.followLatest)
+        state.userScrollChanged(false)
+        XCTAssertFalse(state.followLatest)
+        XCTAssertEqual(state.actionForNewMessage(hasMessages:true),.none)
+
+        // Scrolling back near the bottom resumes auto-scroll.
+        XCTAssertEqual(state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:750,contentHeight:1010,containerHeight:240,topInset:0,bottomInset:0),
+            hasMessages:true
+        ),.none)
+        XCTAssertTrue(state.followLatest)
+        XCTAssertEqual(state.actionForNewMessage(hasMessages:true),.animate)
+
+        // Explicit jumpToLatest and reset restore initial behavior.
+        state.userScrollChanged(true)
+        _ = state.geometryChanged(
+            LiveChatScrollMetrics(contentOffsetY:400,contentHeight:1010,containerHeight:240,topInset:0,bottomInset:0),
+            hasMessages:true
+        )
+        XCTAssertFalse(state.followLatest)
+        state.jumpToLatest()
+        XCTAssertTrue(state.followLatest)
+        state.reset()
+        XCTAssertTrue(state.followLatest)
+        XCTAssertFalse(state.didInitialScroll)
+    }
 }

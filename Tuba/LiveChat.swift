@@ -1143,6 +1143,148 @@ final class LiveChatFeed {
     }
 }
 
+struct LiveChatScrollMetrics: Equatable, Sendable {
+    var contentOffsetY:Double
+    var contentHeight:Double
+    var containerHeight:Double
+    var topInset:Double
+    var bottomInset:Double
+
+    var distanceFromBottom:Double {
+        let maxOffsetY = max(-topInset,contentHeight + bottomInset - containerHeight)
+        return max(0,maxOffsetY - contentOffsetY)
+    }
+}
+
+struct LiveChatFollowState: Equatable, Sendable {
+    enum Action: Equatable, Sendable {
+        case none, jump, animate
+    }
+
+    static let bottomThreshold = 36.0
+    static let animatedJumpLimit = 180.0
+
+    private(set) var followLatest = true
+    private(set) var isUserScrolling = false
+    private(set) var didInitialScroll = false
+    private(set) var distanceFromBottom = 0.0
+    private var lastOffsetY:Double?
+    private var lastContentHeight = 0.0
+    private var lastContainerHeight = 0.0
+
+    mutating func userScrollChanged(_ active:Bool) {
+        isUserScrolling = active
+        if !active && distanceFromBottom <= Self.bottomThreshold {
+            followLatest = true
+        }
+    }
+
+    mutating func geometryChanged(_ metrics:LiveChatScrollMetrics,hasMessages:Bool) -> Action {
+        guard metrics.containerHeight > 0 else { return .none }
+        let distance = metrics.distanceFromBottom
+        let contentChanged = abs(metrics.contentHeight - lastContentHeight) > 0.5
+        let containerChanged = abs(metrics.containerHeight - lastContainerHeight) > 0.5
+        let movedUp = lastOffsetY.map { metrics.contentOffsetY < $0 - 0.5 } ?? false
+
+        lastOffsetY = metrics.contentOffsetY
+        lastContentHeight = metrics.contentHeight
+        lastContainerHeight = metrics.containerHeight
+        distanceFromBottom = distance
+
+        if distance <= Self.bottomThreshold {
+            followLatest = true
+        } else if isUserScrolling && movedUp {
+            followLatest = false
+        }
+
+        guard hasMessages,followLatest,!isUserScrolling,distance > 1 else { return .none }
+        guard contentChanged || containerChanged || !didInitialScroll else { return .none }
+
+        if !didInitialScroll || containerChanged || distance > Self.animatedJumpLimit {
+            didInitialScroll = true
+            return .jump
+        }
+        return .animate
+    }
+
+    mutating func actionForNewMessage(hasMessages:Bool) -> Action {
+        guard hasMessages,followLatest,!isUserScrolling else { return .none }
+        if !didInitialScroll {
+            didInitialScroll = true
+            return .jump
+        }
+        return .animate
+    }
+
+    mutating func jumpToLatest() {
+        followLatest = true
+        didInitialScroll = true
+    }
+
+    mutating func reset() {
+        followLatest = true
+        isUserScrolling = false
+        didInitialScroll = false
+        distanceFromBottom = 0
+        lastOffsetY = nil
+        lastContentHeight = 0
+        lastContainerHeight = 0
+    }
+}
+
+@MainActor @Observable
+private final class LiveChatScrollController {
+    @ObservationIgnored private var state = LiveChatFollowState()
+    private(set) var followingLatest = true
+
+    var isUserScrolling:Bool { state.isUserScrolling }
+
+    private func sync() {
+        if followingLatest != state.followLatest {
+            followingLatest = state.followLatest
+        }
+    }
+
+    func userScrollChanged(_ active:Bool) {
+        state.userScrollChanged(active)
+        sync()
+    }
+
+    func geometryChanged(_ metrics:LiveChatScrollMetrics,hasMessages:Bool) -> LiveChatFollowState.Action {
+        let action = state.geometryChanged(metrics,hasMessages:hasMessages)
+        sync()
+        return action
+    }
+
+    func actionForNewMessage(hasMessages:Bool) -> LiveChatFollowState.Action {
+        let action = state.actionForNewMessage(hasMessages:hasMessages)
+        sync()
+        return action
+    }
+
+    func jumpToLatest() {
+        state.jumpToLatest()
+        sync()
+    }
+
+    func reset() {
+        state.reset()
+        sync()
+    }
+}
+
+private extension LiveChatScrollMetrics {
+    init(_ geometry:ScrollGeometry) {
+        self.init(
+            contentOffsetY:Double(geometry.contentOffset.y),
+            contentHeight:Double(geometry.contentSize.height),
+            containerHeight:Double(geometry.containerSize.height),
+            topInset:Double(geometry.contentInsets.top),
+            bottomInset:Double(geometry.contentInsets.bottom)
+        )
+    }
+}
+
 struct LiveChatView: View {
     @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(\.dismiss) private var dismiss
@@ -1152,9 +1294,7 @@ struct LiveChatView: View {
     private let sharedFeed:LiveChatFeed?
     @State private var ownedFeed = LiveChatFeed()
     @State private var consumerID = UUID()
-    @State private var atBottom = true
-    @State private var isUserScrolling = false
-    @State private var didInitialScroll = false
+    @State private var scroll = LiveChatScrollController()
 
     init(clip:Clip,source:Page,feed:LiveChatFeed? = nil) {
         self.clip = clip
@@ -1163,6 +1303,19 @@ struct LiveChatView: View {
     }
 
     private var feed:LiveChatFeed { sharedFeed ?? ownedFeed }
+
+    private func scrollToBottom(_ proxy:ScrollViewProxy,action:LiveChatFollowState.Action) {
+        switch action {
+        case .none:
+            return
+        case .jump:
+            proxy.scrollTo("live-chat-bottom",anchor:.bottom)
+        case .animate:
+            withAnimation(.easeOut(duration:0.18)) {
+                proxy.scrollTo("live-chat-bottom",anchor:.bottom)
+            }
+        }
+    }
 
     var body:some View {
         @Bindable var feed = feed
@@ -1176,8 +1329,7 @@ struct LiveChatView: View {
                             }
                             .pickerStyle(.segmented)
                             .onChange(of:feed.mode) { _,_ in
-                                atBottom = true
-                                didInitialScroll = false
+                                scroll.reset()
                             }
                         }
                         if feed.chat.messages.isEmpty {
@@ -1215,34 +1367,33 @@ struct LiveChatView: View {
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets())
                             .id("live-chat-bottom")
-                            .onScrollVisibilityChange(threshold:0.1) { visible in
-                                if visible { atBottom = true }
-                                else if isUserScrolling { atBottom = false }
-                            }
                     }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
                 }
                 .oledList()
                 .onScrollPhaseChange { _,phase,_ in
-                    isUserScrolling = phase == .interacting || phase == .decelerating
+                    scroll.userScrollChanged(phase == .interacting || phase == .decelerating)
                 }
-                .task(id:feed.chat.messages.last?.id) {
-                    guard atBottom,feed.chat.messages.last != nil else { return }
-                    try? await Task.sleep(for:.milliseconds(16))
-                    guard !Task.isCancelled,atBottom else { return }
-                    if didInitialScroll {
-                        withAnimation(.easeOut(duration:0.18)) {
-                            proxy.scrollTo("live-chat-bottom",anchor:.bottom)
-                        }
-                    } else {
-                        proxy.scrollTo("live-chat-bottom",anchor:.bottom)
-                        didInitialScroll = true
+                .onScrollGeometryChange(for:LiveChatScrollMetrics.self) { geometry in
+                    LiveChatScrollMetrics(geometry)
+                } action: { _,metrics in
+                    let action = scroll.geometryChanged(metrics,hasMessages:!feed.chat.messages.isEmpty)
+                    guard action != .none else { return }
+                    Task { @MainActor in
+                        scrollToBottom(proxy,action:action)
                     }
                 }
+                .task(id:feed.chat.messages.last?.id) {
+                    let hasMessages = feed.chat.messages.last != nil
+                    guard hasMessages,scroll.followingLatest else { return }
+                    try? await Task.sleep(for:.milliseconds(16))
+                    guard !Task.isCancelled else { return }
+                    let action = scroll.actionForNewMessage(hasMessages:!feed.chat.messages.isEmpty)
+                    scrollToBottom(proxy,action:action)
+                }
                 .overlay(alignment:.bottom) {
-                    if !atBottom && !feed.chat.messages.isEmpty {
+                    if !scroll.followingLatest && !feed.chat.messages.isEmpty {
                         Button("Latest messages",systemImage:"arrow.down") {
-                            atBottom = true
-                            didInitialScroll = true
+                            scroll.jumpToLatest()
                             withAnimation(.easeOut(duration:0.2)) {
                                 proxy.scrollTo("live-chat-bottom",anchor:.bottom)
                             }
@@ -1274,8 +1425,7 @@ struct LiveChatView: View {
                 feed.setActive(phase == .active,consumer:consumerID,clip:clip,source:source)
             }
             .onChange(of:clip.id) { _,_ in
-                atBottom = true
-                didInitialScroll = false
+                scroll.reset()
                 feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
             }
             .onDisappear {
@@ -1296,9 +1446,21 @@ struct LiveChatOverlay: View {
     let hide:() -> Void
 
     @State private var consumerID = UUID()
-    @State private var atBottom = true
-    @State private var isUserScrolling = false
-    @State private var didInitialScroll = false
+    @State private var scroll = LiveChatScrollController()
+    @State private var scrollPosition = ScrollPosition(idType:String.self)
+
+    private func scrollToBottom(action:LiveChatFollowState.Action) {
+        switch action {
+        case .none:
+            return
+        case .jump:
+            scrollPosition.scrollTo(edge:.bottom)
+        case .animate:
+            withAnimation(.easeOut(duration:0.18)) {
+                scrollPosition.scrollTo(edge:.bottom)
+            }
+        }
+    }
 
     var body:some View {
         let panelWidth = min(300,max(210,maxWidth * 0.34))
@@ -1323,86 +1485,87 @@ struct LiveChatOverlay: View {
             .padding(.vertical,4)
             .background(.black.opacity(0.28))
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment:.leading,spacing:6) {
-                        if feed.chat.messages.isEmpty {
-                            if feed.loading {
-                                ProgressView().tint(.white).padding(.vertical,8)
-                                    .frame(maxWidth:.infinity)
-                            } else if let problem = feed.problem {
-                                VStack(alignment:.leading,spacing:4) {
-                                    Text(problem).font(.caption2).foregroundStyle(.white.opacity(0.85))
-                                    Button("Retry") { feed.retry() }
-                                        .font(.caption2.bold()).foregroundStyle(.white)
-                                }
-                            } else if feed.ended {
-                                Text("Live chat unavailable.")
-                                    .font(.caption2).foregroundStyle(.white.opacity(0.75))
-                            } else {
-                                Text("Waiting for messages…")
-                                    .font(.caption2).foregroundStyle(.white.opacity(0.75))
+            ScrollView {
+                // LiveChatState caps history at 250 lightweight text rows; a non-lazy stack
+                // keeps contentSize exact so bottom scrolling never stops short on height estimates.
+                VStack(alignment:.leading,spacing:6) {
+                    if feed.chat.messages.isEmpty {
+                        if feed.loading {
+                            ProgressView().tint(.white).padding(.vertical,8)
+                                .frame(maxWidth:.infinity)
+                        } else if let problem = feed.problem {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(problem).font(.caption2).foregroundStyle(.white.opacity(0.85))
+                                Button("Retry") { feed.retry() }
+                                    .font(.caption2.bold()).foregroundStyle(.white)
                             }
+                        } else if feed.ended {
+                            Text("Live chat unavailable.")
+                                .font(.caption2).foregroundStyle(.white.opacity(0.75))
                         } else {
-                            ForEach(feed.chat.messages) { message in
-                                LiveChatRow(message:message,overlay:true).id(message.id)
-                            }
-                            if let problem = feed.problem {
-                                HStack(spacing:6) {
-                                    Text(problem).font(.caption2).foregroundStyle(.white.opacity(0.8))
-                                        .lineLimit(2)
-                                    Spacer(minLength:0)
-                                    Button("Retry") { feed.retry() }
-                                        .font(.caption2.bold()).foregroundStyle(.white)
-                                }
-                            }
-                        }
-                        Color.clear.frame(height:1)
-                            .id("overlay-chat-bottom")
-                            .onScrollVisibilityChange(threshold:0.1) { visible in
-                                if visible { atBottom = true }
-                                else if isUserScrolling { atBottom = false }
-                            }
-                    }
-                    .padding(.horizontal,10)
-                    .padding(.vertical,6)
-                }
-                .scrollIndicators(.hidden)
-                .onScrollPhaseChange { _,phase,_ in
-                    isUserScrolling = phase == .interacting || phase == .decelerating
-                }
-                .task(id:feed.chat.messages.last?.id) {
-                    guard atBottom,feed.chat.messages.last != nil else { return }
-                    try? await Task.sleep(for:.milliseconds(16))
-                    guard !Task.isCancelled,atBottom else { return }
-                    if didInitialScroll {
-                        withAnimation(.easeOut(duration:0.18)) {
-                            proxy.scrollTo("overlay-chat-bottom",anchor:.bottom)
+                            Text("Waiting for messages…")
+                                .font(.caption2).foregroundStyle(.white.opacity(0.75))
                         }
                     } else {
-                        proxy.scrollTo("overlay-chat-bottom",anchor:.bottom)
-                        didInitialScroll = true
+                        ForEach(feed.chat.messages) { message in
+                            LiveChatRow(message:message,overlay:true).id(message.id)
+                        }
+                        if let problem = feed.problem {
+                            HStack(spacing:6) {
+                                Text(problem).font(.caption2).foregroundStyle(.white.opacity(0.8))
+                                    .lineLimit(2)
+                                Spacer(minLength:0)
+                                Button("Retry") { feed.retry() }
+                                    .font(.caption2.bold()).foregroundStyle(.white)
+                            }
+                        }
                     }
                 }
-                .overlay(alignment:.bottom) {
-                    if !atBottom && !feed.chat.messages.isEmpty {
-                        Button {
-                            atBottom = true
-                            didInitialScroll = true
-                            withAnimation(.easeOut(duration:0.2)) {
-                                proxy.scrollTo("overlay-chat-bottom",anchor:.bottom)
-                            }
-                        } label: {
-                            Label("Latest",systemImage:"arrow.down")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal,8)
-                                .padding(.vertical,4)
-                                .background(.black.opacity(0.72),in:Capsule())
-                                .foregroundStyle(.white)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .padding(.horizontal,10)
+                .padding(.vertical,6)
+            }
+            .scrollIndicators(.hidden)
+            .scrollPosition($scrollPosition)
+            .defaultScrollAnchor(.bottom,for:.initialOffset)
+            .defaultScrollAnchor(.bottom,for:.sizeChanges)
+            .onScrollPhaseChange { _,phase,_ in
+                scroll.userScrollChanged(phase == .interacting || phase == .decelerating)
+            }
+            .onScrollGeometryChange(for:LiveChatScrollMetrics.self) { geometry in
+                LiveChatScrollMetrics(geometry)
+            } action: { _,metrics in
+                let action = scroll.geometryChanged(metrics,hasMessages:!feed.chat.messages.isEmpty)
+                guard action != .none else { return }
+                Task { @MainActor in
+                    scrollToBottom(action:action)
+                }
+            }
+            .task(id:feed.chat.messages.last?.id) {
+                let hasMessages = feed.chat.messages.last != nil
+                guard hasMessages,scroll.followingLatest else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let action = scroll.actionForNewMessage(hasMessages:!feed.chat.messages.isEmpty)
+                scrollToBottom(action:action)
+            }
+            .overlay(alignment:.bottom) {
+                if !scroll.followingLatest && !feed.chat.messages.isEmpty {
+                    Button {
+                        scroll.jumpToLatest()
+                        withAnimation(.easeOut(duration:0.2)) {
+                            scrollPosition.scrollTo(edge:.bottom)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.bottom,6)
+                    } label: {
+                        Label("Latest",systemImage:"arrow.down")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal,8)
+                            .padding(.vertical,4)
+                            .background(.black.opacity(0.72),in:Capsule())
+                            .foregroundStyle(.white)
                     }
+                    .buttonStyle(.plain)
+                    .padding(.bottom,6)
                 }
             }
         }
@@ -1422,8 +1585,7 @@ struct LiveChatOverlay: View {
             feed.setActive(phase == .active,consumer:consumerID,clip:clip,source:source)
         }
         .onChange(of:clip.id) { _,_ in
-            atBottom = true
-            didInitialScroll = false
+            scroll.reset()
             feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
         }
         .onDisappear {
