@@ -74,7 +74,7 @@ final class HomePreview {
         }
     }
 
-    static func resolveStartOffset(previewTime:Double?,savedPosition:Double?) -> Double? {
+    nonisolated static func resolveStartOffset(previewTime:Double?,savedPosition:Double?) -> Double? {
         let preview = previewTime.flatMap { $0.isFinite && $0 >= 1 ? $0 : nil }
         let saved = savedPosition.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         switch (preview,saved) {
