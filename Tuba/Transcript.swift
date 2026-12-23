@@ -101,6 +101,7 @@ struct VideoTranscript: Sendable {
 
     static func loadFromPlayer(
         id:String,
+        language:String = PreferredLanguage.resolvedCode(),
         transport:@Sendable (URLRequest) async throws -> (Data,URLResponse) = CaptionCue.raw
     ) async throws -> Self {
         guard Clip.valid(id) else { throw TranscriptError.watchPage }
@@ -108,7 +109,7 @@ struct VideoTranscript: Sendable {
         let playerURL = URL(string:"https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!
         for client in playerClients {
             try Task.checkCancellation()
-            var info:[String:String] = ["clientName":client.name,"clientVersion":client.version,"hl":"en"]
+            var info:[String:String] = ["clientName":client.name,"clientVersion":client.version,"hl":language]
             if let deviceModel = client.deviceModel { info["deviceModel"] = deviceModel }
             var request = URLRequest(url:playerURL)
             request.httpMethod = "POST"
@@ -127,7 +128,7 @@ struct VideoTranscript: Sendable {
                 }
                 guard data.count <= 4_000_000,
                       let root = try? JSONSerialization.jsonObject(with:data) as? ObjectMap,
-                      let parsed = PublicMedia.parse(payload:root,id:id) else {
+                      let parsed = PublicMedia.parse(payload:root,id:id,language:language) else {
                     failure = .captionFormat
                     continue
                 }
@@ -178,6 +179,7 @@ struct VideoTranscript: Sendable {
     }
 
     static func load(id:String,page:Page,
+                     language:String = PreferredLanguage.resolvedCode(),
                      fetch:@Sendable (URLRequest) async throws -> [CaptionCue] = CaptionCue.download) async throws -> Self {
         guard Clip.valid(id),page.media.map({ $0.id == id && $0.status == "OK" && $0.live != true }) ?? (page.watchID == id),
               page.watchID == nil || page.watchID == id else { throw TranscriptError.watchPage }
@@ -188,7 +190,7 @@ struct VideoTranscript: Sendable {
             panel.setValue("application/json",forHTTPHeaderField:"Content-Type")
             panel.setValue("1",forHTTPHeaderField:"X-YouTube-Client-Name")
             panel.setValue(page.version,forHTTPHeaderField:"X-YouTube-Client-Version")
-            let client = ["clientName":"WEB","clientVersion":page.version,"hl":"en","visitorData":page.visitor]
+            let client = ["clientName":"WEB","clientVersion":page.version,"hl":language,"visitorData":page.visitor]
             panel.httpBody = try JSONSerialization.data(withJSONObject:["context":["client":client],"params":params] as ObjectMap)
             requests.insert(panel,at:min(1,requests.count))
         }

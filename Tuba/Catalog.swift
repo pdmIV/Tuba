@@ -133,6 +133,7 @@ struct Page: Sendable {
     var visitor = ""
     var commentsToken: String?
     var newestCommentsToken:String?
+    var liveChatToken:String?
     var discussion: [DiscussionItem] = []
     var banner:URL?
     var sections:[ChannelSection] = []
@@ -221,6 +222,9 @@ enum FeedParser {
                let params = endpoint["params"] as? String,!params.isEmpty {
                 result.transcriptParams = params
             }
+        }
+        if let watch = root as? ObjectMap {
+            result.liveChatToken = LiveChatParser.initialToken(in:watch)
         }
         var seen = Set<String>()
         var replyTokens = [String:String]()

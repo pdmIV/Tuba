@@ -377,12 +377,18 @@ struct Preferences: View {
                         }
                     }
                     Section {
+                        Picker("Preferred language",selection:$player.preferredLanguage) {
+                            ForEach(PreferredLanguage.options) { option in
+                                Text(PreferredLanguage.pickerLabel(for:option)).tag(option.code)
+                            }
+                        }
+                        .accessibilityIdentifier("settings-preferred-language")
                         Toggle("Autoplay related videos",isOn:$player.autoplay)
                         Toggle("Skip creator sponsorships",isOn:$player.skipSponsors)
                         LabeledContent("Promoted cards",value:"Filtered")
                         LabeledContent("Playback",value:"Native")
                     } header: { Text("Playback") } footer: {
-                        Text("Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback. Optional SponsorBlock sends a four-character hash prefix to sponsor.ajay.app. Pausing history disables lookups.")
+                        Text("Preferred language applies to video audio tracks, previews, captions and Transcript Insights when available. Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback. Optional SponsorBlock sends a four-character hash prefix to sponsor.ajay.app. Pausing history disables lookups.")
                     }
                     Section {
                         Toggle("Pause history and searches",isOn:$store.privateMode)

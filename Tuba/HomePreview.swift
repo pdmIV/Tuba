@@ -6,6 +6,7 @@ final class HomePreview {
     private(set) var active:String?
     private(set) var player:AVPlayer?
     @ObservationIgnored private var request:Task<Void,Never>?
+    @ObservationIgnored private var audioGroup:AVMediaSelectionGroup?
     @ObservationIgnored private var captions:AVMediaSelectionGroup?
     private(set) var cues:[CaptionCue] = []
     var muted = UserDefaults.standard.object(forKey:"muteHomePreviews") as? Bool ?? true {
@@ -32,20 +33,29 @@ final class HomePreview {
                     let item = AVPlayerItem(asset:asset)
                     item.preferredPeakBitRate = 900_000
                     item.preferredForwardBufferDuration = 3
-                    item.forwardPlaybackEndTime = CMTime(seconds:18,preferredTimescale:600)
                     let player = AVPlayer(playerItem:item)
                     player.allowsExternalPlayback = false
                     player.appliesMediaSelectionCriteriaAutomatically = false
+                    async let loadedAudio = try? asset.loadMediaSelectionGroup(for:.audible)
+                    async let loadedCaptions = try? asset.loadMediaSelectionGroup(for:.legible)
+                    if let audio = await loadedAudio,!audio.options.isEmpty {
+                        guard !Task.isCancelled else { return }
+                        self.audioGroup = audio
+                        if let option = PreferredLanguage.bestAudioOption(in:audio) {
+                            item.select(option,in:audio)
+                        }
+                    }
+                    guard !Task.isCancelled else { return }
                     self.player = player
                     self.applySound()
                     player.play()
-                    let group = try? await asset.loadMediaSelectionGroup(for:.legible)
+                    let group = await loadedCaptions
                     guard !Task.isCancelled,self.player === player else { return }
                     if let group,!group.options.isEmpty {
                         self.captions = group
                         self.applySound()
                     } else if let url = await page.value?.media?.captions {
-                        let cues = (try? await CaptionCue.load(url))?.filter { ($0.tStartMs ?? Int.max) <= 18_000 } ?? []
+                        let cues = (try? await CaptionCue.load(url)) ?? []
                         if !Task.isCancelled,self.player === player { self.cues = cues }
                     }
                 } onCancel: { page.cancel() }
@@ -60,14 +70,19 @@ final class HomePreview {
         player?.replaceCurrentItem(with:nil)
         player = nil
         active = nil
+        audioGroup = nil
         captions = nil
         cues = []
     }
 
     private func applySound() {
         player?.isMuted = muted
+        if let audioGroup,let option = PreferredLanguage.bestAudioOption(in:audioGroup) {
+            player?.currentItem?.select(option,in:audioGroup)
+        }
         if let captions {
-            player?.currentItem?.select(muted ? captions.defaultOption ?? captions.options.first : nil,in:captions)
+            let preferredCaption = PreferredLanguage.bestCaptionOption(in:captions)
+            player?.currentItem?.select(muted ? preferredCaption : nil,in:captions)
         }
     }
 }

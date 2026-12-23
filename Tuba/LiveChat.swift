@@ -1,0 +1,874 @@
+import Foundation
+import SwiftUI
+
+enum LiveChatBadge: String, Hashable, Sendable {
+    case owner = "Owner"
+    case moderator = "Mod"
+    case member = "Member"
+    case verified = "Verified"
+}
+
+enum LiveChatMode: String, CaseIterable, Hashable, Sendable {
+    case live = "Live chat"
+    case top = "Top chat"
+}
+
+struct LiveChatMessage: Identifiable, Hashable, Sendable {
+    enum Kind: Hashable, Sendable {
+        case message, superChat, superSticker, membership, gift
+    }
+
+    let id:String
+    let author:String
+    var authorID = ""
+    let text:String
+    var header = ""
+    var amount = ""
+    var timestamp:Date?
+    var badges:[LiveChatBadge] = []
+    var kind:Kind = .message
+}
+
+struct LiveChatBatch: Sendable {
+    var messages:[LiveChatMessage] = []
+    var deletedIDs:Set<String> = []
+    var deletedAuthorIDs:Set<String> = []
+    var nextToken:String?
+    var timeoutMs = 5_000
+    var modeTokens:[LiveChatMode:String] = [:]
+}
+
+enum LiveChatError: LocalizedError, Sendable {
+    case unavailable, invalidResponse, http(Int), network
+
+    var errorDescription:String? {
+        switch self {
+        case .unavailable: "Live chat isn’t available for this stream."
+        case .invalidResponse: "Tuba couldn’t read the live chat feed."
+        case .http(let status): "YouTube declined the live chat request (HTTP \(status))."
+        case .network: "Couldn’t refresh live chat. Check your connection."
+        }
+    }
+}
+
+enum LiveChatParser {
+    static let minimumPollMs = 2_000
+    static let maximumPollMs = 15_000
+    static let defaultPollMs = 5_000
+
+    static func clampTimeout(_ raw:Int?) -> Int {
+        max(minimumPollMs,min(raw ?? defaultPollMs,maximumPollMs))
+    }
+
+    static func initialToken(in root:ObjectMap) -> String? {
+        let candidate = (root["conversationBar"] as? ObjectMap)?["liveChatRenderer"] as? ObjectMap
+            ?? FeedParser.first("liveChatRenderer",in:root) as? ObjectMap
+        guard let renderer = candidate,renderer["isReplay"] as? Bool != true else { return nil }
+        let modes = modeTokens(in:renderer)
+        return modes[.live] ?? modes[.top] ?? continuation(in:renderer["continuations"])?.token
+    }
+
+    static func continuation(in list:Any?) -> (token:String,timeoutMs:Int)? {
+        guard let entries = list as? [ObjectMap] else { return nil }
+        for entry in entries {
+            for key in ["invalidationContinuationData","timedContinuationData","reloadContinuationData"] {
+                if let data = entry[key] as? ObjectMap,
+                   let token = data["continuation"] as? String,!token.isEmpty {
+                    let timeout = data["timeoutMs"] as? Int
+                    return (token,clampTimeout(timeout))
+                }
+            }
+        }
+        return nil
+    }
+
+    static func modeTokens(in renderer:Any?) -> [LiveChatMode:String] {
+        guard let renderer,
+              let menu = FeedParser.first("sortFilterSubMenuRenderer",in:renderer) as? ObjectMap,
+              let items = menu["subMenuItems"] as? [ObjectMap] else { return [:] }
+        var tokens:[LiveChatMode:String] = [:]
+        for item in items {
+            let title = FeedParser.text(item["title"]).trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            let token = (FeedParser.first("reloadContinuationData",in:item["continuation"]) as? ObjectMap)?["continuation"] as? String
+            guard let token,!token.isEmpty else { continue }
+            if title.contains("live chat") { tokens[.live] = token }
+            else if title.contains("top chat") { tokens[.top] = token }
+        }
+        return tokens
+    }
+
+    static func messageText(_ value:Any?) -> String {
+        if let string = value as? String { return string }
+        guard let map = value as? ObjectMap else { return "" }
+        if let simple = (map["simpleText"] ?? map["content"]) as? String { return simple }
+        guard let runs = map["runs"] as? [ObjectMap] else { return "" }
+        return runs.compactMap { run -> String? in
+            if let text = run["text"] as? String { return text }
+            if let emoji = run["emoji"] as? ObjectMap {
+                let isCustom = emoji["isCustomEmoji"] as? Bool == true
+                if !isCustom,let id = emoji["emojiId"] as? String,!id.isEmpty { return id }
+                if let shortcut = (emoji["shortcuts"] as? [String])?.first,!shortcut.isEmpty { return shortcut }
+                if let access = (emoji["accessibility"] as? ObjectMap)?["accessibilityData"] as? ObjectMap,
+                   let label = access["label"] as? String,!label.isEmpty { return ":\(label):" }
+                return emoji["emojiId"] as? String
+            }
+            return nil
+        }.joined()
+    }
+
+    static func parseBadges(_ value:Any?) -> [LiveChatBadge] {
+        guard let list = value as? [ObjectMap] else { return [] }
+        var result:[LiveChatBadge] = []
+        for entry in list {
+            guard let badge = entry["liveChatAuthorBadgeRenderer"] as? ObjectMap else { continue }
+            let icon = (badge["icon"] as? ObjectMap)?["iconType"] as? String ?? ""
+            let tooltip = (badge["tooltip"] as? String ?? "").lowercased()
+            let parsed:LiveChatBadge?
+            if icon == "OWNER" || tooltip.contains("owner") { parsed = .owner }
+            else if icon == "MODERATOR" || tooltip.contains("moderator") { parsed = .moderator }
+            else if icon == "VERIFIED" || tooltip.contains("verified") { parsed = .verified }
+            else if badge["customThumbnail"] != nil || tooltip.contains("member") { parsed = .member }
+            else { parsed = nil }
+            if let parsed,!result.contains(parsed) { result.append(parsed) }
+        }
+        return result
+    }
+
+    static func parseDate(_ raw:Any?) -> Date? {
+        let string = raw as? String ?? FeedParser.text(raw)
+        guard let usec = Double(string),usec.isFinite,usec > 0 else { return nil }
+        return Date(timeIntervalSince1970:usec / 1_000_000)
+    }
+
+    static func parse(_ data:Data) throws -> LiveChatBatch {
+        guard !data.isEmpty,data.count <= 4_000_000,
+              let root = try? JSONSerialization.jsonObject(with:data) as? ObjectMap else {
+            throw LiveChatError.invalidResponse
+        }
+        guard let contents = (root["continuationContents"] as? ObjectMap)?["liveChatContinuation"] as? ObjectMap else {
+            throw LiveChatError.unavailable
+        }
+        var batch = LiveChatBatch()
+        if let next = continuation(in:contents["continuations"]) {
+            batch.nextToken = next.token
+            batch.timeoutMs = next.timeoutMs
+        }
+        batch.modeTokens = modeTokens(in:contents["header"])
+
+        let actions = contents["actions"] as? [ObjectMap] ?? []
+        for action in actions {
+            if let deleted = action["markChatItemAsDeletedAction"] as? ObjectMap,
+               let id = deleted["targetItemId"] as? String,!id.isEmpty {
+                batch.deletedIDs.insert(id)
+                continue
+            }
+            if let deleted = action["markChatItemsByAuthorAsDeletedAction"] as? ObjectMap,
+               let authorID = deleted["externalChannelId"] as? String,!authorID.isEmpty {
+                batch.deletedAuthorIDs.insert(authorID)
+                continue
+            }
+            guard let item = (action["addChatItemAction"] as? ObjectMap)?["item"] as? ObjectMap else { continue }
+            if let message = parseItem(item) { batch.messages.append(message) }
+        }
+        return batch
+    }
+
+    private static func parseItem(_ item:ObjectMap) -> LiveChatMessage? {
+        if let row = item["liveChatTextMessageRenderer"] as? ObjectMap,
+           let id = row["id"] as? String,!id.isEmpty {
+            let text = messageText(row["message"]).trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            let author = FeedParser.text(row["authorName"])
+            return LiveChatMessage(
+                id:id,
+                author:author.isEmpty ? "YouTube" : author,
+                authorID:row["authorExternalChannelId"] as? String ?? "",
+                text:text,
+                timestamp:parseDate(row["timestampUsec"]),
+                badges:parseBadges(row["authorBadges"]),
+                kind:.message
+            )
+        }
+        if let row = item["liveChatPaidMessageRenderer"] as? ObjectMap,
+           let id = row["id"] as? String,!id.isEmpty {
+            let author = FeedParser.text(row["authorName"])
+            return LiveChatMessage(
+                id:id,
+                author:author.isEmpty ? "YouTube" : author,
+                authorID:row["authorExternalChannelId"] as? String ?? "",
+                text:messageText(row["message"]).trimmingCharacters(in:.whitespacesAndNewlines),
+                amount:FeedParser.text(row["purchaseAmountText"]),
+                timestamp:parseDate(row["timestampUsec"]),
+                badges:parseBadges(row["authorBadges"]),
+                kind:.superChat
+            )
+        }
+        if let row = item["liveChatPaidStickerRenderer"] as? ObjectMap,
+           let id = row["id"] as? String,!id.isEmpty {
+            let author = FeedParser.text(row["authorName"])
+            let label = ((row["sticker"] as? ObjectMap)?["accessibility"] as? ObjectMap)
+                .flatMap { ($0["accessibilityData"] as? ObjectMap)?["label"] as? String } ?? "Sticker"
+            return LiveChatMessage(
+                id:id,
+                author:author.isEmpty ? "YouTube" : author,
+                authorID:row["authorExternalChannelId"] as? String ?? "",
+                text:label,
+                amount:FeedParser.text(row["purchaseAmountText"]),
+                timestamp:parseDate(row["timestampUsec"]),
+                badges:parseBadges(row["authorBadges"]),
+                kind:.superSticker
+            )
+        }
+        if let row = item["liveChatMembershipItemRenderer"] as? ObjectMap,
+           let id = row["id"] as? String,!id.isEmpty {
+            let author = FeedParser.text(row["authorName"])
+            let header = [FeedParser.text(row["headerPrimaryText"]),FeedParser.text(row["headerSubtext"])]
+                .filter { !$0.isEmpty }.joined(separator:" · ")
+            return LiveChatMessage(
+                id:id,
+                author:author.isEmpty ? "YouTube" : author,
+                authorID:row["authorExternalChannelId"] as? String ?? "",
+                text:messageText(row["message"]).trimmingCharacters(in:.whitespacesAndNewlines),
+                header:header.isEmpty ? "New member" : header,
+                timestamp:parseDate(row["timestampUsec"]),
+                badges:parseBadges(row["authorBadges"]),
+                kind:.membership
+            )
+        }
+        if let row = item["liveChatSponsorshipsGiftPurchaseAnnouncementRenderer"] as? ObjectMap,
+           let id = row["id"] as? String,!id.isEmpty {
+            let headerRenderer = (row["header"] as? ObjectMap)?["liveChatSponsorshipsHeaderRenderer"] as? ObjectMap
+            let author = FeedParser.text(headerRenderer?["authorName"])
+            let header = FeedParser.text(headerRenderer?["primaryText"])
+            return LiveChatMessage(
+                id:id,
+                author:author.isEmpty ? "YouTube" : author,
+                authorID:row["authorExternalChannelId"] as? String ?? "",
+                text:"",
+                header:header.isEmpty ? "Gifted memberships" : header,
+                timestamp:parseDate(row["timestampUsec"]),
+                badges:parseBadges(headerRenderer?["authorBadges"]),
+                kind:.gift
+            )
+        }
+        return nil
+    }
+}
+
+struct LiveChatState: Sendable {
+    static let limit = 250
+    private(set) var messages:[LiveChatMessage] = []
+    private var seen = Set<String>()
+
+    mutating func reset() {
+        messages = []
+        seen = []
+    }
+
+    mutating func apply(_ batch:LiveChatBatch) {
+        if !batch.deletedIDs.isEmpty || !batch.deletedAuthorIDs.isEmpty {
+            messages.removeAll {
+                batch.deletedIDs.contains($0.id)
+                    || (!$0.authorID.isEmpty && batch.deletedAuthorIDs.contains($0.authorID))
+            }
+        }
+        for message in batch.messages where seen.insert(message.id).inserted {
+            messages.append(message)
+        }
+        if messages.count > Self.limit {
+            messages.removeFirst(messages.count - Self.limit)
+        }
+    }
+}
+
+enum LiveChatClient {
+    private static let session:URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 15
+        return URLSession(configuration:config)
+    }()
+
+    private static func raw(_ request:URLRequest) async throws -> (Data,URLResponse) {
+        let result = try await session.data(for:request)
+        try Task.checkCancellation()
+        return result
+    }
+
+    static func fetch(
+        continuation:String,
+        version:String,
+        visitor:String,
+        language:String = PreferredLanguage.resolvedCode(),
+        transport:@Sendable (URLRequest) async throws -> (Data,URLResponse) = raw
+    ) async throws -> LiveChatBatch {
+        guard !continuation.isEmpty,!version.isEmpty else { throw LiveChatError.unavailable }
+        var request = URLRequest(url:URL(string:"https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        request.setValue(Catalog.userAgent,forHTTPHeaderField:"User-Agent")
+        let client:[String:String] = [
+            "clientName":"WEB",
+            "clientVersion":version,
+            "hl":language,
+            "visitorData":visitor
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject:[
+            "context":["client":client],
+            "continuation":continuation
+        ] as ObjectMap)
+        let data:Data
+        let response:URLResponse
+        do {
+            (data,response) = try await transport(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw LiveChatError.network
+        }
+        try Task.checkCancellation()
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw LiveChatError.http(status) }
+        return try LiveChatParser.parse(data)
+    }
+}
+
+@MainActor @Observable
+final class LiveChatFeed {
+    private(set) var clipID:String?
+    private(set) var chat = LiveChatState()
+    var mode:LiveChatMode = .live {
+        didSet {
+            guard oldValue != mode,let token = modeTokens[mode] else { return }
+            chat.reset()
+            activeToken = token
+            ended = false
+            problem = nil
+            restartPolling()
+        }
+    }
+    private(set) var modeTokens:[LiveChatMode:String] = [:]
+    private(set) var loading = false
+    private(set) var ended = false
+    private(set) var problem:String?
+
+    @ObservationIgnored private var activeToken:String?
+    @ObservationIgnored private var version = ""
+    @ObservationIgnored private var visitor = ""
+    @ObservationIgnored private var currentClip:Clip?
+    @ObservationIgnored private var currentSource = Page()
+    @ObservationIgnored private var consumers = Set<UUID>()
+    @ObservationIgnored private var pollTask:Task<Void,Never>?
+    @ObservationIgnored private var generation = UUID()
+
+    func prepare(clip:Clip,source:Page) {
+        if clipID != clip.id {
+            stopPolling()
+            clipID = clip.id
+            chat.reset()
+            modeTokens = [:]
+            mode = .live
+            activeToken = nil
+            version = ""
+            visitor = ""
+            loading = false
+            ended = false
+            problem = nil
+        }
+        currentClip = clip
+        if source.liveChatToken != nil || currentSource.liveChatToken == nil {
+            currentSource = source
+        }
+    }
+
+    func setActive(_ active:Bool,consumer:UUID,clip:Clip,source:Page) {
+        if active {
+            let changedClip = clipID != clip.id
+            prepare(clip:clip,source:source)
+            let wasEmpty = consumers.isEmpty
+            consumers.insert(consumer)
+            if wasEmpty || changedClip || pollTask == nil {
+                startPolling()
+            }
+        } else {
+            consumers.remove(consumer)
+            if consumers.isEmpty {
+                stopPolling()
+            }
+        }
+    }
+
+    func updateSource(_ source:Page,for clipID:String) {
+        guard self.clipID == clipID else { return }
+        if source.liveChatToken != nil { currentSource = source }
+    }
+
+    func retry() {
+        problem = nil
+        ended = false
+        restartPolling()
+    }
+
+    private func restartPolling() {
+        stopPolling()
+        if !consumers.isEmpty { startPolling() }
+    }
+
+    private func stopPolling() {
+        generation = UUID()
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    private func startPolling() {
+        guard pollTask == nil,let clip = currentClip else { return }
+        let token = generation
+        let source = currentSource
+        pollTask = Task { [weak self] in
+            guard let self else { return }
+            await self.poll(clip:clip,source:source,generation:token)
+            if self.generation == token { self.pollTask = nil }
+        }
+    }
+
+    private func poll(clip:Clip,source:Page,generation token:UUID) async {
+        problem = nil
+        ended = false
+
+        if TubaApp.testing && !Clip.valid(clip.id) {
+            chat.apply(LiveChatBatch(messages:[
+                LiveChatMessage(id:"fixture-1",author:"Tuba",text:"Welcome to the live chat!",badges:[.owner])
+            ]))
+            return
+        }
+
+        if activeToken == nil || version.isEmpty {
+            loading = true
+            if let initial = source.liveChatToken,!source.version.isEmpty {
+                activeToken = initial
+                version = source.version
+                visitor = source.visitor
+            } else {
+                do {
+                    let page = try await Catalog.shared.page(.related(clip.id))
+                    guard !Task.isCancelled,self.generation == token else { return }
+                    guard let initial = page.liveChatToken,!page.version.isEmpty else {
+                        loading = false
+                        ended = true
+                        return
+                    }
+                    activeToken = initial
+                    version = page.version
+                    visitor = page.visitor
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard self.generation == token else { return }
+                    loading = false
+                    problem = "Live chat unavailable. Try opening YouTube."
+                    return
+                }
+            }
+            loading = false
+        }
+
+        var failures = 0
+        while !Task.isCancelled && self.generation == token {
+            guard let continuation = activeToken,!version.isEmpty else {
+                ended = true
+                return
+            }
+            do {
+                let batch = try await LiveChatClient.fetch(continuation:continuation,version:version,visitor:visitor)
+                guard !Task.isCancelled,self.generation == token else { return }
+                failures = 0
+                problem = nil
+                if !batch.modeTokens.isEmpty && modeTokens.isEmpty {
+                    modeTokens = batch.modeTokens
+                    if mode == .live,let liveToken = batch.modeTokens[.live],liveToken != continuation,chat.messages.isEmpty {
+                        activeToken = liveToken
+                        continue
+                    }
+                }
+                chat.apply(batch)
+                guard let next = batch.nextToken else {
+                    ended = true
+                    return
+                }
+                activeToken = next
+                try await Task.sleep(for:.milliseconds(batch.timeoutMs))
+            } catch is CancellationError {
+                return
+            } catch let error as LiveChatError {
+                guard self.generation == token else { return }
+                if case .unavailable = error {
+                    ended = true
+                    return
+                }
+                failures += 1
+                problem = error.errorDescription
+                if failures >= 3 { return }
+                do { try await Task.sleep(for:.seconds(min(10,failures * 3))) } catch { return }
+            } catch {
+                guard self.generation == token else { return }
+                failures += 1
+                problem = "Couldn’t refresh live chat. Check your connection."
+                if failures >= 3 { return }
+                do { try await Task.sleep(for:.seconds(min(10,failures * 3))) } catch { return }
+            }
+        }
+    }
+}
+
+struct LiveChatView: View {
+    @AppStorage("theme") private var rowTheme = "Dark"
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    let clip:Clip
+    let source:Page
+    private let sharedFeed:LiveChatFeed?
+    @State private var ownedFeed = LiveChatFeed()
+    @State private var consumerID = UUID()
+    @State private var atBottom = true
+
+    init(clip:Clip,source:Page,feed:LiveChatFeed? = nil) {
+        self.clip = clip
+        self.source = source
+        sharedFeed = feed
+    }
+
+    private var feed:LiveChatFeed { sharedFeed ?? ownedFeed }
+
+    var body:some View {
+        @Bindable var feed = feed
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List {
+                    Group {
+                        if feed.modeTokens.count > 1 {
+                            Picker("Chat mode",selection:$feed.mode) {
+                                ForEach(LiveChatMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of:feed.mode) { _,_ in atBottom = true }
+                        }
+                        if feed.chat.messages.isEmpty {
+                            if feed.loading {
+                                HStack { Spacer(); ProgressView("Loading live chat…"); Spacer() }
+                                    .padding(.vertical,12)
+                            } else if let problem = feed.problem {
+                                VStack(alignment:.leading,spacing:8) {
+                                    Text(problem).foregroundStyle(.secondary)
+                                    Button("Try again") { feed.retry() }
+                                }
+                            } else if feed.ended {
+                                Text("Live chat has ended or is turned off for this stream.")
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("Waiting for live chat messages…").foregroundStyle(.secondary)
+                            }
+                        } else {
+                            ForEach(feed.chat.messages) { message in
+                                LiveChatRow(message:message).id(message.id)
+                            }
+                            if let problem = feed.problem {
+                                HStack {
+                                    Text(problem).font(.footnote).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Retry") { feed.retry() }.font(.footnote.bold())
+                                }
+                            } else if feed.ended {
+                                Text("Live chat has ended.").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        Link("Open live chat in YouTube",destination:clip.link)
+                            .font(.footnote)
+                        Color.clear.frame(height:1)
+                            .listRowSeparator(.hidden)
+                            .id("live-chat-bottom")
+                            .onScrollVisibilityChange(threshold:0.1) { visible in
+                                atBottom = visible
+                            }
+                    }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                }
+                .oledList()
+                .onChange(of:feed.chat.messages.last?.id) { _,_ in
+                    guard atBottom else { return }
+                    withAnimation(.easeOut(duration:0.18)) {
+                        proxy.scrollTo("live-chat-bottom",anchor:.bottom)
+                    }
+                }
+                .overlay(alignment:.bottom) {
+                    if !atBottom && !feed.chat.messages.isEmpty {
+                        Button("Latest messages",systemImage:"arrow.down") {
+                            atBottom = true
+                            withAnimation(.easeOut(duration:0.2)) {
+                                proxy.scrollTo("live-chat-bottom",anchor:.bottom)
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.glass)
+                        .padding(.bottom,12)
+                    }
+                }
+            }
+            .navigationTitle("Live chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.topBarLeading) {
+                    if !feed.ended && feed.problem == nil {
+                        Label("Live",systemImage:"circle.fill")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.red)
+                    }
+                }
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
+            }
+            .onChange(of:scenePhase) { _,phase in
+                feed.setActive(phase == .active,consumer:consumerID,clip:clip,source:source)
+            }
+            .onChange(of:clip.id) { _,_ in
+                atBottom = true
+                feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
+            }
+            .onDisappear {
+                feed.setActive(false,consumer:consumerID,clip:clip,source:source)
+            }
+        }
+        .presentationDetents([.medium,.large])
+    }
+}
+
+struct LiveChatOverlay: View {
+    @Environment(\.scenePhase) private var scenePhase
+    let clip:Clip
+    let source:Page
+    let feed:LiveChatFeed
+    let maxWidth:CGFloat
+    let controlInsets:EdgeInsets
+    let hide:() -> Void
+
+    @State private var consumerID = UUID()
+    @State private var atBottom = true
+
+    var body:some View {
+        let panelWidth = min(300,max(210,maxWidth * 0.34))
+        VStack(spacing:0) {
+            HStack(spacing:6) {
+                if !feed.ended && feed.problem == nil {
+                    Circle().fill(.red).frame(width:7,height:7)
+                }
+                Text("Live chat").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                Spacer(minLength:0)
+                Button(action:hide) {
+                    Image(systemName:"xmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width:28,height:28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hide live chat")
+            }
+            .padding(.horizontal,10)
+            .padding(.vertical,4)
+            .background(.black.opacity(0.28))
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:6) {
+                        if feed.chat.messages.isEmpty {
+                            if feed.loading {
+                                ProgressView().tint(.white).padding(.vertical,8)
+                                    .frame(maxWidth:.infinity)
+                            } else if let problem = feed.problem {
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(problem).font(.caption2).foregroundStyle(.white.opacity(0.85))
+                                    Button("Retry") { feed.retry() }
+                                        .font(.caption2.bold()).foregroundStyle(.white)
+                                }
+                            } else if feed.ended {
+                                Text("Live chat unavailable.")
+                                    .font(.caption2).foregroundStyle(.white.opacity(0.75))
+                            } else {
+                                Text("Waiting for messages…")
+                                    .font(.caption2).foregroundStyle(.white.opacity(0.75))
+                            }
+                        } else {
+                            ForEach(feed.chat.messages) { message in
+                                LiveChatRow(message:message,overlay:true).id(message.id)
+                            }
+                            if let problem = feed.problem {
+                                HStack(spacing:6) {
+                                    Text(problem).font(.caption2).foregroundStyle(.white.opacity(0.8))
+                                        .lineLimit(2)
+                                    Spacer(minLength:0)
+                                    Button("Retry") { feed.retry() }
+                                        .font(.caption2.bold()).foregroundStyle(.white)
+                                }
+                            }
+                        }
+                        Color.clear.frame(height:1)
+                            .id("overlay-chat-bottom")
+                            .onScrollVisibilityChange(threshold:0.1) { visible in
+                                atBottom = visible
+                            }
+                    }
+                    .padding(.horizontal,10)
+                    .padding(.vertical,6)
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of:feed.chat.messages.last?.id) { _,_ in
+                    guard atBottom else { return }
+                    withAnimation(.easeOut(duration:0.18)) {
+                        proxy.scrollTo("overlay-chat-bottom",anchor:.bottom)
+                    }
+                }
+                .overlay(alignment:.bottom) {
+                    if !atBottom && !feed.chat.messages.isEmpty {
+                        Button {
+                            atBottom = true
+                            withAnimation(.easeOut(duration:0.2)) {
+                                proxy.scrollTo("overlay-chat-bottom",anchor:.bottom)
+                            }
+                        } label: {
+                            Label("Latest",systemImage:"arrow.down")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal,8)
+                                .padding(.vertical,4)
+                                .background(.black.opacity(0.72),in:Capsule())
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom,6)
+                    }
+                }
+            }
+        }
+        .frame(width:panelWidth)
+        .background(.black.opacity(0.42))
+        .clipShape(.rect(cornerRadius:14))
+        .overlay {
+            RoundedRectangle(cornerRadius:14).strokeBorder(.white.opacity(0.14),lineWidth:0.5)
+        }
+        .padding(.top,max(54,controlInsets.top + 48))
+        .padding(.bottom,max(54,controlInsets.bottom + 48))
+        .padding(.trailing,max(10,controlInsets.trailing + 8))
+        .onAppear {
+            feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onChange(of:scenePhase) { _,phase in
+            feed.setActive(phase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onChange(of:clip.id) { _,_ in
+            atBottom = true
+            feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onDisappear {
+            feed.setActive(false,consumer:consumerID,clip:clip,source:source)
+        }
+    }
+}
+
+struct LiveChatBanner: View {
+    let open:() -> Void
+
+    var body:some View {
+        Button(action:open) {
+            HStack(spacing:8) {
+                Label("Live chat",systemImage:"bubble.left.and.text.bubble.right")
+                    .font(.subheadline.bold())
+                Circle().fill(.red).frame(width:7,height:7)
+                Spacer()
+                Text("Open")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(minHeight:44)
+            .padding(.horizontal,12)
+            .background(.quaternary,in:.rect(cornerRadius:14))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open live chat")
+    }
+}
+
+private struct LiveChatRow: View {
+    let message:LiveChatMessage
+    var overlay = false
+
+    private var authorColor:Color {
+        if message.badges.contains(.owner) { return .yellow }
+        if message.badges.contains(.moderator) { return overlay ? .cyan : .blue }
+        if message.badges.contains(.member) { return .green }
+        return overlay ? .white.opacity(0.82) : .secondary
+    }
+
+    private var highlightColor:Color? {
+        switch message.kind {
+        case .superChat,.superSticker: .orange.opacity(overlay ? 0.34 : 0.16)
+        case .membership,.gift: .green.opacity(overlay ? 0.32 : 0.16)
+        case .message: nil
+        }
+    }
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:overlay ? 2 : 4) {
+            HStack(spacing:5) {
+                Text(message.author)
+                    .font((overlay ? Font.caption2 : Font.caption).bold())
+                    .foregroundStyle(authorColor)
+                    .lineLimit(1)
+                ForEach(message.badges,id:\.self) { badge in
+                    Text(badge.rawValue)
+                        .font(.system(size:overlay ? 9 : 10,weight:.semibold))
+                        .padding(.horizontal,overlay ? 4 : 5)
+                        .padding(.vertical,1)
+                        .background(authorColor.opacity(overlay ? 0.28 : 0.2),in:Capsule())
+                        .foregroundStyle(authorColor)
+                }
+                if !message.amount.isEmpty {
+                    Text(message.amount)
+                        .font(.system(size:overlay ? 9 : 10,weight:.bold))
+                        .padding(.horizontal,5)
+                        .padding(.vertical,1)
+                        .background(.orange.opacity(overlay ? 0.45 : 0.28),in:Capsule())
+                        .foregroundStyle(overlay ? .white : .primary)
+                }
+                if !overlay,let timestamp = message.timestamp {
+                    Spacer(minLength:0)
+                    Text(timestamp.formatted(date:.omitted,time:.shortened))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            if !message.header.isEmpty {
+                Text(message.header)
+                    .font((overlay ? Font.caption2 : Font.caption).weight(.semibold))
+                    .foregroundStyle(overlay ? .white.opacity(0.88) : .secondary)
+            }
+            if !message.text.isEmpty {
+                Text(verbatim:message.text)
+                    .font(overlay ? .caption : .callout)
+                    .foregroundStyle(overlay ? .white : .primary)
+                    .textSelection(.enabled)
+            }
+        }
+        .shadow(color:overlay ? .black.opacity(0.85) : .clear,radius:overlay ? 2 : 0,y:overlay ? 1 : 0)
+        .padding(.vertical,highlightColor == nil ? (overlay ? 1 : 2) : (overlay ? 5 : 8))
+        .padding(.horizontal,highlightColor == nil ? 0 : (overlay ? 7 : 10))
+        .background {
+            if let highlightColor {
+                RoundedRectangle(cornerRadius:overlay ? 8 : 10).fill(highlightColor)
+            }
+        }
+    }
+}

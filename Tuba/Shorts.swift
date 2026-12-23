@@ -112,7 +112,9 @@ struct ShortsPlayer: View {
                             RatingButton(clip:clip,rating:.dislike) { disliked in
                                 Label(disliked ? "Remove dislike" : "Dislike",systemImage:disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                             }.id(clip.id)
-                            Button("Comments",systemImage:"bubble.left") { discussion = clip }
+                            let isLive = clip.live == true || (p.current?.id == clip.id && p.isLive)
+                            Button(isLive ? "Live chat" : "Comments",
+                                   systemImage:isLive ? "bubble.left.and.text.bubble.right" : "bubble.left") { discussion = clip }
                             SaveButton(clip:clip)
                             ShareLink(item:clip.link)
                             if Clip.valid(clip.id) && library.transcriptInsights.provider != .off {
@@ -176,7 +178,13 @@ struct ShortsPlayer: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
             p.shortsCache.trim()
         }
-        .sheet(item:$discussion) { item in CommentsView(clip:item,source:p.related) }
+        .sheet(item:$discussion) { item in
+            if item.live == true || (p.current?.id == item.id && p.isLive) {
+                LiveChatView(clip:item,source:p.related)
+            } else {
+                CommentsView(clip:item,source:p.related)
+            }
+        }
         .sheet(item:$transcriptClip) { item in
             NavigationStack {
                 List { TranscriptInsightSection(clip:item) }.oledList()

@@ -14,6 +14,8 @@ struct WatchView: View {
     @State private var discussionKey:String?
     @State private var focusComment:String?
     @State private var playlists = false
+    @State private var liveChat = LiveChatFeed()
+    @AppStorage("showLiveChatOverlay") private var showLiveChatOverlay = true
 
     var body: some View {
         @Bindable var library = library
@@ -24,13 +26,26 @@ struct WatchView: View {
                 GeometryReader { safeArea in
                     GeometryReader { proxy in
                         let size = proxy.size
-                        let sideBySide = !fullScreen && size.width > size.height && size.width >= 640
+                        let isLandscape = size.width > size.height
+                        let canOverlayChat = p.isLive && Clip.valid(clip.id) && isLandscape
+                        let sideBySide = !fullScreen && isLandscape && size.width >= 640
                         let layout = sideBySide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
                         let width = sideBySide ? size.width - max(290,size.width * 0.38) : size.width
+                        let controlInsets = fullScreen ? safeArea.safeAreaInsets : EdgeInsets()
                         layout {
-                            WatchPlayer(clip:clip,expanded:$p.fullScreen,web:$web,
-                                        controlInsets:fullScreen ? safeArea.safeAreaInsets : EdgeInsets())
-                                .frame(width:width,height:fullScreen || sideBySide ? size.height : min(width * 9 / 16,size.height * 0.55))
+                            ZStack(alignment:.trailing) {
+                                WatchPlayer(clip:clip,expanded:$p.fullScreen,web:$web,
+                                            controlInsets:controlInsets,
+                                            showLiveChatOverlay:canOverlayChat ? $showLiveChatOverlay : nil)
+                                if canOverlayChat && showLiveChatOverlay && !p.picture.active && p.error == nil {
+                                    LiveChatOverlay(clip:clip,source:p.related,feed:liveChat,
+                                                    maxWidth:width,controlInsets:controlInsets) {
+                                        showLiveChatOverlay = false
+                                    }
+                                    .transition(.opacity)
+                                }
+                            }
+                            .frame(width:width,height:fullScreen || sideBySide ? size.height : min(width * 9 / 16,size.height * 0.55))
                             content(clip)
                                 .frame(width:fullScreen ? 0 : (sideBySide ? size.width-width : size.width),
                                        height:fullScreen ? 0 : nil)
@@ -47,8 +62,15 @@ struct WatchView: View {
                 .toolbar(.hidden,for:.navigationBar)
                 .sheet(isPresented:$web) { WebSheet(clip:clip,seconds:p.isLive ? 0 : Int(p.elapsed)) }
                 .sheet(isPresented:$comments) {
-                    CommentsView(clip:clip,source:p.related,initial:discussionKey == commentKey(clip) ? discussion : nil,
-                                 focusID:focusComment).id(clip.id)
+                    if p.isLive {
+                        LiveChatView(clip:clip,source:p.related,feed:liveChat).id(clip.id)
+                    } else {
+                        CommentsView(clip:clip,source:p.related,initial:discussionKey == commentKey(clip) ? discussion : nil,
+                                     focusID:focusComment).id(clip.id)
+                    }
+                }
+                .onChange(of:p.related.liveChatToken) { _,_ in
+                    liveChat.updateSource(p.related,for:clip.id)
                 }
                 .sheet(isPresented:$details) { VideoDetails(clip:clip) }
                 .sheet(isPresented:$playlists) { PlaylistPicker(clip:clip) }
@@ -88,7 +110,9 @@ struct WatchView: View {
                 if !clip.channel.isEmpty { channel(clip) }
                 if clip != .sample { actions(clip) }
                 else { Button("Close player",systemImage:"xmark") { p.close() } }
-                if discussionKey == commentKey(clip),let discussion {
+                if p.isLive && Clip.valid(clip.id) {
+                    LiveChatBanner { focusComment = nil; comments = true }
+                } else if discussionKey == commentKey(clip),let discussion {
                     FeaturedComment(discussion:discussion) { id in
                         focusComment = id
                         comments = true
@@ -106,18 +130,18 @@ struct WatchView: View {
             }.padding(.horizontal,16).padding(.vertical,12)
         }.id(clip.id)
             .task(id:commentKey(clip)) {
-                guard Clip.valid(clip.id),!clip.short else { return }
+                guard Clip.valid(clip.id),!clip.short,!p.isLive else { return }
                 let key = commentKey(clip)
                 let source = await p.discussionSource(for:clip.id)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled,!p.isLive else { return }
                 let result = try? await DiscussionStart.load(clip:clip,source:source,account:account)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled,!p.isLive else { return }
                 discussion = result
                 discussionKey = key
             }
     }
 
-    private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString }
+    private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString + (p.isLive ? "-live" : "") }
 
     private func channel(_ clip:Clip) -> some View {
         HStack(spacing:10) {
@@ -145,7 +169,9 @@ struct WatchView: View {
             RatingButton(clip:clip,rating:.dislike) { disliked in
                 action(disliked ? "Disliked" : "Dislike",disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown",active:disliked)
             }
-            Button { focusComment = nil; comments = true } label: { action("Comments","bubble.left") }
+            Button { focusComment = nil; comments = true } label: {
+                action(p.isLive ? "Live chat" : "Comments",p.isLive ? "bubble.left.and.text.bubble.right" : "bubble.left")
+            }
             ShareLink(item:clip.link) { action("Share","square.and.arrow.up") }
             Button { library.toggle(clip,in:\.saved) } label: {
                 action(saved ? "Saved" : "Save",saved ? "bookmark.fill" : "bookmark",active:saved)

@@ -10,6 +10,7 @@ struct WatchPlayer: View {
     @Binding var expanded: Bool
     @Binding var web: Bool
     let controlInsets: EdgeInsets
+    var showLiveChatOverlay: Binding<Bool>? = nil
     @State private var visible = true
     @State private var options = false
     @State private var seeking = false
@@ -103,9 +104,16 @@ struct WatchPlayer: View {
                     tool("Minimize","chevron.down",minimize)
                     Spacer(minLength:0)
                     if !p.loading && p.error == nil && !p.picture.active {
+                        if let showLiveChatOverlay {
+                            tool(showLiveChatOverlay.wrappedValue ? "Hide live chat" : "Show live chat",
+                                 showLiveChatOverlay.wrappedValue ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right") {
+                                showLiveChatOverlay.wrappedValue.toggle()
+                                reveal()
+                            }
+                        }
                         if let captions {
                             tool("Captions", selected == nil ? "captions.bubble" : "captions.bubble.fill") {
-                                selected = selected == nil ? captions.options.first : nil
+                                selected = selected == nil ? PreferredLanguage.bestCaptionOption(in:captions) : nil
                                 p.player.currentItem?.select(selected,in:captions)
                                 reveal()
                             }.accessibilityValue(selected?.displayName ?? "Off")

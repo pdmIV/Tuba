@@ -141,6 +141,17 @@ final class Playback {
     var autoplay = UserDefaults.standard.bool(forKey: "autoplay") {
         didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") }
     }
+    var preferredLanguage = PreferredLanguage.stored() {
+        didSet {
+            let normalized = PreferredLanguage.normalize(preferredLanguage)
+            if preferredLanguage != normalized {
+                preferredLanguage = normalized
+                return
+            }
+            PreferredLanguage.setStored(normalized)
+            applyLanguagePreference()
+        }
+    }
     var related = Page()
     var loadingUpNext = false
     private(set) var previewVideo:URL?
@@ -198,6 +209,7 @@ final class Playback {
         player.allowsExternalPlayback = true
         player.actionAtItemEnd = .pause
         player.automaticallyWaitsToMinimizeStalling = true
+        applyLanguagePreference()
         observe()
         commands()
     }
@@ -593,6 +605,28 @@ final class Playback {
         player.currentItem?.preferredMaximumResolution = height > 0 ?
             CGSize(width: CGFloat(height) * 16 / 9, height: CGFloat(height)) : .zero
     }
+    private func applyLanguagePreference() {
+        let criteria = AVPlayerMediaSelectionCriteria(
+            preferredLanguages: PreferredLanguage.fallbackLanguages(for: preferredLanguage),
+            preferredMediaCharacteristics: nil
+        )
+        player.setMediaSelectionCriteria(criteria, forMediaCharacteristic: .audible)
+        if let item = player.currentItem {
+            selectPreferredAudio(on: item, token: generation)
+        }
+    }
+    private func selectPreferredAudio(on item: AVPlayerItem, token: UUID) {
+        let setting = preferredLanguage
+        Task { @MainActor [weak self] in
+            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
+                  !group.options.isEmpty,
+                  let self, self.generation == token, item === self.player.currentItem,
+                  self.preferredLanguage == setting else { return }
+            if let option = PreferredLanguage.bestAudioOption(in: group, setting: setting) {
+                item.select(option, in: group)
+            }
+        }
+    }
     func savePosition() {
         guard let current,!library.privateMode,!loading,seekTarget == nil,player.currentItem?.status == .readyToPlay,
               elapsed > 0 || library.data.position[current.id] != nil else { return }
@@ -629,6 +663,7 @@ final class Playback {
                     self.failed()
                 case .readyToPlay:
                     self.loading = false
+                    self.selectPreferredAudio(on: item, token: token)
                     if self.inShorts { self.shortsCache.warmNeighbors() }
                     self.updateTimeline(item)
                     if self.startOffset > 0 && !self.isLive { self.seek(self.startOffset) }
