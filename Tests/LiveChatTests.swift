@@ -279,4 +279,35 @@ final class LiveChatTests: XCTestCase {
         )
         XCTAssertThrowsError(try LiveChatClient.parseInitialPage(html:replayHTML))
     }
+
+    func testUnescapesVisitorDataAndExtractsInnerTubeContextAndErrors() throws {
+        let html = #"""
+        <script>
+        ytcfg.set({
+          "INNERTUBE_API_KEY": "AIzaCtxKey",
+          "INNERTUBE_CONTEXT_CLIENT_NAME": 1,
+          "INNERTUBE_CONTEXT": {
+            "client": {
+              "clientName": "WEB",
+              "clientVersion": "2.20261222.09.00",
+              "visitorData": "Cgt0ZXN0\u003d\u003d",
+              "gl": "US",
+              "originalUrl": "https://www.youtube.com/live_chat?is_popout=1&v=abcdefghijk"
+            }
+          },
+          "VISITOR_DATA": "Cgt0ZXN0\u003d\u003d"
+        });
+        </script>
+        <script>window["ytInitialData"] = {"continuationContents":{"liveChatContinuation":{"continuations":[{"invalidationContinuationData":{"timeoutMs":5000,"continuation":"ctx-c1"}}],"actions":[]}}};</script>
+        """#
+        let initial = try LiveChatClient.parseInitialPage(html:html)
+        XCTAssertEqual(initial.visitor,"Cgt0ZXN0==")
+        XCTAssertEqual(initial.clientContext["gl"],"US")
+        XCTAssertEqual(initial.clientContext["originalUrl"],"https://www.youtube.com/live_chat?is_popout=1&v=abcdefghijk")
+        XCTAssertEqual(initial.clientNameID,"1")
+        XCTAssertEqual(FeedParser.jsonString(forKey:"VISITOR_DATA",in:html),"Cgt0ZXN0==")
+
+        let errData = Data(#"{"error":{"code":400,"message":"Request contains an invalid argument."}}"#.utf8)
+        XCTAssertEqual(LiveChatClient.errorMessage(from:errData),"Request contains an invalid argument.")
+    }
 }

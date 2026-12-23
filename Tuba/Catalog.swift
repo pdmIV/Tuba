@@ -526,15 +526,56 @@ enum FeedParser {
         return nil
     }
 
+    static func jsonString(forKey key:String,in html:String) -> String {
+        let pattern = "\"\(key)\"\\s*:\\s*\""
+        guard let r = html.range(of:pattern,options:.regularExpression) else { return "" }
+        var end = r.upperBound
+        var escaped = false
+        var count = 0
+        while end < html.endIndex && count < 4096 {
+            let ch = html[end]
+            if escaped { escaped = false }
+            else if ch == "\\" { escaped = true }
+            else if ch == "\"" {
+                let raw = String(html[r.upperBound..<end])
+                let quoted = "\"\(raw)\""
+                if let decoded = try? JSONDecoder().decode(String.self,from:Data(quoted.utf8)) {
+                    return String(decoded.prefix(2048))
+                }
+                return String(raw.prefix(2048))
+            }
+            html.formIndex(after:&end)
+            count += 1
+        }
+        return ""
+    }
+
+    static func jsonObject(forKey key:String,in html:String) -> Data? {
+        let pattern = "\"\(key)\"\\s*:\\s*\\{"
+        guard let match = html.range(of:pattern,options:.regularExpression) else { return nil }
+        let start = html.index(before:match.upperBound)
+        var depth = 0, quoted = false, escaped = false
+        let bytes = html.utf8
+        var i = start
+        while i < bytes.endIndex {
+            let byte = bytes[i]
+            if escaped { escaped = false }
+            else if quoted && byte == 92 { escaped = true }
+            else if byte == 34 { quoted.toggle() }
+            else if !quoted && byte == 123 { depth += 1 }
+            else if !quoted && byte == 125 {
+                depth -= 1
+                if depth == 0 { return Data(bytes[start...i]) }
+            }
+            bytes.formIndex(after:&i)
+        }
+        return nil
+    }
+
     static func initial(_ html: String,showcase:Bool = false) throws -> Page {
         if let data = scriptObject("ytInitialData",in:html),var page = try? parse(data,showcase:showcase) {
-            func field(_ key: String) -> String {
-                let pattern = "\"\(key)\"\\s*:\\s*\""
-                guard let r = html.range(of:pattern,options:.regularExpression) else { return "" }
-                return String(html[r.upperBound...].prefix(while: { $0 != "\"" }).prefix(2048))
-            }
-            page.version = field("INNERTUBE_CLIENT_VERSION")
-            page.visitor = field("VISITOR_DATA")
+            page.version = jsonString(forKey:"INNERTUBE_CLIENT_VERSION",in:html)
+            page.visitor = jsonString(forKey:"VISITOR_DATA",in:html)
             return page
         }
         throw CatalogError.incompatible

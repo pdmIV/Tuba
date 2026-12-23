@@ -44,16 +44,19 @@ struct LiveChatInitialPage: Sendable {
     let version:String
     let visitor:String
     let apiKey:String?
+    var clientNameID:String = "1"
+    var clientContext:[String:String] = [:]
 }
 
 enum LiveChatError: LocalizedError, Sendable {
-    case unavailable, invalidResponse, http(Int), network
+    case unavailable, invalidResponse, http(Int), rejected(Int,String), network
 
     var errorDescription:String? {
         switch self {
         case .unavailable: "Live chat isn’t available for this stream."
         case .invalidResponse: "Tuba couldn’t read the live chat feed."
         case .http(let status): "YouTube declined the live chat request (HTTP \(status))."
+        case .rejected(let status,let message): "YouTube declined the live chat request (HTTP \(status): \(message))."
         case .network: "Couldn’t refresh live chat. Check your connection."
         }
     }
@@ -313,10 +316,47 @@ enum LiveChatClient {
         }
     }
 
+    static func errorMessage(from data:Data) -> String? {
+        guard !data.isEmpty,data.count <= 65_536,
+              let root = try? JSONSerialization.jsonObject(with:data) as? ObjectMap,
+              let error = root["error"] as? ObjectMap,
+              let message = error["message"] as? String else { return nil }
+        let clean = message.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        return String(clean.prefix(160))
+    }
+
     static func htmlField(_ key:String,in html:String) -> String {
-        let pattern = "\"\(key)\"\\s*:\\s*\""
-        guard let range = html.range(of:pattern,options:.regularExpression) else { return "" }
-        return String(html[range.upperBound...].prefix(while:{ $0 != "\"" }).prefix(2048))
+        FeedParser.jsonString(forKey:key,in:html)
+    }
+
+    private static func isValidHeaderValue(_ value:String) -> Bool {
+        !value.isEmpty && value.utf8.allSatisfy { (33...126).contains($0) && $0 != 92 }
+    }
+
+    private static func extractClientContext(from html:String) -> [String:String] {
+        guard let data = FeedParser.jsonObject(forKey:"INNERTUBE_CONTEXT",in:html),
+              let root = try? JSONSerialization.jsonObject(with:data) as? ObjectMap,
+              let client = root["client"] as? ObjectMap else { return [:] }
+        var result:[String:String] = [:]
+        let allowedKeys = [
+            "clientName","clientVersion","hl","gl","visitorData",
+            "originalUrl","platform","clientFormFactor","timeZone"
+        ]
+        for key in allowedKeys {
+            if let value = client[key] as? String,!value.isEmpty {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    private static func clientNameID(from html:String) -> String {
+        let pattern = "\"INNERTUBE_CONTEXT_CLIENT_NAME\"\\s*:\\s*\"?([0-9]+)\"?"
+        guard let match = html.range(of:pattern,options:.regularExpression) else { return "1" }
+        let slice = html[match]
+        let digits = slice.filter(\.isNumber)
+        return digits.isEmpty ? "1" : String(digits)
     }
 
     static func parseInitialPage(html:String) throws -> LiveChatInitialPage {
@@ -325,14 +365,18 @@ enum LiveChatClient {
         }
         let batch = try LiveChatParser.parse(data)
         if batch.isReplay { throw LiveChatError.unavailable }
-        let version = htmlField("INNERTUBE_CLIENT_VERSION",in:html)
-        let visitor = htmlField("VISITOR_DATA",in:html)
+        let context = extractClientContext(from:html)
+        let version = context["clientVersion"] ?? htmlField("INNERTUBE_CLIENT_VERSION",in:html)
+        let visitor = context["visitorData"] ?? htmlField("VISITOR_DATA",in:html)
         let apiKey = htmlField("INNERTUBE_API_KEY",in:html)
+        let nameID = clientNameID(from:html)
         return LiveChatInitialPage(
             batch:batch,
             version:version,
             visitor:visitor,
-            apiKey:apiKey.isEmpty ? nil : apiKey
+            apiKey:apiKey.isEmpty ? nil : apiKey,
+            clientNameID:nameID,
+            clientContext:context
         )
     }
 
@@ -373,6 +417,8 @@ enum LiveChatClient {
         visitor:String,
         apiKey:String? = nil,
         videoID:String? = nil,
+        clientNameID:String = "1",
+        clientContext:[String:String] = [:],
         language:String = PreferredLanguage.resolvedCode(),
         transport:@Sendable (URLRequest) async throws -> (Data,URLResponse) = raw
     ) async throws -> LiveChatBatch {
@@ -388,22 +434,27 @@ enum LiveChatClient {
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.setValue(Catalog.userAgent,forHTTPHeaderField:"User-Agent")
         request.setValue("https://www.youtube.com",forHTTPHeaderField:"Origin")
-        if let videoID,Clip.valid(videoID) {
+        if let originalURL = clientContext["originalUrl"],originalURL.hasPrefix("https://www.youtube.com/") {
+            request.setValue(originalURL,forHTTPHeaderField:"Referer")
+        } else if let videoID,Clip.valid(videoID) {
             request.setValue("https://www.youtube.com/live_chat?is_popout=1&v=\(videoID)",forHTTPHeaderField:"Referer")
         } else {
             request.setValue("https://www.youtube.com",forHTTPHeaderField:"Referer")
         }
-        request.setValue("1",forHTTPHeaderField:"X-YouTube-Client-Name")
+        request.setValue(clientNameID.isEmpty ? "1" : clientNameID,forHTTPHeaderField:"X-YouTube-Client-Name")
         request.setValue(version,forHTTPHeaderField:"X-YouTube-Client-Version")
-        var client:[String:Any] = [
-            "clientName":"WEB",
-            "clientVersion":version,
-            "hl":requestLanguage(language)
-        ]
-        // InnerTube rejects an empty visitorData string with HTTP 400.
-        if !visitor.isEmpty {
+        var client:[String:Any] = clientContext
+        client["clientName"] = clientContext["clientName"] ?? "WEB"
+        client["clientVersion"] = version
+        client["hl"] = requestLanguage(language)
+        // InnerTube rejects an empty or escaped visitorData value with HTTP 400.
+        if !visitor.isEmpty,!visitor.contains("\\") {
             client["visitorData"] = visitor
-            request.setValue(visitor,forHTTPHeaderField:"X-Goog-Visitor-Id")
+            if isValidHeaderValue(visitor) {
+                request.setValue(visitor,forHTTPHeaderField:"X-Goog-Visitor-Id")
+            }
+        } else {
+            client.removeValue(forKey:"visitorData")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject:[
             "context":["client":client],
@@ -420,7 +471,12 @@ enum LiveChatClient {
         }
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw LiveChatError.http(status) }
+        guard status == 200 else {
+            if let message = errorMessage(from:data) {
+                throw LiveChatError.rejected(status,message)
+            }
+            throw LiveChatError.http(status)
+        }
         return try LiveChatParser.parse(data)
     }
 }
@@ -448,6 +504,8 @@ final class LiveChatFeed {
     @ObservationIgnored private var version = ""
     @ObservationIgnored private var visitor = ""
     @ObservationIgnored private var apiKey:String?
+    @ObservationIgnored private var clientNameID = "1"
+    @ObservationIgnored private var clientContext:[String:String] = [:]
     @ObservationIgnored private var currentClip:Clip?
     @ObservationIgnored private var currentSource = Page()
     @ObservationIgnored private var consumers = Set<UUID>()
@@ -465,6 +523,8 @@ final class LiveChatFeed {
             version = ""
             visitor = ""
             apiKey = nil
+            clientNameID = "1"
+            clientContext = [:]
             loading = false
             ended = false
             problem = nil
@@ -548,14 +608,17 @@ final class LiveChatFeed {
                 if !initial.version.isEmpty { version = initial.version }
                 visitor = initial.visitor
                 apiKey = initial.apiKey
-                let preferredToken = initial.batch.modeTokens[.live] ?? initial.batch.nextToken
-                activeToken = preferredToken
+                clientNameID = initial.clientNameID
+                clientContext = initial.clientContext
+                // Always prefer the active polling continuation from `continuations`
+                // rather than a dropdown reload token to avoid HTTP 400 mismatches.
+                activeToken = initial.batch.nextToken ?? initial.batch.modeTokens[.live]
                 loading = false
                 if activeToken == nil && initial.batch.messages.isEmpty {
                     ended = true
                     return
                 }
-                if preferredToken == initial.batch.nextToken,!initial.batch.messages.isEmpty {
+                if activeToken == initial.batch.nextToken,!initial.batch.messages.isEmpty {
                     initialDelayMs = initial.batch.timeoutMs
                 }
             } else if let initial = source.liveChatToken,!source.version.isEmpty {
@@ -604,7 +667,9 @@ final class LiveChatFeed {
                     version:version,
                     visitor:visitor,
                     apiKey:apiKey,
-                    videoID:clip.id
+                    videoID:clip.id,
+                    clientNameID:clientNameID,
+                    clientContext:clientContext
                 )
                 guard !Task.isCancelled,self.generation == token else { return }
                 failures = 0
@@ -646,6 +711,8 @@ final class LiveChatFeed {
                         if !fresh.version.isEmpty { version = fresh.version }
                         visitor = fresh.visitor
                         apiKey = fresh.apiKey
+                        clientNameID = fresh.clientNameID
+                        clientContext = fresh.clientContext
                         if let next = fresh.batch.nextToken {
                             activeToken = next
                             continue
