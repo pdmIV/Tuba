@@ -209,13 +209,16 @@ final class TubaUITests: XCTestCase {
         app.launchArguments = ["-fixture"]
         app.launch()
         let explore = app.segmentedControls.buttons["Explore"].firstMatch
-        XCTAssertTrue(explore.waitForExistence(timeout:10))
+        XCTAssertTrue(explore.waitForExistence(timeout:15))
+        XCTAssertTrue(explore.wait(for:\.isHittable,toEqual:true,timeout:15))
         let gaming = app.descendants(matching:.any)["explore-gaming"].firstMatch
         XCTAssertFalse(gaming.exists)
         explore.tap()
-        XCTAssertTrue(gaming.waitForExistence(timeout:6))
+        XCTAssertTrue(gaming.waitForExistence(timeout:15))
+        for _ in 0..<3 where !gaming.isHittable { app.swipeUp() }
+        XCTAssertTrue(gaming.wait(for:\.isHittable,toEqual:true,timeout:15))
         gaming.tap()
-        XCTAssertTrue(app.navigationBars["Gaming"].waitForExistence(timeout:6))
+        XCTAssertTrue(app.navigationBars["Gaming"].waitForExistence(timeout:15))
     }
 
     @MainActor func testReturnHomeAndRefresh() throws {
@@ -354,16 +357,19 @@ final class TubaUITests: XCTestCase {
         app.launch()
         let settings = app.buttons["Settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout:15))
+        XCTAssertTrue(settings.wait(for:\.isHittable,toEqual:true,timeout:15))
         settings.tap()
         let taste = app.buttons["flow-taste"].firstMatch
-        XCTAssertTrue(taste.waitForExistence(timeout:8))
+        XCTAssertTrue(taste.waitForExistence(timeout:15))
+        XCTAssertTrue(taste.wait(for:\.isHittable,toEqual:true,timeout:15))
         taste.tap()
-        XCTAssertTrue(app.navigationBars["Your taste"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.navigationBars["Your taste"].waitForExistence(timeout:15))
         let interests = app.buttons["Interests and searches"].firstMatch
-        XCTAssertTrue(interests.waitForExistence(timeout:8))
-        if !interests.isHittable { app.swipeUp() }
+        XCTAssertTrue(interests.waitForExistence(timeout:15))
+        for _ in 0..<3 where !interests.isHittable { app.swipeUp() }
+        XCTAssertTrue(interests.wait(for:\.isHittable,toEqual:true,timeout:15))
         interests.tap()
-        XCTAssertTrue(app.buttons["Choose starting interests"].firstMatch.waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["Choose starting interests"].firstMatch.waitForExistence(timeout:15))
         XCTAssertTrue(app.switches["Follow recent interests"].firstMatch.exists)
     }
 

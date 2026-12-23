@@ -12,29 +12,45 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  XCODEGEN_VERSION: 2.44.1
+
 jobs:
   build:
+    name: Build device IPA
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Check toolchain
+      - name: Cache XcodeGen
+        id: xcodegen-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/xcodegen
+          key: ${{ runner.os }}-xcodegen-${{ env.XCODEGEN_VERSION }}
+      - name: Cache Swift packages
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: build/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+      - name: Check toolchain & ensure XcodeGen
         run: |
-          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          xcrun simctl list devices available
-          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/xcodegen/bin/xcodegen" version
+          if [[ ! -x "$HOME/.cache/xcodegen/xcodegen/bin/xcodegen" ]]; then
+            mkdir -p "$HOME/.cache/xcodegen"
+            curl -fsSL --retry 3 "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" -o "$RUNNER_TEMP/xcodegen.zip"
+            unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.cache/xcodegen"
+          fi
+          echo "$HOME/.cache/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/.cache/xcodegen/xcodegen/bin/xcodegen" version
       - name: Generate, build and validate device app
         run: bash scripts/build.sh
-      - name: Run simulator tests
-        run: bash scripts/test.sh
       - name: Upload unsigned IPA
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -42,18 +58,107 @@ jobs:
           name: Tuba-iOS-${{ github.run_number }}
           path: dist/
           if-no-files-found: error
+      - name: Retain build diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Diagnostics-build-${{ github.run_number }}
+          path: |
+            build/*.log
+            build/Build/Products/Release-iphoneos/*.dSYM
+          retention-days: 7
+
+  unit-tests:
+    name: Unit tests
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Cache XcodeGen
+        id: xcodegen-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/xcodegen
+          key: ${{ runner.os }}-xcodegen-${{ env.XCODEGEN_VERSION }}
+      - name: Cache Swift packages
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: build/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+      - name: Check toolchain & ensure XcodeGen
+        run: |
+          xcodebuild -version
+          if [[ ! -x "$HOME/.cache/xcodegen/xcodegen/bin/xcodegen" ]]; then
+            mkdir -p "$HOME/.cache/xcodegen"
+            curl -fsSL --retry 3 "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" -o "$RUNNER_TEMP/xcodegen.zip"
+            unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.cache/xcodegen"
+          fi
+          echo "$HOME/.cache/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/.cache/xcodegen/xcodegen/bin/xcodegen" version
+      - name: Run unit tests
+        run: bash scripts/test.sh unit
       - name: Probe public video services separately
         if: github.event_name != 'pull_request'
         timeout-minutes: 4
         continue-on-error: true
         run: bash scripts/test.sh service
-      - name: Retain build diagnostics
+      - name: Retain test diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Diagnostics-${{ github.run_number }}
+          name: Diagnostics-unit-${{ github.run_number }}
           path: |
             build/*.log
             build/*.xcresult
-            build/Build/Products/Release-iphoneos/*.dSYM
+          retention-days: 7
+
+  ui-tests:
+    name: UI tests (${{ matrix.shard }}/2)
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Cache XcodeGen
+        id: xcodegen-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/xcodegen
+          key: ${{ runner.os }}-xcodegen-${{ env.XCODEGEN_VERSION }}
+      - name: Cache Swift packages
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: build/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+      - name: Check toolchain & ensure XcodeGen
+        run: |
+          xcodebuild -version
+          if [[ ! -x "$HOME/.cache/xcodegen/xcodegen/bin/xcodegen" ]]; then
+            mkdir -p "$HOME/.cache/xcodegen"
+            curl -fsSL --retry 3 "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" -o "$RUNNER_TEMP/xcodegen.zip"
+            unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.cache/xcodegen"
+          fi
+          echo "$HOME/.cache/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/.cache/xcodegen/xcodegen/bin/xcodegen" version
+      - name: Run UI test shard
+        run: bash scripts/test.sh ui ${{ matrix.shard }} 2
+      - name: Retain UI test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Diagnostics-ui-${{ matrix.shard }}-${{ github.run_number }}
+          path: |
+            build/*.log
+            build/*.xcresult
           retention-days: 7
