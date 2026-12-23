@@ -75,6 +75,7 @@ struct RootView: View {
     @State private var showHeader = true
     @State private var homeReturn = 0
     @State private var search = false
+    @State private var notifications = false
     @State private var returnToShortsGallery = false
     @State private var skipDirectShorts = false
     @AppStorage("directShorts") private var directShorts = false
@@ -94,7 +95,7 @@ struct RootView: View {
                 NavigationStack(path:$homePath) {
                     Browsing(feed:.home,homeReturn:homeReturn,headerVisibility:{ visible in
                         if visible != showHeader { withAnimation(.easeOut(duration:0.18)) { showHeader = visible } }
-                    },allowPreviews:tab == 0 && !search && !settings && homePath.isEmpty && p.shortSession == nil)
+                    },allowPreviews:tab == 0 && !search && !notifications && !settings && homePath.isEmpty && p.shortSession == nil)
                         .toolbar(.hidden,for:.navigationBar)
                         .navigationDestination(isPresented:$search) { SearchView() }
                         .navigationDestination(for:ExploreDestination.self) { destination in
@@ -108,6 +109,16 @@ struct RootView: View {
                             if showHeader {
                                 HStack(spacing:10) {
                                     Spacer()
+                                    Button { notifications = true } label: {
+                                        ZStack(alignment:.topTrailing) {
+                                            homeIcon("Notifications",symbol:"bell")
+                                            if library.notifications.unreadCount > 0 {
+                                                Circle().fill(.red).frame(width:8,height:8).offset(x:-9,y:9)
+                                                    .accessibilityHidden(true)
+                                            }
+                                        }
+                                    }
+                                    .accessibilityIdentifier("home-notifications")
                                     Button { search = true } label: { homeIcon("Search",symbol:"magnifyingglass") }
                                     Button { settings = true } label: { homeIcon("Settings",symbol:"gearshape") }
                                 }.buttonStyle(.plain)
@@ -148,6 +159,7 @@ struct RootView: View {
                 skipDirectShorts = true
             }
         }
+        .sheet(isPresented: $notifications) { NotificationsView() }
         .sheet(isPresented: $settings) { Preferences() }
         .fullScreenCover(isPresented: $p.expanded) { WatchView() }
         .preferredColorScheme(theme == "Dark" || theme == "OLED Black" ? .dark : theme == "Light" ? .light : nil)

@@ -48,7 +48,15 @@ struct ShortsPlayer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(session: ShortSession,openGallery:@escaping () -> Void) {
+    private static var topSafeArea:CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where:\.isKeyWindow)?
+            .safeAreaInsets.top ?? 0
+    }
+
+    init(session:ShortSession,openGallery:@escaping () -> Void) {
         self.session = session
         self.openGallery = openGallery
         _clips = State(initialValue:session.clips)
@@ -162,13 +170,20 @@ struct ShortsPlayer: View {
         }
         .overlay(alignment:.topTrailing) {
             if immersive {
+                let topInset = Self.topSafeArea
+                let topPadding:CGFloat = topInset >= 54 ? 18 : (topInset >= 44 ? 11 : max(6,topInset + 4))
+                let trailingPadding:CGFloat = topInset >= 44 ? 22 : 12
                 TimelineView(.everyMinute) { tick in
                     Text(tick.date,format:.dateTime.hour().minute())
-                        .font(.subheadline.weight(.semibold)).monospacedDigit()
-                        .padding(.horizontal,10).padding(.vertical,5)
-                        .background(.black.opacity(0.48),in:Capsule())
+                        .font(.system(size:13,weight:.semibold)).monospacedDigit()
+                        .padding(.horizontal,8).padding(.vertical,3)
+                        .background(.black.opacity(0.45),in:Capsule())
                         .accessibilityIdentifier("shorts-clock")
-                }.padding(.top,8).padding(.trailing,12).allowsHitTesting(false)
+                }
+                .padding(.top,topPadding)
+                .padding(.trailing,trailingPadding)
+                .ignoresSafeArea(edges:.top)
+                .allowsHitTesting(false)
             }
         }
         .foregroundStyle(.white).preferredColorScheme(.dark).statusBarHidden(immersive)

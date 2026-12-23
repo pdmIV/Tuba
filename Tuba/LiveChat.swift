@@ -36,6 +36,14 @@ struct LiveChatBatch: Sendable {
     var nextToken:String?
     var timeoutMs = 5_000
     var modeTokens:[LiveChatMode:String] = [:]
+    var isReplay = false
+}
+
+struct LiveChatInitialPage: Sendable {
+    let batch:LiveChatBatch
+    let version:String
+    let visitor:String
+    let apiKey:String?
 }
 
 enum LiveChatError: LocalizedError, Sendable {
@@ -149,6 +157,7 @@ enum LiveChatParser {
             throw LiveChatError.unavailable
         }
         var batch = LiveChatBatch()
+        batch.isReplay = contents["isReplay"] as? Bool == true
         if let next = continuation(in:contents["continuations"]) {
             batch.nextToken = next.token
             batch.timeoutMs = next.timeoutMs
@@ -296,24 +305,106 @@ enum LiveChatClient {
         return result
     }
 
+    static func requestLanguage(_ code:String) -> String {
+        switch PreferredLanguage.normalizeTag(code) {
+        case "zh-hans": "zh-CN"
+        case "zh-hant": "zh-TW"
+        default: code.isEmpty ? "en" : code
+        }
+    }
+
+    static func htmlField(_ key:String,in html:String) -> String {
+        let pattern = "\"\(key)\"\\s*:\\s*\""
+        guard let range = html.range(of:pattern,options:.regularExpression) else { return "" }
+        return String(html[range.upperBound...].prefix(while:{ $0 != "\"" }).prefix(2048))
+    }
+
+    static func parseInitialPage(html:String) throws -> LiveChatInitialPage {
+        guard let data = FeedParser.scriptObject("ytInitialData",in:html) else {
+            throw LiveChatError.unavailable
+        }
+        let batch = try LiveChatParser.parse(data)
+        if batch.isReplay { throw LiveChatError.unavailable }
+        let version = htmlField("INNERTUBE_CLIENT_VERSION",in:html)
+        let visitor = htmlField("VISITOR_DATA",in:html)
+        let apiKey = htmlField("INNERTUBE_API_KEY",in:html)
+        return LiveChatInitialPage(
+            batch:batch,
+            version:version,
+            visitor:visitor,
+            apiKey:apiKey.isEmpty ? nil : apiKey
+        )
+    }
+
+    static func fetchInitialPage(
+        videoID:String,
+        language:String = PreferredLanguage.resolvedCode(),
+        transport:@Sendable (URLRequest) async throws -> (Data,URLResponse) = raw
+    ) async throws -> LiveChatInitialPage {
+        guard Clip.valid(videoID) else { throw LiveChatError.unavailable }
+        var components = URLComponents(string:"https://www.youtube.com/live_chat")!
+        components.queryItems = [
+            URLQueryItem(name:"is_popout",value:"1"),
+            URLQueryItem(name:"v",value:videoID),
+            URLQueryItem(name:"hl",value:requestLanguage(language))
+        ]
+        var request = URLRequest(url:components.url!)
+        request.setValue(Catalog.userAgent,forHTTPHeaderField:"User-Agent")
+        request.setValue("https://www.youtube.com/watch?v=\(videoID)",forHTTPHeaderField:"Referer")
+        let data:Data
+        let response:URLResponse
+        do {
+            (data,response) = try await transport(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw LiveChatError.network
+        }
+        try Task.checkCancellation()
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw LiveChatError.http(status) }
+        guard data.count <= 8_000_000 else { throw LiveChatError.invalidResponse }
+        return try parseInitialPage(html:String(decoding:data,as:UTF8.self))
+    }
+
     static func fetch(
         continuation:String,
         version:String,
         visitor:String,
+        apiKey:String? = nil,
+        videoID:String? = nil,
         language:String = PreferredLanguage.resolvedCode(),
         transport:@Sendable (URLRequest) async throws -> (Data,URLResponse) = raw
     ) async throws -> LiveChatBatch {
         guard !continuation.isEmpty,!version.isEmpty else { throw LiveChatError.unavailable }
-        var request = URLRequest(url:URL(string:"https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false")!)
+        var components = URLComponents(string:"https://www.youtube.com/youtubei/v1/live_chat/get_live_chat")!
+        var queryItems = [URLQueryItem(name:"prettyPrint",value:"false")]
+        if let apiKey,!apiKey.isEmpty {
+            queryItems.append(URLQueryItem(name:"key",value:apiKey))
+        }
+        components.queryItems = queryItems
+        var request = URLRequest(url:components.url!)
         request.httpMethod = "POST"
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.setValue(Catalog.userAgent,forHTTPHeaderField:"User-Agent")
-        let client:[String:String] = [
+        request.setValue("https://www.youtube.com",forHTTPHeaderField:"Origin")
+        if let videoID,Clip.valid(videoID) {
+            request.setValue("https://www.youtube.com/live_chat?is_popout=1&v=\(videoID)",forHTTPHeaderField:"Referer")
+        } else {
+            request.setValue("https://www.youtube.com",forHTTPHeaderField:"Referer")
+        }
+        request.setValue("1",forHTTPHeaderField:"X-YouTube-Client-Name")
+        request.setValue(version,forHTTPHeaderField:"X-YouTube-Client-Version")
+        var client:[String:Any] = [
             "clientName":"WEB",
             "clientVersion":version,
-            "hl":language,
-            "visitorData":visitor
+            "hl":requestLanguage(language)
         ]
+        // InnerTube rejects an empty visitorData string with HTTP 400.
+        if !visitor.isEmpty {
+            client["visitorData"] = visitor
+            request.setValue(visitor,forHTTPHeaderField:"X-Goog-Visitor-Id")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject:[
             "context":["client":client],
             "continuation":continuation
@@ -356,6 +447,7 @@ final class LiveChatFeed {
     @ObservationIgnored private var activeToken:String?
     @ObservationIgnored private var version = ""
     @ObservationIgnored private var visitor = ""
+    @ObservationIgnored private var apiKey:String?
     @ObservationIgnored private var currentClip:Clip?
     @ObservationIgnored private var currentSource = Page()
     @ObservationIgnored private var consumers = Set<UUID>()
@@ -372,6 +464,7 @@ final class LiveChatFeed {
             activeToken = nil
             version = ""
             visitor = ""
+            apiKey = nil
             loading = false
             ended = false
             problem = nil
@@ -445,10 +538,26 @@ final class LiveChatFeed {
 
         if activeToken == nil || version.isEmpty {
             loading = true
-            if let initial = source.liveChatToken,!source.version.isEmpty {
+            // Prefer YouTube's dedicated popout live_chat page: it returns initial
+            // messages plus fresh INNERTUBE_API_KEY, VISITOR_DATA and continuation.
+            if let initial = try? await LiveChatClient.fetchInitialPage(videoID:clip.id) {
+                guard !Task.isCancelled,self.generation == token else { return }
+                if !initial.batch.modeTokens.isEmpty { modeTokens = initial.batch.modeTokens }
+                chat.apply(initial.batch)
+                if !initial.version.isEmpty { version = initial.version }
+                visitor = initial.visitor
+                apiKey = initial.apiKey
+                activeToken = initial.batch.modeTokens[.live] ?? initial.batch.nextToken
+                loading = false
+                if activeToken == nil && initial.batch.messages.isEmpty {
+                    ended = true
+                    return
+                }
+            } else if let initial = source.liveChatToken,!source.version.isEmpty {
                 activeToken = initial
                 version = source.version
                 visitor = source.visitor
+                loading = false
             } else {
                 do {
                     let page = try await Catalog.shared.page(.related(clip.id))
@@ -469,21 +578,33 @@ final class LiveChatFeed {
                     problem = "Live chat unavailable. Try opening YouTube."
                     return
                 }
+                loading = false
             }
-            loading = false
         }
 
         var failures = 0
+        var refreshedSession = false
         while !Task.isCancelled && self.generation == token {
             guard let continuation = activeToken,!version.isEmpty else {
                 ended = true
                 return
             }
             do {
-                let batch = try await LiveChatClient.fetch(continuation:continuation,version:version,visitor:visitor)
+                let batch = try await LiveChatClient.fetch(
+                    continuation:continuation,
+                    version:version,
+                    visitor:visitor,
+                    apiKey:apiKey,
+                    videoID:clip.id
+                )
                 guard !Task.isCancelled,self.generation == token else { return }
                 failures = 0
+                refreshedSession = false
                 problem = nil
+                if batch.isReplay {
+                    ended = true
+                    return
+                }
                 if !batch.modeTokens.isEmpty && modeTokens.isEmpty {
                     modeTokens = batch.modeTokens
                     if mode == .live,let liveToken = batch.modeTokens[.live],liveToken != continuation,chat.messages.isEmpty {
@@ -505,6 +626,22 @@ final class LiveChatFeed {
                 if case .unavailable = error {
                     ended = true
                     return
+                }
+                // On HTTP 400 (stale watch-page token / missing visitorData), refresh once from popout.
+                if case .http(400) = error,!refreshedSession {
+                    refreshedSession = true
+                    if let fresh = try? await LiveChatClient.fetchInitialPage(videoID:clip.id) {
+                        guard !Task.isCancelled,self.generation == token else { return }
+                        if !fresh.batch.modeTokens.isEmpty { modeTokens = fresh.batch.modeTokens }
+                        chat.apply(fresh.batch)
+                        if !fresh.version.isEmpty { version = fresh.version }
+                        visitor = fresh.visitor
+                        apiKey = fresh.apiKey
+                        if let next = fresh.batch.nextToken {
+                            activeToken = next
+                            continue
+                        }
+                    }
                 }
                 failures += 1
                 problem = error.errorDescription

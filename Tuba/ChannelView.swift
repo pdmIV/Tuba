@@ -55,6 +55,7 @@ struct ChannelHeader: View {
             HStack {
                 ChannelIdentity(clip:owner)
                 Spacer()
+                ChannelAlertButton(clip:owner)
                 ChannelButton(clip:owner)
             }
             ScrollView(.horizontal) {

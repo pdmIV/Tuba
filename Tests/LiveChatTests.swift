@@ -230,4 +230,53 @@ final class LiveChatTests: XCTestCase {
         XCTAssertEqual(LiveChatParser.clampTimeout(60_000),LiveChatParser.maximumPollMs)
         XCTAssertEqual(LiveChatParser.clampTimeout(3_500),3_500)
     }
+
+    func testClientOmitsEmptyVisitorDataAndSetsRequiredHeaders() async throws {
+        let payload = Data(#"{"continuationContents":{"liveChatContinuation":{"continuations":[{"timedContinuationData":{"timeoutMs":3000,"continuation":"c2"}}],"actions":[]}}}"#.utf8)
+        let batch = try await LiveChatClient.fetch(
+            continuation:"c1",
+            version:"2.20261222.00.00",
+            visitor:"",
+            apiKey:"AIzaTestKey",
+            videoID:"abcdefghijk",
+            language:"zh-Hans"
+        ) { request in
+            XCTAssertEqual(request.url?.absoluteString,"https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false&key=AIzaTestKey")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Origin"),"https://www.youtube.com")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Referer"),"https://www.youtube.com/live_chat?is_popout=1&v=abcdefghijk")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"X-YouTube-Client-Name"),"1")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"X-YouTube-Client-Version"),"2.20261222.00.00")
+            XCTAssertNil(request.value(forHTTPHeaderField:"X-Goog-Visitor-Id"))
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(request.httpBody)) as? ObjectMap)
+            let client = try XCTUnwrap((body["context"] as? ObjectMap)?["client"] as? ObjectMap)
+            XCTAssertNil(client["visitorData"])
+            XCTAssertEqual(client["hl"] as? String,"zh-CN")
+            let response = HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:nil)!
+            return (payload,response)
+        }
+        XCTAssertEqual(batch.nextToken,"c2")
+    }
+
+    func testParseInitialPopoutPage() throws {
+        let html = #"""
+        <script>
+        "INNERTUBE_CLIENT_VERSION": "2.20261222.01.00",
+        "VISITOR_DATA": "Cgt0ZXN0",
+        "INNERTUBE_API_KEY": "AIzaPopoutKey"
+        </script>
+        <script>window["ytInitialData"] = {"continuationContents":{"liveChatContinuation":{"continuations":[{"invalidationContinuationData":{"timeoutMs":5000,"continuation":"popout-c1"}}],"actions":[{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"p1","authorName":{"simpleText":"Sam"},"message":{"runs":[{"text":"Live now!"}]}}}}}]}}};</script>
+        """#
+        let initial = try LiveChatClient.parseInitialPage(html:html)
+        XCTAssertEqual(initial.version,"2.20261222.01.00")
+        XCTAssertEqual(initial.visitor,"Cgt0ZXN0")
+        XCTAssertEqual(initial.apiKey,"AIzaPopoutKey")
+        XCTAssertEqual(initial.batch.nextToken,"popout-c1")
+        XCTAssertEqual(initial.batch.messages.map(\.text),["Live now!"])
+
+        let replayHTML = html.replacingOccurrences(
+            of:#""liveChatContinuation":{"continuations""#,
+            with:#""liveChatContinuation":{"isReplay":true,"continuations""#
+        )
+        XCTAssertThrowsError(try LiveChatClient.parseInitialPage(html:replayHTML))
+    }
 }

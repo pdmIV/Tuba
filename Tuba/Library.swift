@@ -64,6 +64,7 @@ final class Library {
     let downloads:VideoDownloads
     let transcriptInsights:TranscriptInsights
     let homeQuality:HomeQuality
+    let notifications:NotificationCenterStore
     // Some public cards omit the badge. Remember playback denials only for this session.
     var membersOnly = Set<String>()
     private let container: ModelContainer?
@@ -88,6 +89,7 @@ final class Library {
         insights.onSummarySaved = { [weak engine] id in engine?.transcriptReady(for:id) }
         downloads = VideoDownloads(ephemeral:ephemeral)
         homeQuality = HomeQuality(ephemeral:ephemeral)
+        notifications = NotificationCenterStore(ephemeral:ephemeral)
         do {
             let container = try ModelContainer(for:Shelf.self,configurations:ModelConfiguration(
                 isStoredInMemoryOnly:ephemeral,cloudKitDatabase:.none))
