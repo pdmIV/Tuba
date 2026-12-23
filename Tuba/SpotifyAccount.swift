@@ -224,6 +224,7 @@ final class SpotifyAccount {
     private(set) var syncedPlays = 0
     var message: String?
 
+    @ObservationIgnored var onCredentialChanged: (() -> Void)?
     @ObservationIgnored private var access: String?
     @ObservationIgnored private var expiry = Date.distantPast
     @ObservationIgnored private var sessionID = UUID()
@@ -258,6 +259,77 @@ final class SpotifyAccount {
     func refreshClientID() {
         guard !connected && !busy, let value = try? SpotifyClientKey.read(), SpotifyAuth.validClientID(value) else { return }
         client = value
+    }
+
+    func setClientIDFromCloud(_ id: String) {
+        let clean = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SpotifyAuth.validClientID(clean) else { return }
+        if !connected || client == clean {
+            client = clean
+            try? SpotifyClientKey.write(clean)
+        }
+    }
+
+    func exportPortableCredential(deviceID: String = CloudDeviceIdentity.current()) -> CloudSpotifyOAuthRecord? {
+        guard connected, SpotifyAuth.validClientID(client),
+              let refresh = try? SpotifyRefreshKey.read(client), !refresh.isEmpty else {
+            return nil
+        }
+        let issued = defaults?.double(forKey: "spotifyTokenIssuedAt") ?? 0
+        let rotated = defaults?.double(forKey: "spotifyTokenRotatedAt") ?? 0
+        let rev = Int64(defaults?.integer(forKey: "spotifyTokenRevision") ?? 1)
+        let now = Date()
+        let issuedDate = issued > 0 ? Date(timeIntervalSince1970: issued) : now
+        let rotatedDate = rotated > 0 ? Date(timeIntervalSince1970: rotated) : issuedDate
+        let cursor = defaults.flatMap { d -> TimeInterval? in
+            let v = d.double(forKey: "spotifyLastPlayedCursor")
+            return v > 0 ? v : nil
+        }
+        return CloudSpotifyOAuthRecord(
+            clientID: client,
+            refreshToken: refresh,
+            revision: max(1, rev),
+            issuedAt: issuedDate,
+            rotatedAt: rotatedDate,
+            deviceID: deviceID,
+            revoked: false,
+            lastSyncedCursor: cursor
+        )
+    }
+
+    func applyPortableCredential(_ record: CloudSpotifyOAuthRecord) {
+        guard !busy else { return }
+        let localRev = Int64(defaults?.integer(forKey: "spotifyTokenRevision") ?? 0)
+        guard record.revision >= localRev else { return }
+        if record.revoked {
+            if connected && client == record.clientID && record.revision > localRev {
+                disconnect(notifyCloud: false)
+            }
+            return
+        }
+        guard SpotifyAuth.validClientID(record.clientID),
+              let refresh = record.refreshToken, !refresh.isEmpty else { return }
+        // Don't overwrite the same or newer local token.
+        let localToken = try? SpotifyRefreshKey.read(record.clientID)
+        if localToken == refresh && localRev == record.revision { return }
+        do {
+            try SpotifyRefreshKey.write(refresh, client: record.clientID)
+            try? SpotifyClientKey.write(record.clientID)
+            client = record.clientID
+            connected = true
+            access = nil
+            expiry = .distantPast
+            defaults?.set(record.clientID, forKey: "spotifyGrantClient")
+            defaults?.set(record.issuedAt.timeIntervalSince1970, forKey: "spotifyTokenIssuedAt")
+            defaults?.set(record.rotatedAt.timeIntervalSince1970, forKey: "spotifyTokenRotatedAt")
+            defaults?.set(Int(record.revision), forKey: "spotifyTokenRevision")
+            if let cursor = record.lastSyncedCursor,
+               cursor > (defaults?.double(forKey: "spotifyLastPlayedCursor") ?? 0) {
+                defaults?.set(cursor, forKey: "spotifyLastPlayedCursor")
+            }
+        } catch {
+            message = SpotifyError.storage.errorDescription
+        }
     }
 
     func connect(
@@ -316,7 +388,7 @@ final class SpotifyAccount {
         }
     }
 
-    func disconnect() {
+    func disconnect(notifyCloud: Bool = true) {
         sessionID = UUID()
         if !client.isEmpty { try? SpotifyRefreshKey.remove(client) }
         access = nil
@@ -333,6 +405,10 @@ final class SpotifyAccount {
         defaults?.removeObject(forKey: "spotifySyncedArtists")
         defaults?.removeObject(forKey: "spotifySyncedTracks")
         defaults?.removeObject(forKey: "spotifySyncedPlays")
+        defaults?.removeObject(forKey: "spotifyTokenIssuedAt")
+        defaults?.removeObject(forKey: "spotifyTokenRotatedAt")
+        defaults?.removeObject(forKey: "spotifyTokenRevision")
+        if notifyCloud { onCredentialChanged?() }
     }
 
     private func exchange(_ fields: [String:String]) async throws {
@@ -352,9 +428,19 @@ final class SpotifyAccount {
         let token = try JSONDecoder().decode(Token.self, from: data)
         let isNew = fields["grant_type"] == "authorization_code"
         if isNew, token.refresh_token == nil { throw SpotifyError.denied }
-        if let refresh = token.refresh_token { try SpotifyRefreshKey.write(refresh, client: client) }
+        let now = Date()
+        if let refresh = token.refresh_token {
+            try SpotifyRefreshKey.write(refresh, client: client)
+            let nextRev = (defaults?.integer(forKey: "spotifyTokenRevision") ?? 0) + 1
+            if isNew || (defaults?.double(forKey: "spotifyTokenIssuedAt") ?? 0) == 0 {
+                defaults?.set(now.timeIntervalSince1970, forKey: "spotifyTokenIssuedAt")
+            }
+            defaults?.set(now.timeIntervalSince1970, forKey: "spotifyTokenRotatedAt")
+            defaults?.set(nextRev, forKey: "spotifyTokenRevision")
+            onCredentialChanged?()
+        }
         access = token.access_token
-        expiry = Date().addingTimeInterval(TimeInterval(max(60, token.expires_in - 60)))
+        expiry = now.addingTimeInterval(TimeInterval(max(60, token.expires_in - 60)))
         connected = true
     }
 

@@ -7,12 +7,15 @@ struct TubaApp: App {
     @State private var account:YouTubeAccount
     @State private var spotify:SpotifyAccount
     @State private var player: Playback
+    @State private var cloud: CloudSyncCoordinator
+    @State private var cloudHost: AppCloudHost
     @Environment(\.scenePhase) private var scene
     static let testing = ProcessInfo.processInfo.arguments.contains("-fixture") || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     init() {
         let account = YouTubeAccount()
         _account = State(initialValue:account)
-        _spotify = State(initialValue:SpotifyAccount(ephemeral: Self.testing))
+        let spotify = SpotifyAccount(ephemeral: Self.testing)
+        _spotify = State(initialValue:spotify)
         let library = Library(ephemeral: Self.testing)
         #if DEBUG && targetEnvironment(simulator)
         if Self.testing && ProcessInfo.processInfo.arguments.contains("-history") {
@@ -20,7 +23,26 @@ struct TubaApp: App {
             library.data.remember(Clip(id:"fixture",title:"Resume me"),at:15,duration:90)
         }
         #endif
-        _player = State(initialValue: Playback(library:library,account:account))
+        let playback = Playback(library:library,account:account)
+        _player = State(initialValue: playback)
+
+        let cloud = CloudSyncCoordinator(ephemeral: Self.testing)
+        let host = AppCloudHost(account: account, spotify: spotify, library: library, player: playback)
+        cloud.attach(host: host)
+
+        account.onAccountChanged = { [weak cloud] in cloud?.refreshAccountBinding() }
+        spotify.onCredentialChanged = { [weak cloud] in cloud?.markDirty(.credentials) }
+        library.onLibraryChanged = { [weak cloud] in cloud?.markDirty(.library) }
+        library.onHistoryChanged = { [weak cloud] in cloud?.markDirty(.history) }
+        library.onHistoryCleared = { [weak cloud] in cloud?.recordHistoryCleared() }
+        library.flow.onCloudEvent = { [weak cloud] event in cloud?.recordFlowEvent(event) }
+        library.flow.onCloudMutation = { [weak cloud] in cloud?.markDirty(.flowNeuro) }
+        library.flow.onCloudReset = { [weak cloud] in cloud?.recordHistoryCleared() }
+        library.homeQuality.onChange = { [weak cloud] in cloud?.markDirty(.flowNeuro) }
+        library.transcriptInsights.onCredentialsChanged = { [weak cloud] in cloud?.markDirty(.credentials) }
+
+        _cloud = State(initialValue: cloud)
+        _cloudHost = State(initialValue: host)
     }
     var body: some Scene {
         WindowGroup {
@@ -29,9 +51,14 @@ struct TubaApp: App {
                 .environment(player.library)
                 .environment(account)
                 .environment(spotify)
+                .environment(cloud)
                 .tint(Palette.color(accent))
                 .task(id:account.sessionID) {
                     if account.connected && account.channel == nil && !account.busy { await account.refresh() }
+                    cloud.refreshAccountBinding()
+                }
+                .onChange(of: account.channel?.id) { _, _ in
+                    cloud.refreshAccountBinding()
                 }
                 .onChange(of: player.library.privateMode) { _, paused in
                     if paused { account.homeSession.stopReading() }
@@ -45,14 +72,110 @@ struct TubaApp: App {
                         account.refreshClientID()
                         spotify.refreshClientID()
                         account.scheduleHistoryRestore()
+                        cloud.handleForeground()
                     } else {
                         player.endBoost()
                         player.savePosition()
                         player.library.flush()
                         Task { await player.library.flow.flush() }
+                        cloud.flushPendingIfPossible()
                     }
                 }
         }
+    }
+}
+
+@MainActor
+private final class AppCloudHost: CloudSyncHost {
+    private unowned let account: YouTubeAccount
+    private unowned let spotify: SpotifyAccount
+    private unowned let library: Library
+    private unowned let player: Playback
+
+    init(account: YouTubeAccount, spotify: SpotifyAccount, library: Library, player: Playback) {
+        self.account = account
+        self.spotify = spotify
+        self.library = library
+        self.player = player
+    }
+
+    var currentAccountID: String? { account.channel?.id }
+    var isAccountConnected: Bool { account.connected }
+    var hasDriveScope: Bool { account.hasDriveScope }
+    var isPrivateMode: Bool { library.privateMode }
+    var googleClientID: String { account.client }
+
+    func driveAccessToken() async throws -> String {
+        try await account.driveAccessToken()
+    }
+
+    func notifyDriveScopeRevoked() {
+        account.markDriveScopeRevoked()
+    }
+
+    func snapshotLibrary() -> LibraryData {
+        library.data
+    }
+
+    func applyLibrary(_ data: LibraryData) {
+        library.applyCloudLibrary(data)
+    }
+
+    func snapshotFlow() -> FlowState {
+        library.flow.state
+    }
+
+    func applyFlow(_ state: FlowState) {
+        library.flow.applyCloudState(state)
+    }
+
+    func snapshotHomeQuality() -> HomeQualityState {
+        library.homeQuality.state
+    }
+
+    func applyHomeQuality(_ state: HomeQualityState) {
+        library.homeQuality.replaceState(state)
+    }
+
+    func readSpotifyClientID() -> String? {
+        spotify.client.isEmpty ? nil : spotify.client
+    }
+
+    func applySpotifyClientID(_ clientID: String) {
+        spotify.setClientIDFromCloud(clientID)
+    }
+
+    func readSpotifyOAuth() -> CloudSpotifyOAuthRecord? {
+        spotify.exportPortableCredential()
+    }
+
+    func applySpotifyOAuth(_ record: CloudSpotifyOAuthRecord) {
+        spotify.applyPortableCredential(record)
+    }
+
+    func readAPIKeys() -> [String: String] {
+        library.transcriptInsights.allStoredKeys()
+    }
+
+    func applyAPIKey(_ value: String?, for account: String) {
+        library.transcriptInsights.applyCloudAPIKey(value, for: account)
+    }
+
+    func refreshPreferencesObservers() {
+        player.autoplay = UserDefaults.standard.bool(forKey: "autoplay")
+        player.skipSponsors = UserDefaults.standard.bool(forKey: "sponsors")
+        player.preferredLanguage = PreferredLanguage.stored()
+        if let raw = UserDefaults.standard.string(forKey: "transcriptProvider"),
+           let provider = TranscriptProvider(rawValue: raw) {
+            library.transcriptInsights.provider = provider
+        }
+        if let dict = UserDefaults.standard.dictionary(forKey: "transcriptEndpoint"),
+           let address = dict["address"] as? String,
+           let model = dict["model"] as? String,
+           let endpoint = try? TranscriptEndpoint(address: address, model: model) {
+            try? library.transcriptInsights.saveEndpoint(endpoint)
+        }
+        library.notifications.reloadFromDefaults()
     }
 }
 

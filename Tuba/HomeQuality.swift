@@ -292,6 +292,7 @@ final class HomeQuality {
     private static let storageKey = "homeQualitySignals"
     private let defaults: UserDefaults?
     private(set) var state = HomeQualityState()
+    @ObservationIgnored var onChange: (() -> Void)?
 
     init(ephemeral: Bool = false, storage: UserDefaults = .standard) {
         defaults = ephemeral ? nil : storage
@@ -312,11 +313,18 @@ final class HomeQuality {
         next.recordOutcome(clip: clip, lane: lane, positive: positive, skipped: skipped, tags: tags, now: now)
         state = next
         save()
+        onChange?()
+    }
+
+    func replaceState(_ next: HomeQualityState) {
+        state = next
+        save()
     }
 
     func reset() {
         state = HomeQualityState()
         defaults?.removeObject(forKey: Self.storageKey)
+        onChange?()
     }
 
     private func save() {

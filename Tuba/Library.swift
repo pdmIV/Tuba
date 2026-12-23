@@ -70,7 +70,23 @@ final class Library {
     private let container: ModelContainer?
     private let shelf: Shelf
     @ObservationIgnored private var pendingSave:Task<Void,Never>?
-    var data = LibraryData() { didSet { scheduleSave() } }
+    @ObservationIgnored private var applyingCloud = false
+    @ObservationIgnored var onLibraryChanged: (() -> Void)?
+    @ObservationIgnored var onHistoryChanged: (() -> Void)?
+    @ObservationIgnored var onHistoryCleared: (() -> Void)?
+    var data = LibraryData() { didSet {
+        scheduleSave()
+        guard !applyingCloud else { return }
+        if oldValue.saved != data.saved || oldValue.liked != data.liked ||
+            oldValue.disliked != data.disliked || oldValue.follows != data.follows ||
+            oldValue.hidden != data.hidden || oldValue.lists != data.lists {
+            onLibraryChanged?()
+        }
+        if !privateMode && (oldValue.history != data.history || oldValue.watchedIDs != data.watchedIDs ||
+            oldValue.recent != data.recent) {
+            onHistoryChanged?()
+        }
+    } }
     var warning: String?
     var privateMode = UserDefaults.standard.bool(forKey: "private") {
         didSet {
@@ -163,6 +179,12 @@ final class Library {
         updated.disliked = disliked
         data = updated
     }
+    func applyCloudLibrary(_ incoming: LibraryData) {
+        applyingCloud = true
+        defer { applyingCloud = false }
+        data = incoming
+    }
+
     func clearHistory() {
         flow.reset()
         homeQuality.reset()
@@ -170,5 +192,6 @@ final class Library {
         var d = data
         d.watchedIDs = []; d.history = []; d.progress = [:]; d.position = [:]; d.recent = []
         data = d
+        onHistoryCleared?()
     }
 }

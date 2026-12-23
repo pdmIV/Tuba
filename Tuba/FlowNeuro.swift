@@ -896,6 +896,10 @@ final class FlowEngine {
     func origin(for id:String) -> FlowLane? { origins[id] }
     var laneOrigins:[String:FlowLane] { origins }
     @ObservationIgnored private var paused = false
+    @ObservationIgnored var onCloudEvent: ((FlowCloudEvent) -> Void)?
+    @ObservationIgnored var onCloudMutation: (() -> Void)?
+    @ObservationIgnored var onCloudReset: (() -> Void)?
+    @ObservationIgnored private var cloudDeviceID = CloudDeviceIdentity.current()
     private static let key = "flowProfileV3"
     private static let legacy = "flowProfileV2"
     private(set) var revision = 0
@@ -954,6 +958,7 @@ final class FlowEngine {
     }
     func edit(_ change:@escaping @Sendable (inout FlowState)->Void) {
         enqueue { state,_ in change(&state) }
+        onCloudMutation?()
     }
     func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = []) {
         let now = Date(), lane = origins[clip.id]
@@ -963,9 +968,11 @@ final class FlowEngine {
                 if event == .like { state.music?.listen(clip,to:0,liked:true,now:now) }
                 else { state.music?.dislike(clip.artistKey,now:now) }
             }
+            emitFlowEvent(action: event, clip: clip, now: now)
             return
         }
         guard enabled else { return }
+        emitFlowEvent(action: event, clip: clip, now: now)
         let available = event == .search ? nil : transcriptTopics(clip.id)
         let topics = available ?? []
         if event == .like || event == .save || event.fraction > 0 {
@@ -1017,6 +1024,13 @@ final class FlowEngine {
                 if state.music == nil { state.music = FlowMusic() }
                 state.music?.skip(clip,now:now)
             }
+            onCloudEvent?(FlowCloudEvent(
+                id: FlowCloudEvent.deterministicID(kind: .musicSkip, target: clip.id, deviceID: cloudDeviceID, timestamp: now),
+                kind: .musicSkip,
+                clip: clip,
+                deviceID: cloudDeviceID,
+                timestamp: now
+            ))
             return
         }
         let genres = FlowMusic.extractGenres(tags:tags,title:clip.title)
@@ -1027,6 +1041,15 @@ final class FlowEngine {
                 state.music?.recordExtraGenres(Array(genres.dropFirst()),now:now)
             }
         }
+        onCloudEvent?(FlowCloudEvent(
+            id: FlowCloudEvent.deterministicID(kind: .musicListen, target: clip.id, deviceID: cloudDeviceID, timestamp: now),
+            kind: .musicListen,
+            clip: clip,
+            fraction: min(1, fraction),
+            genres: genres,
+            deviceID: cloudDeviceID,
+            timestamp: now
+        ))
     }
     func recordMusicImpressions(_ ids:Set<String>,now:Date = Date()) {
         let fresh = ids.filter { id in
@@ -1097,6 +1120,42 @@ final class FlowEngine {
             else { state.home = incoming.home; state.shorts = incoming.shorts; state.historySeed = incoming.historySeed; session = nil }
         }
     }
+    func applyCloudState(_ incoming: FlowState) {
+        guard !paused else { return }
+        epoch += 1
+        work?.cancel(); work = nil
+        state = incoming
+        session = nil
+        revision &+= 1
+        persist()
+    }
+    private func emitFlowEvent(action: FlowAction, clip: Clip, now: Date) {
+        guard !paused, let onCloudEvent else { return }
+        let kind: FlowCloudEvent.Kind
+        var fraction: Double?
+        var minutes: Double?
+        switch action {
+        case .open: kind = .open
+        case .like: kind = .like
+        case .hide: kind = .hide
+        case .search: kind = .search
+        case .skip: kind = .skip
+        case .save: kind = .save
+        case let .watch(f, m):
+            kind = .watch
+            fraction = f
+            minutes = m
+        }
+        onCloudEvent(FlowCloudEvent(
+            id: FlowCloudEvent.deterministicID(kind: kind, target: clip.id, deviceID: cloudDeviceID, timestamp: now),
+            kind: kind,
+            clip: clip,
+            fraction: fraction,
+            minutes: minutes,
+            deviceID: cloudDeviceID,
+            timestamp: now
+        ))
+    }
     func reset() {
         recentFeedback = nil
         epoch += 1
@@ -1105,6 +1164,7 @@ final class FlowEngine {
         defaults?.removeObject(forKey:Self.key)
         defaults?.removeObject(forKey:Self.legacy)
         storageError = false
+        onCloudReset?()
     }
 }
 

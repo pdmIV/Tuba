@@ -54,6 +54,7 @@ final class TranscriptInsights {
 
     private let defaults:UserDefaults?
     @ObservationIgnored var onSummarySaved:((String) -> Void)?
+    @ObservationIgnored var onCredentialsChanged:(() -> Void)?
     private var saved:[Saved] = []
     private var revision = 0
     private var failure:(video:String,provider:TranscriptProvider,message:String)?
@@ -187,6 +188,33 @@ final class TranscriptInsights {
         defer { refreshKeyStatus() }
         try TranscriptAPIKey.remove(account:account)
         failure = nil
+        onCredentialsChanged?()
+    }
+    func allStoredKeys() -> [String: String] {
+        guard defaults != nil else { return [:] }
+        var result: [String: String] = [:]
+        if let openAI = try? TranscriptAPIKey.read(account: "OpenAI"), !openAI.isEmpty {
+            result["OpenAI"] = openAI
+        }
+        if let servers = try? TranscriptAPIKey.serverAccounts() {
+            for account in servers {
+                if let value = try? TranscriptAPIKey.read(account: account), !value.isEmpty {
+                    result[account] = value
+                }
+            }
+        }
+        return result
+    }
+    func applyCloudAPIKey(_ value: String?, for account: String) {
+        guard defaults != nil else { return }
+        guard account == "OpenAI" || account.hasPrefix("Compatible:") else { return }
+        if let value, !value.isEmpty {
+            let storage = (try? TranscriptAPIKey.storage(account: account)) ?? .device
+            try? TranscriptAPIKey.store(value, account: account, storage: storage)
+        } else {
+            try? TranscriptAPIKey.remove(account: account)
+        }
+        refreshKeyStatus()
     }
     func saveEndpoint(_ value:TranscriptEndpoint?) throws {
         guard let defaults,runningVideo == nil else { return }
@@ -211,6 +239,7 @@ final class TranscriptInsights {
             try TranscriptAPIKey.remove(account:account)
         }
         failure = nil
+        onCredentialsChanged?()
     }
 
     func analyze(_ clip:Clip,watchPage:Task<Page?,Never>?,allowed:@MainActor () -> Bool) async {

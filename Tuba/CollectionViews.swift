@@ -345,6 +345,7 @@ struct Preferences: View {
                         } label: { Label("Import watch-history.json",systemImage:"square.and.arrow.down") }
                             .accessibilityIdentifier("settings-watch-history")
                         AccountLink()
+                        CloudSettingsLink()
                         NavigationLink {
                             SpotifyView()
                         } label: { Label("Spotify taste",systemImage:"music.note.list") }

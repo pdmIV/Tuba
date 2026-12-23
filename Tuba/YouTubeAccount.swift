@@ -5,7 +5,7 @@ import Observation
 import Security
 
 enum AccountError: LocalizedError {
-    case upgrade, disabled, setup, invalidResponse, denied, session, storage, api(Int)
+    case upgrade, disabled, setup, invalidResponse, denied, session, storage, accountMismatch, api(Int)
     var errorDescription: String? {
         switch self {
         case .upgrade: "Open Settings → YouTube account → Enable YouTube actions to grant permission."
@@ -15,6 +15,7 @@ enum AccountError: LocalizedError {
         case .invalidResponse: "The response didn’t match this sign-in attempt. Start again."
         case .session: "Sign in again. Check the client ID, bundle ID and Google consent settings."
         case .storage: "iOS couldn’t access the Keychain. Check the signing profile."
+        case .accountMismatch: "Please authorize Google Drive using the same Google account connected to YouTube."
         case .api(403): "Check that YouTube Data API v3 is enabled and the account granted read access. The project may also be over quota."
         case .api(let code): "YouTube returned an error (\(code)). Pull down to retry."
         }
@@ -24,6 +25,7 @@ enum AccountError: LocalizedError {
 struct GoogleAuthorization {
     static let readScope = "https://www.googleapis.com/auth/youtube.readonly"
     static let scope = "https://www.googleapis.com/auth/youtube.force-ssl"
+    static let driveAppDataScope = "https://www.googleapis.com/auth/drive.appdata"
     let client: String
     let scheme: String
     let verifier: String
@@ -49,13 +51,17 @@ struct GoogleAuthorization {
         verifier = try Self.random()
         state = try Self.random()
     }
-    func startURL() throws -> URL {
+    func startURL(includeDrive: Bool = false, incremental: Bool = false) throws -> URL {
         var parts = URLComponents(string:"https://accounts.google.com/o/oauth2/v2/auth")!
         let digest = SHA256.hash(data:Data(verifier.utf8))
-        let fields = ["client_id":client,"redirect_uri":redirect,"response_type":"code",
-                      "scope":Self.scope,"state":state,"code_challenge_method":"S256",
-                      "code_challenge":Self.urlSafe(Data(digest)),"prompt":"select_account consent"]
-        parts.queryItems = fields.map { URLQueryItem(name:$0.key,value:$0.value) }
+        let requestedScope = includeDrive ? "\(Self.scope) \(Self.driveAppDataScope)" : Self.scope
+        var fields = ["client_id":client,"redirect_uri":redirect,"response_type":"code",
+                      "scope":requestedScope,"state":state,"code_challenge_method":"S256",
+                      "code_challenge":Self.urlSafe(Data(digest)),"prompt": incremental ? "consent" : "select_account consent"]
+        if incremental {
+            fields["include_granted_scopes"] = "true"
+        }
+        parts.queryItems = fields.sorted { $0.key < $1.key }.map { URLQueryItem(name:$0.key,value:$0.value) }
         guard let url = parts.url else { throw AccountError.setup }
         return url
     }
@@ -173,7 +179,9 @@ final class YouTubeAccount {
     private(set) var client = ""
     private(set) var connected = false
     private(set) var canWrite = UserDefaults.standard.bool(forKey:"youtubeWriteGrant")
+    private(set) var hasDriveScope = UserDefaults.standard.bool(forKey:"youtubeDriveGrant")
     private(set) var sessionID = UUID()
+    @ObservationIgnored var onAccountChanged: (() -> Void)?
     @ObservationIgnored var historyRestore:Task<Void,Never>?
     @ObservationIgnored var historyDate:Date?
     var historyCloudAvailable:Bool?
@@ -227,7 +235,7 @@ final class YouTubeAccount {
     func refreshClientID() {
         if !connected && !busy,let value = try? OAuthClientKey.read(),GoogleAuthorization.valid(value) { client = value }
     }
-    private func exchange(_ fields:[String:String]) async throws {
+    private func exchange(_ fields:[String:String], preserveSessionOnGrant: Bool = false) async throws {
         var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/token")!,timeoutInterval:20)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type")
@@ -244,18 +252,21 @@ final class YouTubeAccount {
         let newGrant = fields["grant_type"] == "authorization_code"
         let scopes = token.scope?.split(separator:" ").map(String.init) ?? []
         let write = scopes.contains(GoogleAuthorization.scope) || (token.scope == nil && (newGrant || canWrite))
+        let drive = token.scope != nil ? scopes.contains(GoogleAuthorization.driveAppDataScope) : hasDriveScope
         if !write && !scopes.contains(GoogleAuthorization.readScope) && token.scope != nil { throw AccountError.denied }
-        if newGrant {
+        if newGrant && !preserveSessionOnGrant {
             guard write,token.refresh_token != nil else { throw AccountError.denied }
         }
         if let value = token.refresh_token { try RefreshKey.write(value,client:client) }
-        if newGrant {
+        if newGrant && !preserveSessionOnGrant {
             if UserDefaults.standard.string(forKey:"legacyHistoryChannel") == nil { Self.removeLegacyImport() }
             resetSession()
         }
         UserDefaults.standard.set(client,forKey:"youtubeGrantClient")
         canWrite = write
         UserDefaults.standard.set(write,forKey:"youtubeWriteGrant")
+        hasDriveScope = drive
+        UserDefaults.standard.set(drive,forKey:"youtubeDriveGrant")
         access = token.access_token
         expiry = Date().addingTimeInterval(TimeInterval(token.expires_in) - 60)
         connected = true
@@ -351,10 +362,73 @@ final class YouTubeAccount {
         let data = try await api(resource,fields)
         return try JSONDecoder().decode(ChannelPage.self,from:data)
     }
+    /// Requests incremental authorization for `drive.appdata` on the currently connected Google account.
+    /// Declining Drive access leaves YouTube authentication intact and returns false.
+    @discardableResult
+    func authorizeDrive(authorize: @MainActor (URL, String) async throws -> URL) async -> Bool {
+        guard connected, !busy, pending.isEmpty, GoogleAuthorization.valid(client) else { return false }
+        busy = true
+        defer { busy = false }
+        message = nil
+        let previousChannelID = channel?.id
+        let previousRefresh = try? RefreshKey.read(client)
+        let previousAccess = access
+        let previousExpiry = expiry
+        let previousDrive = hasDriveScope
+        do {
+            let auth = try GoogleAuthorization(client)
+            let result = try await authorize(auth.startURL(includeDrive: true, incremental: true), auth.scheme)
+            let code = try auth.code(from: result)
+            try await exchange(
+                ["client_id": client, "redirect_uri": auth.redirect, "code": code,
+                 "code_verifier": auth.verifier, "grant_type": "authorization_code"],
+                preserveSessionOnGrant: true
+            )
+            // Verify incremental consent stayed on the exact same YouTube/Google account.
+            if let expected = previousChannelID, !expected.isEmpty {
+                let fetched = try await fetch("channels").items.first
+                if let fetched, fetched.id != expected {
+                    // Roll back session token to prevent cross-account contamination.
+                    if let previousRefresh { try? RefreshKey.write(previousRefresh, client: client) }
+                    access = previousAccess
+                    expiry = previousExpiry
+                    hasDriveScope = previousDrive
+                    UserDefaults.standard.set(previousDrive, forKey: "youtubeDriveGrant")
+                    throw AccountError.accountMismatch
+                }
+            }
+            if !hasDriveScope {
+                message = "Google Drive access wasn’t granted. YouTube continues to work normally."
+                return false
+            }
+            onAccountChanged?()
+            return true
+        } catch ASWebAuthenticationSessionError.canceledLogin {
+            return false
+        } catch {
+            message = error.localizedDescription
+            return false
+        }
+    }
+
+    func driveAccessToken() async throws -> String {
+        guard connected else { throw CloudError.notSignedIn }
+        guard hasDriveScope else { throw CloudError.driveScopeRequired }
+        try await ensureToken()
+        guard let access, connected else { throw CloudError.authExpired }
+        return access
+    }
+
+    func markDriveScopeRevoked() {
+        hasDriveScope = false
+        UserDefaults.standard.set(false, forKey: "youtubeDriveGrant")
+    }
+
     private func load() async throws {
         channel = try await fetch("channels").items.first
         UserDefaults.standard.set(channel?.id,forKey:"youtubeHistoryOwner")
         scheduleHistoryRestore()
+        onAccountChanged?()
         async let savedRatings:Void = loadDislikes()
         async let savedLiked:Void = loadLiked()
         for name in ["subscriptions","playlists"] { try await readPage(name,after:nil) }
@@ -389,12 +463,15 @@ final class YouTubeAccount {
         Self.removeLegacyImport()
         resetSession()
         canWrite = false
+        hasDriveScope = false
         UserDefaults.standard.removeObject(forKey:"youtubeWriteGrant")
+        UserDefaults.standard.removeObject(forKey:"youtubeDriveGrant")
         UserDefaults.standard.removeObject(forKey:"youtubeGrantClient")
         connected = false
         access = nil
         expiry = .distantPast
         network.configuration.urlCache?.removeAllCachedResponses()
+        onAccountChanged?()
         guard let revoke else { return }
         var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/revoke")!,timeoutInterval:10)
         request.httpMethod = "POST"

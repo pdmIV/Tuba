@@ -159,6 +159,15 @@ final class NotificationCenterStore {
         }
     }
 
+    func reloadFromDefaults() {
+        guard let defaults else { return }
+        notifyCommentReplies = defaults.object(forKey: Self.repliesKey) as? Bool ?? true
+        if let data = defaults.data(forKey: Self.rulesKey),
+           let decoded = try? JSONDecoder().decode([String: ChannelNotificationRule].self, from: data) {
+            rules = decoded
+        }
+    }
+
     func rule(for channelID:String) -> ChannelNotificationRule {
         rules[channelID] ?? ChannelNotificationRule()
     }

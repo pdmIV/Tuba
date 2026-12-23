@@ -34,6 +34,7 @@ Tap the gear for playback speed, audio only, repeat, sleep timer, available capt
 | Creator sponsorships | Optional SponsorBlock integration in Settings. Only sponsor ranges are skipped. Use Undo to replay the last skipped range. |
 | Shorts, chapters and comments | Recent Shorts, vertical paging, timestamped chapters and comments (including animated GIF and image attachments), expandable threads and replies. Under regular videos, the comment preview prefers relevant comments that mention the current playback position. |
 | YouTube account | Sign in to personalize Home and Shorts, view synced Liked videos, like or dislike videos, subscribe or unsubscribe, post comments and reply to threads. |
+| Tuba Cloud | Optional Google Drive `appDataFolder` sync using your connected YouTube account — preferences, library, encrypted history, encrypted FlowNeuro profiles and optional encrypted API keys/Spotify credentials. |
 | Offline playback | Use **Download** on a compatible video and play it from **Library → Downloads**. Downloads need a public MP4 with video and audio; adaptive-only streams and livestreams aren't supported. |
 
 ## Controls and appearance
@@ -82,6 +83,26 @@ New keys are saved in the device-only Keychain. To make a key available after re
 4. Tap **Sign in with Google**. If you already signed in with read-only access, tap **Enable YouTube actions**. Confirm the account in Apple's authentication session. Open the account view from Settings or Library. Disconnect removes the local token and requests Google revocation. You can also manage [your Google permissions](https://myaccount.google.com/connections).
 
 Tuba requests `youtube.force-ssl` via authorization code with PKCE. The public OAuth client ID is saved to iCloud Keychain when sync is enabled. Refresh tokens live in the device-only Keychain. Access tokens stay in memory and only go to Google's APIs. Playback uses public streams. Google testing mode can require renewed sign-in.
+
+## Tuba Cloud
+
+Open **Settings → Tuba Cloud** after signing in to your YouTube account to back up and synchronize Tuba across reinstalls and devices using your own Google Drive's hidden application-data folder (`drive.appdata`). There is no separate Tuba Cloud account, backend server, or paid database.
+
+1. In your existing Google Cloud project, enable **Google Drive API** (`drive.googleapis.com`) and add `https://www.googleapis.com/auth/drive.appdata` under **Google Auth Platform → Data Access**.
+2. Sign in to **Settings → YouTube account** as usual.
+3. Open **Settings → Tuba Cloud**, turn on **Enable Tuba Cloud**, and approve the incremental Google Drive prompt. Declining leaves YouTube working normally.
+4. Set up your high-entropy recovery key and save it in a password manager or offline location. Tuba never uploads the plaintext recovery key or master encryption key to Google Drive.
+
+| File in `appDataFolder` | Contents | Encryption |
+| --- | --- | --- |
+| `tuba-manifest.json` | Schema version, file IDs, revisions, hashes, non-secret Google client ID metadata and recovery-key-wrapped master key | Unencrypted metadata |
+| `tuba-preferences.json` | Explicit allowlist of appearance, playback, feed, language, Transcript Insights endpoint and notification rules | Unencrypted |
+| `tuba-library.json` | Watch Later, local likes, dislikes, follows, hidden videos and local playlists with record-level tombstones | Unencrypted |
+| `tuba-history.enc` | Local watch history, progress positions and recent searches (opt-in) | AES-256-GCM |
+| `tuba-flowneuro.enc` | Video, Shorts, Music and HomeQuality personalization profiles plus deduplicated event log | AES-256-GCM |
+| `tuba-credentials.enc` | OpenAI key, custom server keys, Spotify Client ID and optional Spotify refresh token (opt-in) | AES-256-GCM |
+
+**Excluded:** Google YouTube/Drive OAuth tokens, downloaded media, thumbnails, caches, temporary transcripts, logs, playback queues and private-mode activity. Spotify Personal-tier refresh tokens rotate on refresh and expire after 180 days; concurrent refreshes on two devices can invalidate one session, in which case Tuba prompts reauthentication.
 
 ## Signed-in Home
 
