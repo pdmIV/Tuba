@@ -46,10 +46,28 @@ struct WatchView: View {
                                 }
                             }
                             .frame(width:width,height:fullScreen || sideBySide ? size.height : min(width * 9 / 16,size.height * 0.55))
-                            content(clip)
-                                .frame(width:fullScreen ? 0 : (sideBySide ? size.width-width : size.width),
-                                       height:fullScreen ? 0 : nil)
-                                .clipped().accessibilityHidden(fullScreen)
+                            let paneWidth = fullScreen ? 0 : (sideBySide ? size.width-width : size.width)
+                            Group {
+                                if comments && !p.isLive && clip != .sample {
+                                    CommentsInlinePanel(
+                                        clip:clip,
+                                        source:p.related,
+                                        initial:discussionKey == commentKey(clip) ? discussion : nil,
+                                        focusID:focusComment
+                                    ) {
+                                        withAnimation(.easeOut(duration:0.2)) {
+                                            comments = false
+                                            focusComment = nil
+                                        }
+                                    }
+                                    .id(clip.id)
+                                    .transition(.opacity)
+                                } else {
+                                    content(clip)
+                                }
+                            }
+                            .frame(width:paneWidth,height:fullScreen ? 0 : nil)
+                            .clipped().accessibilityHidden(fullScreen)
                         }
                     }
                     .ignoresSafeArea(.container,edges:fullScreen ? .all : [])
@@ -61,13 +79,12 @@ struct WatchView: View {
                 .persistentSystemOverlays(fullScreen ? .hidden : .automatic)
                 .toolbar(.hidden,for:.navigationBar)
                 .sheet(isPresented:$web) { WebSheet(clip:clip,seconds:p.isLive ? 0 : Int(p.elapsed)) }
-                .sheet(isPresented:$comments) {
-                    if p.isLive {
-                        LiveChatView(clip:clip,source:p.related,feed:liveChat).id(clip.id)
-                    } else {
-                        CommentsView(clip:clip,source:p.related,initial:discussionKey == commentKey(clip) ? discussion : nil,
-                                     focusID:focusComment).id(clip.id)
-                    }
+                .sheet(isPresented:Binding(get:{ comments && p.isLive },set:{ if !$0 { comments = false } })) {
+                    LiveChatView(clip:clip,source:p.related,feed:liveChat).id(clip.id)
+                }
+                .onChange(of:clip.id) { _,_ in
+                    comments = false
+                    focusComment = nil
                 }
                 .onChange(of:p.related.liveChatToken) { _,_ in
                     liveChat.updateSource(p.related,for:clip.id)
@@ -169,8 +186,14 @@ struct WatchView: View {
             RatingButton(clip:clip,rating:.dislike) { disliked in
                 action(disliked ? "Disliked" : "Dislike",disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown",active:disliked)
             }
-            Button { focusComment = nil; comments = true } label: {
-                action(p.isLive ? "Live chat" : "Comments",p.isLive ? "bubble.left.and.text.bubble.right" : "bubble.left")
+            Button {
+                focusComment = nil
+                if p.isLive { comments = true }
+                else { withAnimation(.easeOut(duration:0.2)) { comments.toggle() } }
+            } label: {
+                action(p.isLive ? "Live chat" : "Comments",
+                       p.isLive ? "bubble.left.and.text.bubble.right" : (comments ? "bubble.left.fill" : "bubble.left"),
+                       active:comments && !p.isLive)
             }
             ShareLink(item:clip.link) { action("Share","square.and.arrow.up") }
             Button { library.toggle(clip,in:\.saved) } label: {

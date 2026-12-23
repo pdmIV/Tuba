@@ -40,6 +40,7 @@ struct ShortsPlayer: View {
     @State private var discussion: Clip?
     @State private var transcriptClip: Clip?
     @State private var webClip: Clip?
+    @State private var channelClip: Clip?
     @State private var started = false
     @State private var immersive = true
     @Environment(Playback.self) private var p
@@ -98,7 +99,17 @@ struct ShortsPlayer: View {
                     HStack(alignment:.bottom,spacing:10) {
                         VStack(alignment:.leading,spacing:7) {
                             let current = p.current?.id == clip.id ? (p.current ?? clip) : clip
-                            if !current.channel.isEmpty { ChannelIdentity(clip:current) }
+                            if !current.channel.isEmpty {
+                                if !current.channelID.isEmpty {
+                                    Button { channelClip = current } label: {
+                                        ChannelIdentity(clip:current).contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Open \(current.channel) channel")
+                                } else {
+                                    ChannelIdentity(clip:current)
+                                }
+                            }
                             if !current.channelID.isEmpty { ChannelButton(clip:current).id(current.channelID).controlSize(.small) }
                             if !current.ageLabel.isEmpty { Text(current.ageLabel).font(.caption).foregroundStyle(.white.opacity(0.85)) }
                             Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(3)
@@ -191,6 +202,23 @@ struct ShortsPlayer: View {
                     .navigationTitle("Transcript Insights").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Done") { transcriptClip = nil } }
             }.presentationDetents([.medium,.large])
+        }
+        .sheet(item:$channelClip) { owner in
+            NavigationStack {
+                ChannelView(owner:owner)
+                    .toolbar {
+                        ToolbarItem(placement:.topBarTrailing) {
+                            Button("Done") { channelClip = nil }
+                        }
+                    }
+            }
+            .onChange(of:p.expanded) { _,expanded in
+                if expanded {
+                    p.inShorts = false
+                    channelClip = nil
+                    dismiss()
+                }
+            }
         }
         .sheet(item:$webClip) { clip in WebSheet(clip:clip,seconds:0) }
     }

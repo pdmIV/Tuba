@@ -190,125 +190,339 @@ extension YouTubeAccount {
     }
 }
 
+struct DiscussionFeedState: Sendable {
+    var rows:[DiscussionItem] = []
+    var cursor:String?
+
+    mutating func append(_ page:DiscussionPage) -> Int {
+        var seen = Set(rows.map(\.id))
+        let fresh = page.rows.filter { seen.insert($0.id).inserted }
+        rows += fresh
+        if let next = page.next,next != cursor,!fresh.isEmpty {
+            cursor = next
+        } else {
+            cursor = nil
+        }
+        return fresh.count
+    }
+
+    mutating func reset() {
+        rows = []
+        cursor = nil
+    }
+}
+
 struct CommentsView: View {
+    let clip:Clip
+    let source:Page
+    var initial:DiscussionStart?
+    var focusID:String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var posting = false
+
+    var body: some View {
+        NavigationStack {
+            CommentsPanelContent(clip:clip,source:source,initial:initial,focusID:focusID,
+                                 inline:false,posting:$posting,onTimestampSeek:{ dismiss() })
+                .navigationTitle("Comments").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { dismiss() }.disabled(posting) }
+        }
+        .interactiveDismissDisabled(posting)
+        .presentationDetents([.medium,.large])
+        .presentationBackgroundInteraction(.enabled(upThrough:.medium))
+    }
+}
+
+struct CommentsInlinePanel: View {
+    let clip:Clip
+    let source:Page
+    var initial:DiscussionStart?
+    var focusID:String?
+    let close:() -> Void
+    @State private var posting = false
+    @State private var loadedCount = 0
+
+    var body: some View {
+        VStack(spacing:0) {
+            HStack(spacing:8) {
+                Text("Comments").font(.headline)
+                if loadedCount > 0 {
+                    Text(loadedCount.formatted(.number.notation(.compactName)))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal,7)
+                        .padding(.vertical,2)
+                        .background(.quaternary,in:Capsule())
+                }
+                Spacer(minLength:0)
+                Button("Close comments",systemImage:"xmark.circle.fill",action:close)
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width:44,height:44)
+                    .contentShape(Rectangle())
+                    .disabled(posting)
+            }
+            .padding(.leading,16)
+            .padding(.trailing,6)
+            .padding(.vertical,4)
+            Divider()
+            CommentsPanelContent(clip:clip,source:source,initial:initial,focusID:focusID,
+                                 inline:true,posting:$posting,onCountChange:{ loadedCount = $0 })
+        }
+        .oledCanvas()
+    }
+}
+
+private struct CommentsPanelContent: View {
     @AppStorage("theme") private var rowTheme = "Dark"
     let clip:Clip
     let source:Page
     var initial:DiscussionStart?
     var focusID:String?
+    var inline:Bool
+    @Binding var posting:Bool
+    var onTimestampSeek:(() -> Void)? = nil
+    var onCountChange:((Int) -> Void)? = nil
+
     @Environment(YouTubeAccount.self) private var account
-    @Environment(\.dismiss) private var dismiss
-    @State private var rows:[DiscussionItem] = []
-    @State private var cursor:String?
+    @State private var state = DiscussionFeedState()
     @State private var page:Page?
     @State private var busy = false
     @State private var problem:String?
     @State private var target:DiscussionItem?
     @State private var draft = ""
-    @State private var posting = false
     @State private var disabled = false
     @State private var usePublic = false
     @State private var started = false
     @State private var sort = DiscussionSort.relevance
     @State private var posted:[String:[DiscussionItem]] = [:]
     @State private var postError:String?
+    @State private var scrolledToFocus = false
     @FocusState private var focused:Bool
 
+    private var ordered:[DiscussionItem] { sort.order(state.rows) }
+
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { reader in
-                List {
-                    Group {
-                        Picker("Sort comments",selection:$sort) {
-                            ForEach(DiscussionSort.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented).disabled(busy || posting)
-                        if sort == .likes {
-                            Text("Sorted by likes among loaded comments.").font(.footnote).foregroundStyle(.secondary)
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:0) {
+                    controlsHeader
+                        .padding(.horizontal,16)
+                        .padding(.top,10)
+                        .padding(.bottom,8)
+                    Divider()
+
+                    ForEach(Array(ordered.enumerated()),id:\.element.id) { index,item in
+                        ThreadView(clip:clip,item:item,base:page ?? source,usePublic:usePublic,
+                                   posted:posted[item.id] ?? [],onTimestampSeek:onTimestampSeek) {
+                            target = item
+                            focused = true
                         }
-                        if usePublic && account.connected {
-                            Text("Showing public comments. YouTube account actions are temporarily unavailable.").font(.footnote)
-                                .foregroundStyle(.secondary)
+                        .padding(.horizontal,16)
+                        .padding(.vertical,10)
+                        .disabled(posting)
+                        .id(item.id)
+                        .onAppear {
+                            if index >= max(0,ordered.count - 3) {
+                                triggerLoadMore()
+                            }
                         }
-                        ForEach(sort.order(rows)) { item in
-                            ThreadView(clip:clip,item:item,base:page ?? source,usePublic:usePublic,posted:posted[item.id] ?? []) {
-                                target = item
-                                focused = true
-                            }.disabled(posting).id(item.id)
-                        }
-                        if busy { ProgressView() }
-                        else if let problem {
-                            Text(problem).foregroundStyle(.secondary)
-                            if !disabled { Button("Try again") { Task { await load() } } }
-                        } else if cursor != nil {
-                            Button("More comments") { Task { await load() } }
-                        } else if rows.isEmpty { Text("No comments yet").foregroundStyle(.secondary) }
-                        Link("View conversation in YouTube",destination:clip.link)
-                    }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
-                }
-                .onChange(of:rows.count) { old,_ in
-                    if old == 0,sort == .relevance,let focusID { reader.scrollTo(focusID,anchor:.top) }
-                }
-                .oledList()
-                .scrollDismissesKeyboard(.interactively)
-            }
-            .safeAreaInset(edge:.bottom) {
-                if account.connected && !disabled && !usePublic {
-                    if account.canWrite { composer }
-                    else { Text("Enable YouTube actions in Settings to post.").font(.footnote).padding() }
+                        Divider().padding(.leading,58)
+                    }
+
+                    footer
+                        .frame(maxWidth:.infinity)
+                        .padding(.horizontal,16)
+                        .padding(.vertical,16)
                 }
             }
-            .navigationTitle("Comments").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() }.disabled(posting) }
-            .task(id:sort == .recent) {
-                cursor = nil
-                rows = []
-                page = nil
-                started = false
-                usePublic = false
-                if sort != .recent,let initial {
-                    apply(initial)
-                    rows = initial.discussion.rows
-                    cursor = initial.discussion.next
-                } else { await load() }
+            .scrollDismissesKeyboard(.interactively)
+            .oledCanvas()
+            .onChange(of:state.rows.count) { _,count in
+                onCountChange?(count)
+                if !scrolledToFocus,count > 0,sort == .relevance,let focusID {
+                    scrolledToFocus = true
+                    withAnimation(.easeOut(duration:0.2)) {
+                        reader.scrollTo(focusID,anchor:.top)
+                    }
+                }
             }
-            .accountProblem($postError)
         }
-        .interactiveDismissDisabled(posting)
-        .presentationDetents([.medium,.large])
+        .safeAreaInset(edge:.bottom,spacing:0) {
+            if account.connected && !disabled && !usePublic {
+                if account.canWrite { composer }
+                else {
+                    HStack(spacing:8) {
+                        Image(systemName:"info.circle").foregroundStyle(.secondary)
+                        Text("Enable YouTube actions in Settings to post.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Spacer(minLength:0)
+                    }
+                    .padding(.horizontal,16)
+                    .padding(.vertical,10)
+                    .background(.bar)
+                    .overlay(alignment:.top) { Divider() }
+                }
+            }
+        }
+        .task(id:sort == .recent) {
+            state.reset()
+            onCountChange?(0)
+            page = nil
+            started = false
+            usePublic = false
+            problem = nil
+            scrolledToFocus = false
+            if sort != .recent,let initial {
+                apply(initial)
+                _ = state.append(initial.discussion)
+                onCountChange?(state.rows.count)
+            } else {
+                await load()
+            }
+        }
+        .accountProblem($postError)
+    }
+
+    private var controlsHeader: some View {
+        VStack(alignment:.leading,spacing:8) {
+            Picker("Sort comments",selection:$sort) {
+                ForEach(DiscussionSort.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(busy || posting)
+
+            if sort == .likes {
+                Text("Sorted by likes among loaded comments.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if usePublic && account.connected {
+                Text("Showing public comments. YouTube account actions are temporarily unavailable.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if busy {
+            HStack(spacing:8) {
+                ProgressView().controlSize(.small)
+                Text(state.rows.isEmpty ? "Loading comments…" : "Loading more comments…")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else if let problem {
+            VStack(spacing:8) {
+                Text(problem).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if !disabled {
+                    Button("Try again") { Task { await load() } }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                }
+            }
+        } else if state.cursor != nil {
+            ProgressView()
+                .controlSize(.small)
+                .task(id:state.cursor) { await load() }
+        } else if state.rows.isEmpty {
+            VStack(spacing:8) {
+                Image(systemName:"bubble.left.and.bubble.right")
+                    .font(.title2).foregroundStyle(.tertiary)
+                Text("No comments yet").font(.subheadline).foregroundStyle(.secondary)
+                Link("View conversation in YouTube",destination:clip.link)
+                    .font(.caption)
+            }
+            .padding(.vertical,16)
+        } else {
+            VStack(spacing:6) {
+                Text("End of loaded comments").font(.caption).foregroundStyle(.tertiary)
+                Link("View conversation in YouTube",destination:clip.link)
+                    .font(.caption)
+            }
+        }
     }
 
     private var composer: some View {
         VStack(alignment:.leading,spacing:6) {
-            if let title = account.channel?.snippet.title { Text("Posting as " + title).font(.caption.bold()).lineLimit(1) }
             if let target {
-                HStack {
-                    Text("Replying to \(target.author)").font(.caption).lineLimit(1)
+                HStack(spacing:6) {
+                    Image(systemName:"arrowshape.turn.up.left.fill").font(.caption2).foregroundStyle(.secondary)
+                    Text("Replying to \(target.author)").font(.caption.weight(.medium)).lineLimit(1)
                     Spacer()
-                    Button("Cancel reply",systemImage:"xmark") { self.target = nil; draft = "" }.labelStyle(.iconOnly)
+                    Button("Cancel reply",systemImage:"xmark.circle.fill") {
+                        self.target = nil
+                        draft = ""
+                    }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal,10)
+                .padding(.vertical,5)
+                .background(.quaternary,in:.rect(cornerRadius:8))
+            } else if focused,let title = account.channel?.snippet.title {
+                Text("Posting as " + title).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            HStack(alignment:.bottom,spacing:8) {
+                if let title = account.channel?.snippet.title,!title.isEmpty {
+                    CommentAvatar(name:title,size:30)
+                        .padding(.bottom,4)
+                }
+                TextField(target == nil ? "Add a comment…" : "Add a reply…",text:$draft,axis:.vertical)
+                    .lineLimit(1...4)
+                    .focused($focused)
+                    .padding(.horizontal,12)
+                    .padding(.vertical,8)
+                    .background(rowTheme == "OLED Black" ? Color(white:0.12) : Color(.secondarySystemBackground),
+                                in:.rect(cornerRadius:18))
+                if posting {
+                    ProgressView()
+                        .frame(width:34,height:34)
+                } else {
+                    let trimmed = draft.trimmingCharacters(in:.whitespacesAndNewlines)
+                    let valid = !trimmed.isEmpty && draft.count <= 10_000
+                    Button { Task { await send() } } label: {
+                        Image(systemName:"arrow.up.circle.fill")
+                            .font(.system(size:30))
+                            .foregroundStyle(valid ? Color.accentColor : Color.secondary.opacity(0.4))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!valid)
+                    .accessibilityLabel(target == nil ? "Post comment" : "Post reply")
+                    .padding(.bottom,2)
                 }
             }
-            HStack(alignment:.bottom) {
-                TextField(target == nil ? "Comment on YouTube…" : "Reply on YouTube…",text:$draft,axis:.vertical)
-                    .lineLimit(1...5).focused($focused).textFieldStyle(.roundedBorder)
-                if posting { ProgressView() }
-                else {
-                    Button("Post") { Task { await send() } }
-                        .buttonStyle(.glassProminent)
-                        .disabled(draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || draft.count > 10000)
-                }
+            if draft.count >= 9_000 {
+                Text("\(draft.count) / 10,000")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(draft.count > 10_000 ? .red : .secondary)
+                    .frame(maxWidth:.infinity,alignment:.trailing)
             }
-        }.disabled(posting).padding().background(.bar)
+        }
+        .disabled(posting)
+        .padding(.horizontal,12)
+        .padding(.vertical,10)
+        .background(.bar)
+        .overlay(alignment:.top) { Divider() }
+    }
+
+    private func triggerLoadMore() {
+        guard !busy,started,state.cursor != nil,problem == nil else { return }
+        Task { await load() }
     }
 
     private func send() async {
         let text = draft.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !posting, !text.isEmpty, text.count <= 10000 else { return }
+        guard !posting, !text.isEmpty, text.count <= 10_000 else { return }
         posting = true
         defer { posting = false }
         do {
             let row = try await account.post(video:clip.id,parent:target?.id,text:text)
             if let target { posted[target.id,default:[]].append(row) }
-            else { rows.insert(row,at:0) }
+            else {
+                state.rows.insert(row,at:0)
+                onCountChange?(state.rows.count)
+            }
             draft = ""
             target = nil
             focused = false
@@ -328,6 +542,7 @@ struct CommentsView: View {
                 apply(first)
                 result = first.discussion
             } else if !usePublic {
+                guard let cursor = state.cursor else { return }
                 result = try await account.discussion(video:clip.id,parent:nil,cursor:cursor,sort:sort)
             } else {
                 guard let base = page,base.commentsToken != nil else { return }
@@ -337,14 +552,17 @@ struct CommentsView: View {
                 result = DiscussionPage(rows:next.discussion,next:next.commentsToken)
             }
             try Task.checkCancellation()
-            var seen = Set(rows.map(\.id))
-            rows += result.rows.filter { seen.insert($0.id).inserted }
-            cursor = cursor == result.next ? nil : result.next
+            _ = state.append(result)
+            onCountChange?(state.rows.count)
         } catch AccountError.disabled {
             disabled = true
             problem = AccountError.disabled.localizedDescription
         } catch {
-            if !Task.isCancelled { problem = "Comments unavailable. Try opening YouTube." }
+            if !Task.isCancelled {
+                problem = state.rows.isEmpty
+                    ? "Comments unavailable. Try opening YouTube."
+                    : "Couldn’t load more comments."
+            }
         }
     }
 
@@ -355,16 +573,45 @@ struct CommentsView: View {
     }
 }
 
+private struct CommentAvatar: View {
+    let name:String
+    var size:CGFloat = 32
+
+    private static let palette:[Color] = [.blue,.indigo,.purple,.pink,.orange,.teal,.green,.mint]
+
+    private var tint:Color {
+        let hash = name.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return Self.palette[abs(hash) % Self.palette.count]
+    }
+
+    private var initial:String {
+        let clean = name.trimmingCharacters(in:CharacterSet(charactersIn:"@ ").union(.whitespacesAndNewlines))
+        return String(clean.prefix(1)).uppercased()
+    }
+
+    var body:some View {
+        Circle()
+            .fill(tint.opacity(0.22))
+            .frame(width:size,height:size)
+            .overlay {
+                Text(initial.isEmpty ? "?" : initial)
+                    .font(.system(size:size * 0.42,weight:.semibold))
+                    .foregroundStyle(tint)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 private struct ThreadView: View {
     let clip:Clip
     let item:DiscussionItem
     let base:Page
     let usePublic:Bool
     let posted:[DiscussionItem]
+    var onTimestampSeek:(() -> Void)? = nil
     let reply:() -> Void
     @Environment(YouTubeAccount.self) private var account
     @Environment(Playback.self) private var playback
-    @Environment(\.dismiss) private var dismiss
     @State private var expanded = false
     @State private var rows:[DiscussionItem] = []
     @State private var cursor:String?
@@ -374,63 +621,124 @@ private struct ThreadView: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
-            comment(item)
-            HStack {
+            comment(item,avatarSize:32)
+            HStack(spacing:16) {
                 if account.connected && account.canWrite && !usePublic {
                     Button("Reply",action:reply)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
                 if item.replies > 0 || item.token != nil || !posted.isEmpty {
                     let count = item.replies + posted.count
-                    Button(expanded ? "Hide replies" : count == 0 ? "Show replies" : count == 1 ? "1 reply" : "\(count) replies") {
-                        expanded.toggle()
+                    Button {
+                        withAnimation(.easeOut(duration:0.18)) { expanded.toggle() }
                         if expanded && !started { Task { await load() } }
+                    } label: {
+                        HStack(spacing:4) {
+                            Image(systemName:expanded ? "chevron.up" : "chevron.down")
+                                .font(.caption2.bold())
+                            Text(expanded ? "Hide replies" : count == 0 ? "Show replies" : count == 1 ? "1 reply" : "\(count) replies")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
                     }
                 }
-            }.font(.subheadline.bold()).buttonStyle(.borderless)
+            }
+            .buttonStyle(.borderless)
+            .padding(.leading,42)
+
             if expanded {
                 VStack(alignment:.leading,spacing:12) {
-                    ForEach(posted) { comment($0) }
-                    ForEach(rows.filter { row in !posted.contains { $0.id == row.id } }) { comment($0) }
-                    if busy { ProgressView() }
+                    ForEach(posted) { comment($0,avatarSize:24) }
+                    ForEach(rows.filter { row in !posted.contains { $0.id == row.id } }) { comment($0,avatarSize:24) }
+                    if busy { ProgressView().controlSize(.small) }
                     else if let problem {
-                        Text(problem).font(.caption)
-                        Button("Retry replies") { Task { await load() } }.buttonStyle(.borderless)
+                        HStack(spacing:8) {
+                            Text(problem).font(.caption).foregroundStyle(.secondary)
+                            Button("Retry") { Task { await load() } }.font(.caption.bold()).buttonStyle(.borderless)
+                        }
                     } else if cursor != nil {
-                        Button("More replies") { Task { await load() } }.buttonStyle(.borderless)
-                    } else if rows.isEmpty && posted.isEmpty { Text("No visible replies").font(.caption) }
-                }.padding(.leading,18)
+                        Button("Load more replies") { Task { await load() } }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .buttonStyle(.borderless)
+                    } else if rows.isEmpty && posted.isEmpty {
+                        Text("No visible replies").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.leading,14)
+                .overlay(alignment:.leading) {
+                    Rectangle().fill(.quaternary).frame(width:2).padding(.vertical,2)
+                }
+                .padding(.leading,42)
             }
-        }.padding(.vertical,6)
+        }
         .onChange(of:posted.count) { _,_ in
             expanded = true
             if !started && item.replies > 0 { Task { await load() } }
         }
     }
-    private func comment(_ row:DiscussionItem) -> some View {
-        VStack(alignment:.leading,spacing:4) {
-            Text(row.author).font(.caption.bold()).foregroundStyle(.secondary)
-            if !row.text.isEmpty {
-                Text(row.linkedText()).font(.callout)
-                    .environment(\.openURL,OpenURLAction { url in
-                        guard url.scheme == "tuba-comment",url.host == "time",
-                              let seconds = Double(url.lastPathComponent),playback.current?.id == clip.id else { return .discarded }
-                        playback.seek(seconds)
-                        dismiss()
-                        return .handled
-                    })
+
+    private func relativeAge(_ date:Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for:date,relativeTo:Date())
+    }
+
+    private func comment(_ row:DiscussionItem,avatarSize:CGFloat) -> some View {
+        HStack(alignment:.top,spacing:10) {
+            CommentAvatar(name:row.author,size:avatarSize)
+            VStack(alignment:.leading,spacing:4) {
+                HStack(spacing:6) {
+                    Text(row.author)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if let published = row.published {
+                        Text(relativeAge(published))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength:0)
+                }
+                if !row.text.isEmpty {
+                    Text(row.linkedText())
+                        .font(.subheadline)
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
+                        .environment(\.openURL,OpenURLAction { url in
+                            guard url.scheme == "tuba-comment",url.host == "time",
+                                  let seconds = Double(url.lastPathComponent),playback.current?.id == clip.id else { return .discarded }
+                            playback.seek(seconds)
+                            onTimestampSeek?()
+                            return .handled
+                        })
+                }
+                if let imageURL = row.imageURL {
+                    CommentImageView(url:imageURL)
+                        .padding(.vertical,2)
+                }
+                HStack(spacing:14) {
+                    if let likes = row.likes {
+                        Label(likes.formatted(.number.notation(.compactName)),systemImage:"hand.thumbsup")
+                            .accessibilityLabel("\(likes) likes")
+                    } else {
+                        Label("—",systemImage:"hand.thumbsup")
+                            .accessibilityLabel("Like count unavailable")
+                    }
+                    if let dislikes = row.dislikes {
+                        Label(dislikes.formatted(.number.notation(.compactName)),systemImage:"hand.thumbsdown")
+                            .accessibilityLabel("\(dislikes) dislikes")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.top,1)
             }
-            if let imageURL = row.imageURL {
-                CommentImageView(url:imageURL)
-                    .padding(.vertical,2)
-            }
-            HStack(spacing:14) {
-                Label(row.likes?.formatted() ?? "—",systemImage:"hand.thumbsup")
-                    .accessibilityLabel(row.likes.map { "\($0) likes" } ?? "Like count unavailable")
-                Label(row.dislikes?.formatted() ?? "—",systemImage:"hand.thumbsdown")
-                    .accessibilityLabel(row.dislikes.map { "\($0) dislikes" } ?? "Dislike count unavailable")
-            }.font(.caption).foregroundStyle(.secondary)
         }
     }
+
     private func load() async {
         guard !busy else { return }
         busy = true
