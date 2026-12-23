@@ -429,6 +429,8 @@ struct Preferences: View {
                             }.navigationTitle("YouTubeKit")
                         }
                         LabeledContent("Tuba",value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                        LabeledContent("Developer",value:"Peter D. Mora IV")
+                        Link("GitHub repository",destination:URL(string:"https://github.com/pdmIV/Tuba")!)
                     }
                 }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
             }.oledList().navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)

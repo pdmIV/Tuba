@@ -310,4 +310,19 @@ final class LiveChatTests: XCTestCase {
         let errData = Data(#"{"error":{"code":400,"message":"Request contains an invalid argument."}}"#.utf8)
         XCTAssertEqual(LiveChatClient.errorMessage(from:errData),"Request contains an invalid argument.")
     }
+
+    func testFetchContinuationPageURLAndParsing() async throws {
+        let html = #"""
+        <script>window["ytInitialData"] = {"continuationContents":{"liveChatContinuation":{"continuations":[{"timedContinuationData":{"timeoutMs":3000,"continuation":"html-next"}}],"actions":[{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"h1","authorName":{"simpleText":"Mia"},"message":{"runs":[{"text":"Via popout!"}]}}}}}]}}};</script>
+        """#
+        let page = try await LiveChatClient.fetchContinuationPage(continuation:"cont123",videoID:"abcdefghijk",language:"en") { request in
+            XCTAssertEqual(request.httpMethod,"GET")
+            XCTAssertEqual(request.url?.absoluteString,"https://www.youtube.com/live_chat?is_popout=1&continuation=cont123&hl=en")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Referer"),"https://www.youtube.com/live_chat?is_popout=1&v=abcdefghijk")
+            let response = HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:nil)!
+            return (Data(html.utf8),response)
+        }
+        XCTAssertEqual(page.batch.nextToken,"html-next")
+        XCTAssertEqual(page.batch.messages.map(\.text),["Via popout!"])
+    }
 }

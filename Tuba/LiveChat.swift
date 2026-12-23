@@ -411,6 +411,47 @@ enum LiveChatClient {
         return try parseInitialPage(html:String(decoding:data,as:UTF8.self))
     }
 
+    static func fetchContinuationPage(
+        continuation:String,
+        videoID:String? = nil,
+        language:String = PreferredLanguage.resolvedCode(),
+        transport:@Sendable (URLRequest) async throws -> (Data,URLResponse) = raw
+    ) async throws -> LiveChatInitialPage {
+        guard !continuation.isEmpty else { throw LiveChatError.unavailable }
+        var components = URLComponents(string:"https://www.youtube.com/live_chat")!
+        components.queryItems = [
+            URLQueryItem(name:"is_popout",value:"1"),
+            URLQueryItem(name:"continuation",value:continuation),
+            URLQueryItem(name:"hl",value:requestLanguage(language))
+        ]
+        var request = URLRequest(url:components.url!)
+        request.setValue(Catalog.userAgent,forHTTPHeaderField:"User-Agent")
+        if let videoID,Clip.valid(videoID) {
+            request.setValue("https://www.youtube.com/live_chat?is_popout=1&v=\(videoID)",forHTTPHeaderField:"Referer")
+        } else {
+            request.setValue("https://www.youtube.com",forHTTPHeaderField:"Referer")
+        }
+        let data:Data
+        let response:URLResponse
+        do {
+            (data,response) = try await transport(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw LiveChatError.network
+        }
+        try Task.checkCancellation()
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            if let message = errorMessage(from:data) {
+                throw LiveChatError.rejected(status,message)
+            }
+            throw LiveChatError.http(status)
+        }
+        guard data.count <= 8_000_000 else { throw LiveChatError.invalidResponse }
+        return try parseInitialPage(html:String(decoding:data,as:UTF8.self))
+    }
+
     static func fetch(
         continuation:String,
         version:String,
@@ -443,18 +484,21 @@ enum LiveChatClient {
         }
         request.setValue(clientNameID.isEmpty ? "1" : clientNameID,forHTTPHeaderField:"X-YouTube-Client-Name")
         request.setValue(version,forHTTPHeaderField:"X-YouTube-Client-Version")
-        var client:[String:Any] = clientContext
-        client["clientName"] = clientContext["clientName"] ?? "WEB"
-        client["clientVersion"] = version
-        client["hl"] = requestLanguage(language)
+        // Keep context.client minimal so mismatched scraped fields cannot trigger INVALID_ARGUMENT.
+        var client:[String:Any] = [
+            "clientName":"WEB",
+            "clientVersion":version,
+            "hl":requestLanguage(language)
+        ]
+        if let gl = clientContext["gl"],!gl.isEmpty {
+            client["gl"] = gl
+        }
         // InnerTube rejects an empty or escaped visitorData value with HTTP 400.
         if !visitor.isEmpty,!visitor.contains("\\") {
             client["visitorData"] = visitor
             if isValidHeaderValue(visitor) {
                 request.setValue(visitor,forHTTPHeaderField:"X-Goog-Visitor-Id")
             }
-        } else {
-            client.removeValue(forKey:"visitorData")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject:[
             "context":["client":client],
@@ -506,6 +550,7 @@ final class LiveChatFeed {
     @ObservationIgnored private var apiKey:String?
     @ObservationIgnored private var clientNameID = "1"
     @ObservationIgnored private var clientContext:[String:String] = [:]
+    @ObservationIgnored private var useHTMLPolling = false
     @ObservationIgnored private var currentClip:Clip?
     @ObservationIgnored private var currentSource = Page()
     @ObservationIgnored private var consumers = Set<UUID>()
@@ -525,6 +570,7 @@ final class LiveChatFeed {
             apiKey = nil
             clientNameID = "1"
             clientContext = [:]
+            useHTMLPolling = false
             loading = false
             ended = false
             problem = nil
@@ -657,20 +703,40 @@ final class LiveChatFeed {
         var failures = 0
         var refreshedSession = false
         while !Task.isCancelled && self.generation == token {
-            guard let continuation = activeToken,!version.isEmpty else {
+            guard let continuation = activeToken,!version.isEmpty || useHTMLPolling else {
                 ended = true
                 return
             }
             do {
-                let batch = try await LiveChatClient.fetch(
-                    continuation:continuation,
-                    version:version,
-                    visitor:visitor,
-                    apiKey:apiKey,
-                    videoID:clip.id,
-                    clientNameID:clientNameID,
-                    clientContext:clientContext
-                )
+                let batch:LiveChatBatch
+                if useHTMLPolling {
+                    let page:LiveChatInitialPage
+                    if let updated = try? await LiveChatClient.fetchContinuationPage(
+                        continuation:continuation,
+                        videoID:clip.id
+                    ) {
+                        page = updated
+                    } else {
+                        page = try await LiveChatClient.fetchInitialPage(videoID:clip.id)
+                    }
+                    guard !Task.isCancelled,self.generation == token else { return }
+                    if !page.version.isEmpty { version = page.version }
+                    visitor = page.visitor
+                    apiKey = page.apiKey
+                    clientNameID = page.clientNameID
+                    clientContext = page.clientContext
+                    batch = page.batch
+                } else {
+                    batch = try await LiveChatClient.fetch(
+                        continuation:continuation,
+                        version:version,
+                        visitor:visitor,
+                        apiKey:apiKey,
+                        videoID:clip.id,
+                        clientNameID:clientNameID,
+                        clientContext:clientContext
+                    )
+                }
                 guard !Task.isCancelled,self.generation == token else { return }
                 failures = 0
                 refreshedSession = false
@@ -681,13 +747,9 @@ final class LiveChatFeed {
                 }
                 if !batch.modeTokens.isEmpty && modeTokens.isEmpty {
                     modeTokens = batch.modeTokens
-                    if mode == .live,let liveToken = batch.modeTokens[.live],liveToken != continuation,chat.messages.isEmpty {
-                        activeToken = liveToken
-                        continue
-                    }
                 }
                 chat.apply(batch)
-                guard let next = batch.nextToken else {
+                guard let next = batch.nextToken ?? (useHTMLPolling ? activeToken : nil) else {
                     ended = true
                     return
                 }
@@ -701,21 +763,53 @@ final class LiveChatFeed {
                     ended = true
                     return
                 }
-                // On HTTP 400 (stale watch-page token / missing visitorData), refresh once from popout.
-                if case .http(400) = error,!refreshedSession {
-                    refreshedSession = true
-                    if let fresh = try? await LiveChatClient.fetchInitialPage(videoID:clip.id) {
+                let isBadRequest:Bool
+                switch error {
+                case .http(400),.rejected(400,_): isBadRequest = true
+                default: isBadRequest = false
+                }
+                // On HTTP 400 from InnerTube JSON POST, switch seamlessly to YouTube's
+                // popout HTML continuation endpoint (which never requires InnerTube API context).
+                if isBadRequest,!useHTMLPolling {
+                    useHTMLPolling = true
+                    if let page = try? await LiveChatClient.fetchContinuationPage(
+                        continuation:continuation,
+                        videoID:clip.id
+                    ) {
                         guard !Task.isCancelled,self.generation == token else { return }
-                        if !fresh.batch.modeTokens.isEmpty { modeTokens = fresh.batch.modeTokens }
-                        chat.apply(fresh.batch)
-                        if !fresh.version.isEmpty { version = fresh.version }
-                        visitor = fresh.visitor
-                        apiKey = fresh.apiKey
-                        clientNameID = fresh.clientNameID
-                        clientContext = fresh.clientContext
-                        if let next = fresh.batch.nextToken {
+                        if !page.batch.modeTokens.isEmpty { modeTokens = page.batch.modeTokens }
+                        chat.apply(page.batch)
+                        if !page.version.isEmpty { version = page.version }
+                        visitor = page.visitor
+                        apiKey = page.apiKey
+                        clientNameID = page.clientNameID
+                        clientContext = page.clientContext
+                        if let next = page.batch.nextToken {
                             activeToken = next
+                            failures = 0
+                            problem = nil
+                            try? await Task.sleep(for:.milliseconds(page.batch.timeoutMs))
                             continue
+                        }
+                    }
+                    if !refreshedSession {
+                        refreshedSession = true
+                        if let fresh = try? await LiveChatClient.fetchInitialPage(videoID:clip.id) {
+                            guard !Task.isCancelled,self.generation == token else { return }
+                            if !fresh.batch.modeTokens.isEmpty { modeTokens = fresh.batch.modeTokens }
+                            chat.apply(fresh.batch)
+                            if !fresh.version.isEmpty { version = fresh.version }
+                            visitor = fresh.visitor
+                            apiKey = fresh.apiKey
+                            clientNameID = fresh.clientNameID
+                            clientContext = fresh.clientContext
+                            if let next = fresh.batch.nextToken {
+                                activeToken = next
+                                failures = 0
+                                problem = nil
+                                try? await Task.sleep(for:.milliseconds(fresh.batch.timeoutMs))
+                                continue
+                            }
                         }
                     }
                 }
