@@ -151,6 +151,9 @@ struct Page: Sendable {
     var commentsToken: String?
     var newestCommentsToken:String?
     var liveChatToken:String?
+    var liveChatReloadToken:String?
+    var innerTubeAPIKey:String?
+    var innerTubeContextJSON:Data?
     var discussion: [DiscussionItem] = []
     var banner:URL?
     var sections:[ChannelSection] = []
@@ -242,6 +245,7 @@ enum FeedParser {
         }
         if let watch = root as? ObjectMap {
             result.liveChatToken = LiveChatParser.initialToken(in:watch)
+            result.liveChatReloadToken = LiveChatParser.watchReloadToken(in:watch)
         }
         var seen = Set<String>()
         var replyTokens = [String:String]()
@@ -576,6 +580,9 @@ enum FeedParser {
         if let data = scriptObject("ytInitialData",in:html),var page = try? parse(data,showcase:showcase) {
             page.version = jsonString(forKey:"INNERTUBE_CLIENT_VERSION",in:html)
             page.visitor = jsonString(forKey:"VISITOR_DATA",in:html)
+            let apiKey = jsonString(forKey:"INNERTUBE_API_KEY",in:html)
+            if !apiKey.isEmpty { page.innerTubeAPIKey = apiKey }
+            page.innerTubeContextJSON = jsonObject(forKey:"INNERTUBE_CONTEXT",in:html)
             return page
         }
         throw CatalogError.incompatible

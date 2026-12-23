@@ -317,12 +317,67 @@ final class LiveChatTests: XCTestCase {
         """#
         let page = try await LiveChatClient.fetchContinuationPage(continuation:"cont123",videoID:"abcdefghijk",language:"en") { request in
             XCTAssertEqual(request.httpMethod,"GET")
-            XCTAssertEqual(request.url?.absoluteString,"https://www.youtube.com/live_chat?is_popout=1&continuation=cont123&hl=en")
-            XCTAssertEqual(request.value(forHTTPHeaderField:"Referer"),"https://www.youtube.com/live_chat?is_popout=1&v=abcdefghijk")
+            XCTAssertEqual(request.url?.absoluteString,"https://www.youtube.com/live_chat?continuation=cont123")
+            XCTAssertEqual(request.value(forHTTPHeaderField:"Referer"),"https://www.youtube.com/watch?v=abcdefghijk")
             let response = HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:nil)!
             return (Data(html.utf8),response)
         }
         XCTAssertEqual(page.batch.nextToken,"html-next")
         XCTAssertEqual(page.batch.messages.map(\.text),["Via popout!"])
+    }
+
+    func testStrictEncodingAndJSONParseInitialData() throws {
+        XCTAssertEqual(LiveChatClient.strictQueryEncode("a+b/c=d"),"a%2Bb%2Fc%3Dd")
+        let html = #"""
+        <script>window["ytInitialData"] = JSON.parse('\x7b\x22continuationContents\x22:\x7b\x22liveChatContinuation\x22:\x7b\x22continuations\x22:\x5b\x7b\x22timedContinuationData\x22:\x7b\x22timeoutMs\x22:4000,\x22continuation\x22:\x22jp-next\x22\x7d\x7d\x5d,\x22actions\x22:\x5b\x5d\x7d\x7d\x7d');</script>
+        """#
+        let parsed = try LiveChatClient.parseInitialPage(html:html)
+        XCTAssertEqual(parsed.batch.nextToken,"jp-next")
+        XCTAssertEqual(parsed.batch.timeoutMs,4_000)
+    }
+
+    func testYtDlpContextClickTrackingAndPlayerOffset() async throws {
+        let watchJSON = #"""
+        {
+          "contents": {
+            "twoColumnWatchNextResults": {
+              "conversationBar": {
+                "liveChatRenderer": {
+                  "continuations": [
+                    { "reloadContinuationData": { "continuation": "watch-reload-1" } }
+                  ]
+                }
+              }
+            }
+          }
+        }
+        """#
+        let page = try FeedParser.parse(Data(watchJSON.utf8))
+        XCTAssertEqual(page.liveChatReloadToken,"watch-reload-1")
+
+        let rawContext = Data(#"{"client":{"clientName":"WEB","clientVersion":"2.20261223.00.00","visitorData":"CgtTest==","gl":"US","hl":"en"}}"#.utf8)
+        let responsePayload = Data(#"{"continuationContents":{"liveChatContinuation":{"continuations":[{"invalidationContinuationData":{"timeoutMs":3000,"continuation":"c2","clickTrackingParams":"ctp-2"}}],"actions":[]}}}"#.utf8)
+        let batch = try await LiveChatClient.fetch(
+            continuation:"c1",
+            version:"2.20261223.00.00",
+            visitor:"CgtTest==",
+            apiKey:"AIzaKey",
+            videoID:"abcdefghijk",
+            rawContextJSON:rawContext,
+            clickTrackingParams:"ctp-1",
+            playerOffsetMs:12_000
+        ) { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField:"X-Goog-Visitor-Id"),"CgtTest==")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(request.httpBody)) as? ObjectMap)
+            let context = try XCTUnwrap(body["context"] as? ObjectMap)
+            let clickTracking = try XCTUnwrap(context["clickTracking"] as? ObjectMap)
+            XCTAssertEqual(clickTracking["clickTrackingParams"] as? String,"ctp-1")
+            let playerState = try XCTUnwrap(body["currentPlayerState"] as? ObjectMap)
+            XCTAssertEqual(playerState["playerOffsetMs"] as? String,"7000")
+            let response = HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:nil)!
+            return (responsePayload,response)
+        }
+        XCTAssertEqual(batch.nextToken,"c2")
+        XCTAssertEqual(batch.clickTrackingParams,"ctp-2")
     }
 }
