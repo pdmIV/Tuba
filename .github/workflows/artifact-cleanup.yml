@@ -1,0 +1,89 @@
+name: Artifact Cleanup
+
+on:
+  workflow_run:
+    workflows: ['Tuba iOS']
+    types: [completed]
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: artifact-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Remove superseded artifacts
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const rules = [
+              { pattern: /^Tuba-iOS-\d+$/, keep: 3 },
+              { pattern: /^Diagnostics-/, hours: 24 }
+            ];
+
+            const artifacts = await github.paginate(
+              github.rest.actions.listArtifactsForRepo,
+              { owner, repo, per_page: 100 }
+            );
+            const active = artifacts
+              .filter(a => !a.expired)
+              .sort((a, b) => (new Date(b.created_at) - new Date(a.created_at)) || (b.id - a.id));
+
+            // Protect artifacts belonging to unfinished runs.
+            const protectedRuns = new Set();
+            for (const status of ['in_progress', 'queued', 'waiting', 'pending', 'requested']) {
+              const runs = await github.paginate(
+                github.rest.actions.listWorkflowRunsForRepo,
+                { owner, repo, status, per_page: 100 }
+              );
+              for (const run of runs) {
+                protectedRuns.add(run.id);
+              }
+            }
+
+            const now = Date.now();
+            let deleted = 0;
+            let reclaimed = 0;
+
+            for (const rule of rules) {
+              const matching = active.filter(a => rule.pattern.test(a.name));
+              const candidates = rule.keep !== undefined
+                ? matching.slice(rule.keep)
+                : matching.filter(a => now - new Date(a.created_at).getTime() > rule.hours * 3600000);
+
+              for (const artifact of candidates) {
+                if (protectedRuns.has(artifact.workflow_run?.id)) {
+                  continue;
+                }
+                await github.rest.actions.deleteArtifact({
+                  owner,
+                  repo,
+                  artifact_id: artifact.id
+                });
+                deleted++;
+                reclaimed += artifact.size_in_bytes;
+                core.info(`Deleted ${artifact.name} (${(artifact.size_in_bytes / 1e6).toFixed(2)} MB)`);
+              }
+            }
+
+            await core.summary
+              .addHeading('Artifact Cleanup')
+              .addTable([
+                [
+                  { data: 'Metric', header: true },
+                  { data: 'Result', header: true }
+                ],
+                ['Repository', repo],
+                ['Artifacts deleted', String(deleted)],
+                ['Storage reclaimed', `${(reclaimed / 1e6).toFixed(2)} MB`]
+              ])
+              .write();
