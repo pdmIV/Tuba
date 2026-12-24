@@ -6,7 +6,19 @@
 
 A SwiftUI video client for iOS 26 and later. The player runs signed out. Tuba keeps its library on the device and uses one native player across the watch screen and mini-player.
 
-## Install from Windows
+## Install on iPhone
+
+### Option A: BariStore + LiveContainer (recommended — no computer)
+
+1. Install **a-Shell** (or **a-Shell mini**) and **Clash Mi** from the App Store.
+2. In Clash Mi, import the loopback profile: `https://barismd.github.io/BariStore/loopback.yaml` and turn the VPN on.
+3. Open a-Shell and run `curl -fsSL https://barismd.github.io/BariStore/install.sh | sh`, then type `baristore` to complete setup with your Apple Account.
+4. Open [Tuba iOS builds](https://github.com/pdmIV/Tuba/actions/workflows/ios.yml) while signed in to GitHub, download the **Tuba-iOS** artifact ZIP from a successful `main` build, and extract the unsigned `.ipa`.
+5. Install **LiveContainer** via BariStore, then send the Tuba `.ipa` straight into LiveContainer to bypass the free Apple ID 3-app limit. Refresh signed apps with `baristore refresh` before the 7-day expiry.
+
+A full visual, interactive walkthrough (including BariStore, LiveContainer, Google/Spotify/OpenAI API setup, and app button maps) is available in the [interactive setup guide](https://pdmiv.github.io/tuba/).
+
+### Option B: Sideloadly (Windows)
 
 1. Open [Tuba iOS builds](https://github.com/pdmIV/Tuba/actions/workflows/ios.yml) while signed in to GitHub. Open a successful build on main.
 2. Download the **Tuba-iOS** artifact and extract the ZIP. It contains an unsigned IPA and SHA256.txt. In PowerShell, compare `Get-FileHash .\Tuba-*.ipa -Algorithm SHA256` against the text file.
@@ -148,7 +160,7 @@ YouTube [says that blocking ads violates its terms](https://support.google.com/y
 
 ## Build and test
 
-GitHub Actions selects Xcode 26.6 on macos-26 and XcodeGen 2.44.1. The project specification pins the YouTubeKit revision. The workflow runs on main pushes, version tags, manual dispatch and pull requests. Pull requests perform compilation and deterministic tests only. No signing keys are required by CI.
+GitHub Actions selects Xcode 26.6 on macos-26 and XcodeGen 2.44.1. The project specification pins the YouTubeKit revision. The workflow runs on main pushes, version tags, manual dispatch and pull requests. Pull requests perform compilation and deterministic tests only. No signing keys are required by CI. Build diagnostics (`.log`, `.dSYM` and `.xcresult` bundles) are uploaded on failure only with 1-day retention, and `Tuba-iOS-*` artifacts use a 30-day fallback expiration. The [Artifact Cleanup workflow](.github/workflows/artifact-cleanup.yml) runs after `Tuba iOS` completes, daily at 06:00 UTC, and on manual dispatch to keep the latest 3 `Tuba-iOS-*` builds and prune any `Diagnostics-*` artifacts older than 24 hours.
 
 On a Mac with those tools, run `bash scripts/build.sh` in a clean checkout, then `bash scripts/test.sh`. The first script generates the project using the checked-in app icon, builds Release for the iPhoneOS SDK and checks the archive layout, arm64 executable, platform, minimum version and background mode. The second runs unit and UI tests on an installed iOS 26 simulator. Run `bash scripts/test.sh service` after the simulator suite for optional live checks. Service failures are reported separately because availability varies by region and network.
 
