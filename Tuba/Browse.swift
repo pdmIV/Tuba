@@ -146,7 +146,7 @@ struct VideoCard: View {
                                             ChannelView(owner:entry.ownerClip)
                                         } label: { ChannelIdentity(clip:entry.ownerClip,compact:true) }
                                     } else {
-                                        Text(entry.name).foregroundStyle(.secondary).lineLimit(1)
+                                        ChannelIdentity(clip:entry.ownerClip,compact:true)
                                     }
                                 }
                                 if channels.count > 2 {

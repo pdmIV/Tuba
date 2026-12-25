@@ -254,5 +254,88 @@ final class InnerTubeHomeTests: XCTestCase {
         // Logged-out response is rejected.
         let guest = Data(#"{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"#.utf8)
         XCTAssertThrowsError(try YouTubeWatchHistory.parse(guest))
+
+        // Numeric string progress values are also parsed cleanly.
+        let stringPct = Data(#"""
+        {"responseContext":{"mainAppWebResponseContext":{"loggedOut":false}},
+         "contents":[
+           {"lockupViewModel":{
+             "contentId":"ddddddddddd",
+             "metadata":{"lockupMetadataViewModel":{"title":{"content":"String percent"}}},
+             "contentImage":{"thumbnailViewModel":{"overlays":[
+               {"thumbnailBottomOverlayViewModel":{"badges":[{"thumbnailBadgeViewModel":{"text":"10:00"}}]}},
+               {"thumbnailOverlayProgressBarViewModel":{"startPercent":"42.5"}}
+             ]}}
+           }}
+         ]}
+        """#.utf8)
+        let parsedStringPct = try YouTubeWatchHistory.parse(stringPct)
+        XCTAssertEqual(parsedStringPct.first?.percentWatched ?? 0,0.425,accuracy:0.001)
+    }
+
+    func testMergeRemoteHistoryInsertsAtCapAndEvictsOldest() {
+        var data = LibraryData()
+        for index in 0..<400 {
+            let id = String(format:"v%010d",index)
+            data.history.append(Clip(id:id,title:"Video \(index)"))
+            data.position[id] = 30
+            data.progress[id] = 0.25
+        }
+        let fresh = RemoteWatchEntry(
+            clip:Clip(id:"newvideo123",title:"New from YouTube",length:"10:00"),
+            percentWatched:0.6,
+            estimatedDurationSeconds:600
+        )
+        XCTAssertTrue(data.mergeRemoteHistory([fresh]))
+        XCTAssertEqual(data.history.count,400)
+        XCTAssertEqual(data.history.first?.id,"newvideo123")
+        XCTAssertEqual(data.progress["newvideo123"] ?? 0,0.6,accuracy:0.001)
+        XCTAssertEqual(data.position["newvideo123"] ?? 0,360,accuracy:0.01)
+        XCTAssertNil(data.position["v0000000399"])
+        XCTAssertNil(data.progress["v0000000399"])
+    }
+
+    func testYouTubeWatchReporterLifecycle() {
+        var reporter = YouTubeWatchReporter()
+        reporter.begin(videoID:"abcdefghijk",at:0,cpn:"cpn1234567890abc")
+
+        // Below initial flush threshold (5s).
+        XCTAssertNil(reporter.sample(currentTime:4,duration:600))
+
+        // First flush fires at 5s.
+        let first = reporter.sample(currentTime:5,duration:600)
+        XCTAssertEqual(first,YouTubeWatchReport(
+            videoID:"abcdefghijk",cpn:"cpn1234567890abc",
+            startTime:0,endTime:5,currentTime:5,duration:600,
+            state:.playing,isFinal:false
+        ))
+
+        // Periodic flush waits 30s after the first report.
+        XCTAssertNil(reporter.sample(currentTime:34,duration:600))
+        let second = reporter.sample(currentTime:35,duration:600)
+        XCTAssertEqual(second?.startTime,5)
+        XCTAssertEqual(second?.endTime,35)
+        XCTAssertEqual(second?.isFinal,false)
+
+        // Short pause below 1s is skipped; real segment flushes as final.
+        XCTAssertNil(reporter.flush(currentTime:35.5,duration:600,state:.paused))
+        let paused = reporter.flush(currentTime:42,duration:600,state:.paused)
+        XCTAssertEqual(paused?.startTime,35)
+        XCTAssertEqual(paused?.endTime,42)
+        XCTAssertEqual(paused?.state,.paused)
+        XCTAssertEqual(paused?.isFinal,true)
+
+        // Re-anchor after seek starts a fresh segment.
+        reporter.anchor(at:120)
+        let afterSeek = reporter.flush(currentTime:130,duration:600,state:.paused)
+        XCTAssertEqual(afterSeek?.startTime,120)
+        XCTAssertEqual(afterSeek?.endTime,130)
+
+        // Completion marks ended at full duration and is idempotent.
+        let ended = reporter.flush(currentTime:592,duration:600,state:.paused)
+        XCTAssertEqual(ended?.state,.ended)
+        XCTAssertEqual(ended?.endTime,600)
+        XCTAssertEqual(ended?.isFinal,true)
+        XCTAssertNil(reporter.flush(currentTime:600,duration:600,state:.ended))
     }
 }

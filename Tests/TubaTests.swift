@@ -840,6 +840,57 @@ final class TubaTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Clip.self,from:legacyData)
         XCTAssertNil(decoded.collaborators)
         XCTAssertEqual(decoded.channels.map(\.name),["Solo"])
+
+        // 7. leadingAccessory avatars, protocol-relative URLs, and avatarStack backfill
+        let accessoryJSON = #"""
+        {"lockupViewModel":{
+          "contentId":"fffffffffff",
+          "metadata":{"lockupMetadataViewModel":{
+            "title":{"content":"Accessory collab"},
+            "metadata":{"contentMetadataViewModel":{"metadataRows":[
+              {"metadataParts":[
+                {"avatarStack":{"avatarStackViewModel":{
+                  "avatars":[
+                    {"avatarViewModel":{"image":{"sources":[{"url":"//yt3.ggpht.com/s1"}]}}},
+                    {"avatarViewModel":{"image":{"sources":[{"url":"https://yt3.ggpht.com/s2"}]}}}
+                  ],
+                  "text":{"content":"One and Two"}
+                }}},
+                {"text":{
+                  "content":"One and Two",
+                  "commandRuns":[{"onTap":{"innertubeCommand":{"showDialogCommand":{
+                    "panelLoadingStrategy":{"inlineContent":{"dialogViewModel":{
+                      "customContent":{"listViewModel":{"listItems":[
+                        {"listItemViewModel":{
+                          "title":{"content":"One"},
+                          "subtitle":{"content":"10K subscribers"},
+                          "leadingAccessory":{"avatarViewModel":{"image":{"sources":[{"url":"//yt3.ggpht.com/acc1"}]}}},
+                          "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{"browseEndpoint":{"browseId":"UC1111111111111111111111"}}}}}
+                        }},
+                        {"listItemViewModel":{
+                          "title":{"content":"Two"},
+                          "subtitle":{"content":"20K subscribers"},
+                          "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{"browseEndpoint":{"browseId":"UC2222222222222222222222"}}}}}
+                        }}
+                      ]}}
+                    }}}
+                  }}}}]
+                }}
+              ]}
+            ]}}
+          }}
+        }}
+        """#
+        let accessoryClip = try XCTUnwrap(FeedParser.parse(Data(accessoryJSON.utf8)).clips.first)
+        XCTAssertEqual(accessoryClip.channels[0].creator?.photo?.absoluteString,"https://yt3.ggpht.com/acc1")
+        XCTAssertEqual(accessoryClip.channels[1].creator?.photo?.absoluteString,"https://yt3.ggpht.com/s2")
+        XCTAssertEqual(accessoryClip.channels[1].creator?.count,"20K subscribers")
+
+        // 8. Merging ChannelInfo never drops a valid photo or count
+        let withPhoto = ChannelInfo(photo:URL(string:"https://yt3.ggpht.com/keep"),count:nil)
+        let withCount = ChannelInfo(photo:nil,count:"50K subscribers")
+        XCTAssertEqual(withPhoto.merging(withCount).photo?.absoluteString,"https://yt3.ggpht.com/keep")
+        XCTAssertEqual(withPhoto.merging(withCount).count,"50K subscribers")
     }
 
     func testProgress() throws {

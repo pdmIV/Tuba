@@ -212,6 +212,7 @@ final class Playback {
     @ObservationIgnored private var wantsResume = false
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var lesson = FlowWatch()
+    @ObservationIgnored private var watchReporter = YouTubeWatchReporter()
     @ObservationIgnored private var lastSave = 0.0
 
     init(library: Library,account:YouTubeAccount? = nil) {
@@ -235,6 +236,7 @@ final class Playback {
         let cached = inShorts && !retry ? shortsCache.current(clip) : nil
         if !retry {
             if current?.id != clip.id {
+                flushWatchProgress(state: .paused)
                 finishLesson()
                 if inShorts && cached == nil { watchPage?.cancel() }
             }
@@ -272,6 +274,11 @@ final class Playback {
         startOffset = clip.live != true && start.isFinite ? max(0,start) : 0
         elapsed = startOffset
         lastSave = startOffset
+        if !retry && clip.id != Clip.sample.id && Clip.valid(clip.id) && clip.live != true && !clip.short {
+            watchReporter.begin(videoID: clip.id, at: startOffset)
+        } else if !retry {
+            watchReporter.reset()
+        }
         if show {
             expanded = true
             if landscape && !clip.short && beforeRotation == nil {
@@ -351,10 +358,25 @@ final class Playback {
                 result.media = nil
                 result.clips.removeAll { $0.id == clip.id }
                 if !result.owner.isEmpty && result.ownerID.hasPrefix("UC") {
+                    let previousCreator = self?.current?.creator
+                    let previousCollaborators = self?.current?.collaborators ?? []
                     self?.current?.channel = result.owner
                     self?.current?.channelID = result.ownerID
-                    if let creator = result.creator { self?.current?.creator = creator }
-                    self?.current?.collaborators = result.collaborators.isEmpty ? nil : result.collaborators
+                    if let creator = result.creator {
+                        self?.current?.creator = previousCreator?.merging(creator) ?? creator
+                    }
+                    if result.collaborators.isEmpty {
+                        self?.current?.collaborators = nil
+                    } else {
+                        self?.current?.collaborators = result.collaborators.map { incoming in
+                            let match = previousCollaborators.first { prev in
+                                (!prev.id.isEmpty && prev.id == incoming.id)
+                                    || prev.name.caseInsensitiveCompare(incoming.name) == .orderedSame
+                            }
+                            let merged = match?.creator?.merging(incoming.creator) ?? incoming.creator
+                            return ChannelReference(id:incoming.id,name:incoming.name,creator:merged)
+                        }
+                    }
                 }
                 self?.related = result
                 if let active = self?.current,active.id == clip.id,active.musicTrack {
@@ -463,6 +485,7 @@ final class Playback {
         wantsResume = false
         wantsPlayback = false
         player.pause()
+        flushWatchProgress(state: .paused)
         savePosition()
         nowPlaying()
     }
@@ -473,9 +496,14 @@ final class Playback {
         guard current != nil,seconds.isFinite,!isLive else { return }
         let target = max(0,duration > 0 ? min(seconds,duration) : seconds)
         guard player.currentItem?.status == .readyToPlay else {
-            if loading { startOffset = target }
+            if loading {
+                startOffset = target
+                watchReporter.anchor(at: target)
+            }
             return
         }
+        flushWatchProgress(state: .paused)
+        watchReporter.anchor(at: target)
         let id = UUID()
         seekID = id
         seekTarget = target
@@ -563,12 +591,14 @@ final class Playback {
         }
     }
     func close() {
+        flushWatchProgress(state: .paused)
         finishLesson()
         beforeRotation = nil
         fullScreen = false
         shortsCache.clear()
         picture.stop()
         pause()
+        watchReporter.reset()
         generation = UUID()
         request?.cancel(); artworkRequest?.cancel(); details?.cancel(); suggestions?.cancel(); watchPage?.cancel(); watchPage = nil
         loadingUpNext = false
@@ -592,7 +622,27 @@ final class Playback {
             self?.ranges = matches
         }
     }
-    func historyModeChanged() { lesson = FlowWatch(); loadSegments(current?.id) }
+    func historyModeChanged() {
+        lesson = FlowWatch()
+        if library.privateMode {
+            watchReporter.reset()
+        } else if let current, current != .sample, Clip.valid(current.id), !isLive, !current.short {
+            watchReporter.begin(videoID: current.id, at: elapsed)
+        }
+        loadSegments(current?.id)
+    }
+    private func sampleWatchProgress() {
+        guard !library.privateMode, !isLive, duration > 0, let current, !current.short,
+              let account, account.homeSession.identifier != nil,
+              let report = watchReporter.sample(currentTime: elapsed, duration: duration) else { return }
+        account.homeSession.reportWatchProgress(report, channel: account.channel?.id, privateMode: library.privateMode)
+    }
+    private func flushWatchProgress(state: YouTubeWatchReport.State) {
+        guard !library.privateMode, !isLive, duration > 0, let current, !current.short,
+              let account, account.homeSession.identifier != nil,
+              let report = watchReporter.flush(currentTime: elapsed, duration: duration, state: state) else { return }
+        account.homeSession.reportWatchProgress(report, channel: account.channel?.id, privateMode: library.privateMode)
+    }
     private func checkSponsors() {
         guard playing, skipSponsors, !library.privateMode, !isLive, duration > 0,
               let index = ranges.firstIndex(where: { $0.contains(elapsed, duration:duration) }) else { return }
@@ -747,6 +797,7 @@ final class Playback {
                         }
                     }
                     self.elapsed = max(0,t)
+                    if self.playing { self.sampleWatchProgress() }
                 }
                 self.updateTimeline(item)
                 self.checkSponsors()
@@ -765,6 +816,7 @@ final class Playback {
                         self.elapsed = self.duration
                         if self.library.flow.enabled && !self.library.privateMode { self.lesson.sample(self.duration); self.completeShortIfNeeded() }
                     }
+                    self.flushWatchProgress(state: .ended)
                     self.savePosition()
                     self.endBoost()
                      if (self.inShorts || self.repeatOne) && !self.isLive { self.seek(0); self.resume() }

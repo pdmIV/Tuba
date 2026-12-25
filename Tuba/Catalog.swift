@@ -279,11 +279,20 @@ enum FeedParser {
         var dialogChannels: [ChannelReference] = []
         var runChannels: [ChannelReference] = []
         var stackChannels: [ChannelReference] = []
+        var stackAvatars: [ChannelInfo] = []
         var seenDialog = Set<String>()
         var seenRuns = Set<String>()
 
         for source in sources {
             guard let source else { continue }
+
+            // Collect avatars from avatarStackViewModel so dialog/run entries can reuse them if needed.
+            if stackAvatars.isEmpty,
+               let stack = first("avatarStackViewModel", in: source) as? ObjectMap,
+               let avatars = stack["avatars"] as? [ObjectMap],
+               avatars.count >= 2 {
+                stackAvatars = avatars.map { ChannelInfo.parse($0) }
+            }
 
             // 1. Collaborator dialog: showDialogCommand -> dialogViewModel -> listViewModel -> listItems
             if dialogChannels.count < 2,
@@ -297,7 +306,19 @@ enum FeedParser {
                     let name = text(item["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
                     let id = (first("browseId", in: item["rendererContext"]) ?? first("browseId", in: item)) as? String ?? ""
                     guard !name.isEmpty, id.hasPrefix("UC"), ids.insert(id).inserted else { continue }
-                    var creator = ChannelInfo.parse(item["leadingImage"])
+                    var creator = ChannelInfo()
+                    for candidate in [
+                        item["leadingImage"],
+                        item["leadingAccessory"],
+                        item["decoratedAvatarViewModel"],
+                        item["avatar"],
+                        item["leadingAsset"],
+                        item["thumbnail"]
+                    ] {
+                        guard let candidate else { continue }
+                        creator = ChannelInfo.parse(candidate).merging(creator)
+                        if creator.photo != nil && creator.count != nil { break }
+                    }
                     let subtitle = text(item["subtitle"])
                     if creator.count == nil && subtitle.lowercased().contains("subscriber") {
                         creator.count = subtitle
@@ -347,8 +368,32 @@ enum FeedParser {
             }
         }
 
-        if dialogChannels.count >= 2 { return dialogChannels }
-        if runChannels.count >= 2 { return runChannels }
+        func backfillAvatars(_ channels: inout [ChannelReference]) {
+            if !stackAvatars.isEmpty {
+                for index in 0..<min(stackAvatars.count, channels.count) {
+                    let merged = stackAvatars[index].merging(channels[index].creator)
+                    if merged.photo != nil || merged.count != nil {
+                        channels[index].creator = merged
+                    }
+                }
+            }
+            if let fallbackCreator, !channels.isEmpty,
+               (fallbackID.isEmpty || channels[0].id == fallbackID) {
+                let merged = fallbackCreator.merging(channels[0].creator)
+                if merged.photo != nil || merged.count != nil {
+                    channels[0].creator = merged
+                }
+            }
+        }
+
+        if dialogChannels.count >= 2 {
+            backfillAvatars(&dialogChannels)
+            return dialogChannels
+        }
+        if runChannels.count >= 2 {
+            backfillAvatars(&runChannels)
+            return runChannels
+        }
         if stackChannels.count >= 2 { return stackChannels }
 
         let name = fallbackName.trimmingCharacters(in: .whitespacesAndNewlines)

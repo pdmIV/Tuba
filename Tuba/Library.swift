@@ -93,8 +93,13 @@ struct LibraryData: Codable, Sendable {
                 }
             }
         }
-        for clip in newlyAdded where history.count < 400 {
+        for clip in newlyAdded {
             history.insert(clip, at: 0)
+            if history.count > 400 {
+                let old = history.removeLast()
+                position[old.id] = nil
+                progress[old.id] = nil
+            }
         }
         return changed
     }

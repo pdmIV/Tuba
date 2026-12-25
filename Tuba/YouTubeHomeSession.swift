@@ -8,7 +8,10 @@ final class YouTubeHomeSession {
     private static let key = "youtubeHomeWebProfile"
     private(set) var identifier: UUID?
     @ObservationIgnored private var reader: HomeBrowser?
+    @ObservationIgnored private var historyReader: HomeBrowser?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var reportTask: Task<Void, Never>?
+    @ObservationIgnored private var reportTaskID: UUID?
     @ObservationIgnored private var lastHistorySync: Date?
 
     init() {
@@ -21,15 +24,24 @@ final class YouTubeHomeSession {
         UserDefaults.standard.set(id.uuidString, forKey: Self.key)
     }
 
-    func stopReading() {
+    func stopReading(cancelReports: Bool = false) {
         syncTask?.cancel()
         syncTask = nil
         reader?.view.stopLoading()
         reader = nil
+        if cancelReports {
+            reportTask?.cancel()
+            reportTask = nil
+            historyReader?.view.stopLoading()
+            historyReader = nil
+        } else if reportTask == nil {
+            historyReader?.view.stopLoading()
+            historyReader = nil
+        }
     }
 
     func disconnect() {
-        stopReading()
+        stopReading(cancelReports: true)
         lastHistorySync = nil
         if let identifier { HomeBrowser.clear(identifier) }
         identifier = nil
@@ -38,7 +50,7 @@ final class YouTubeHomeSession {
 
     func syncHistoryIfNeeded(into library: Library, channel: String?, force: Bool = false) {
         guard !library.privateMode, let profile = identifier, syncTask == nil else { return }
-        if !force, let lastHistorySync, Date().timeIntervalSince(lastHistorySync) < 180 { return }
+        if !force, let lastHistorySync, Date().timeIntervalSince(lastHistorySync) < 30 { return }
         let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
         syncTask = Task { [weak self, weak library] in
             defer { self?.syncTask = nil }
@@ -57,6 +69,48 @@ final class YouTubeHomeSession {
         }
     }
 
+    func reportWatchProgress(_ report: YouTubeWatchReport, channel: String?, privateMode: Bool) {
+        guard !privateMode, let profile = identifier else { return }
+        let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
+        let previous = reportTask
+        let token = UUID()
+        reportTaskID = token
+        reportTask = Task { [weak self] in
+            await previous?.value
+            defer {
+                if self?.reportTaskID == token {
+                    self?.reportTask = nil
+                    self?.reportTaskID = nil
+                }
+            }
+            guard let self, !Task.isCancelled, self.identifier == profile else { return }
+            for attempt in 0..<2 {
+                guard !Task.isCancelled, self.identifier == profile else { return }
+                let browser: HomeBrowser
+                if let existing = self.historyReader, existing.id == profile, existing.isReusable {
+                    browser = existing
+                } else {
+                    self.historyReader?.stop()
+                    browser = HomeBrowser(id: profile, interactive: false)
+                    self.historyReader = browser
+                    browser.openHome()
+                }
+                do {
+                    try await browser.reportWatch(report, channel: expected)
+                    return
+                } catch {
+                    if Task.isCancelled || self.identifier != profile { return }
+                    if self.historyReader === browser {
+                        browser.stop()
+                        self.historyReader = nil
+                    }
+                    guard attempt == 0, InnerTubeHome.shouldRetry(error) else { return }
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
+            }
+        }
+    }
+
     func watchHistory(profile: UUID, channel: String?) async throws -> [RemoteWatchEntry] {
         guard identifier == profile else { throw CancellationError() }
         let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
@@ -65,17 +119,17 @@ final class YouTubeHomeSession {
             try Task.checkCancellation()
             guard identifier == profile else { throw CancellationError() }
             let browser: HomeBrowser
-            if attempt == 0, let reader, reader.id == profile, reader.isReusable {
-                browser = reader
+            if attempt == 0, let existing = historyReader, existing.id == profile, existing.isReusable {
+                browser = existing
             } else {
-                reader?.stop()
+                historyReader?.stop()
                 browser = HomeBrowser(id: profile, interactive: false)
-                reader = browser
+                historyReader = browser
                 browser.openHome()
             }
             do {
                 let data = try await browser.historyData(channel: expected)
-                guard identifier == profile, reader === browser else { throw CancellationError() }
+                guard identifier == profile, historyReader === browser else { throw CancellationError() }
                 return try await Task.detached(priority: .utility) {
                     try YouTubeWatchHistory.parse(data)
                 }.value
@@ -83,9 +137,9 @@ final class YouTubeHomeSession {
                 try Task.checkCancellation()
                 guard identifier == profile else { throw CancellationError() }
                 lastError = error
-                if reader === browser {
+                if historyReader === browser {
                     browser.stop()
-                    reader = nil
+                    historyReader = nil
                 }
                 guard attempt == 0, InnerTubeHome.shouldRetry(error) else { throw error }
                 try await Task.sleep(for: .milliseconds(350))
@@ -410,6 +464,185 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         responseContext:{mainAppWebResponseContext:{loggedOut:data.responseContext?.mainAppWebResponseContext?.loggedOut}}});
     """
 
+    private static let reportWatchScript = """
+    if (!['https://www.youtube.com','https://m.youtube.com'].includes(location.origin)
+        || location.pathname !== '/') return 'wrong-page';
+    const cfg = window.ytcfg;
+    if (!cfg?.get || cfg.get('LOGGED_IN') === undefined) return 'pending';
+    if (cfg.get('LOGGED_IN') !== true) return document.readyState === 'complete' ? 'signed-out' : 'pending';
+    const channel = cfg.get('CHANNEL_ID');
+    if (expected && channel && expected !== channel) return 'wrong-account';
+    const context = cfg.get('INNERTUBE_CONTEXT');
+    if (!context?.client) return 'pending';
+    const getCookie = (name) => {
+        const prefix = name + '=';
+        for (const part of document.cookie.split(';')) {
+            const item = part.trim();
+            if (item.startsWith(prefix)) {
+                try { return decodeURIComponent(item.slice(prefix.length)); }
+                catch { return item.slice(prefix.length); }
+            }
+        }
+        return '';
+    };
+    const makeAuth = async (origin) => {
+        const sapisid = getCookie('SAPISID') || getCookie('__Secure-3PAPISID') || getCookie('__Secure-1PAPISID');
+        if (!sapisid || !crypto?.subtle) return null;
+        const ts = Math.floor(Date.now() / 1000);
+        const sign = async (value) => {
+            const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${ts} ${value} ${origin}`));
+            const hex = Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+            return `${ts}_${hex}`;
+        };
+        const parts = [`SAPISIDHASH ${await sign(sapisid)}`];
+        const s1 = getCookie('__Secure-1PAPISID');
+        if (s1) parts.push(`SAPISID1PHASH ${await sign(s1)}`);
+        const s3 = getCookie('__Secure-3PAPISID');
+        if (s3) parts.push(`SAPISID3PHASH ${await sign(s3)}`);
+        return parts.join(' ');
+    };
+    const makeHeaders = async () => {
+        const headers = { 'Content-Type': 'application/json', 'X-Origin': location.origin };
+        const clientName = cfg.get('INNERTUBE_CONTEXT_CLIENT_NAME');
+        if (clientName !== undefined && clientName !== null && clientName !== '') {
+            headers['X-YouTube-Client-Name'] = String(clientName);
+        }
+        const clientVersion = cfg.get('INNERTUBE_CLIENT_VERSION') || context.client.clientVersion;
+        if (clientVersion) headers['X-YouTube-Client-Version'] = String(clientVersion);
+        const visitor = cfg.get('VISITOR_DATA') || context.client.visitorData;
+        if (visitor) headers['X-Goog-Visitor-Id'] = String(visitor);
+        const authUser = cfg.get('SESSION_INDEX');
+        headers['X-Goog-AuthUser'] = (authUser !== undefined && authUser !== null && authUser !== '') ? String(authUser) : '0';
+        const delegated = cfg.get('DELEGATED_SESSION_ID');
+        if (delegated) headers['X-Goog-PageId'] = String(delegated);
+        const auth = await makeAuth(location.origin);
+        if (auth) headers['Authorization'] = auth;
+        return headers;
+    };
+    const normalizeStatsURL = (raw) => {
+        if (!raw || typeof raw !== 'string') return null;
+        try {
+            const parsed = new URL(raw, location.origin);
+            if (parsed.protocol !== 'https:') return null;
+            if (!parsed.pathname.startsWith('/api/stats/')) return null;
+            if (!['www.youtube.com','s.youtube.com','youtube.com','m.youtube.com'].includes(parsed.hostname)) return null;
+            parsed.protocol = 'https:';
+            parsed.host = location.host;
+            return parsed;
+        } catch {
+            return null;
+        }
+    };
+    const sessions = window.__tubaWatchSessions || (window.__tubaWatchSessions = {});
+    const sessionKey = videoId + ':' + cpn;
+    let entry = sessions[sessionKey];
+    if (!entry) {
+        const headers = await makeHeaders();
+        const apiKey = cfg.get('INNERTUBE_API_KEY');
+        const path = apiKey
+            ? '/youtubei/v1/player?prettyPrint=false&key=' + encodeURIComponent(String(apiKey))
+            : '/youtubei/v1/player?prettyPrint=false';
+        let response;
+        try {
+            response = await fetch(path, {
+                method: 'POST', credentials: 'same-origin', redirect: 'error',
+                headers,
+                body: JSON.stringify({
+                    context,
+                    videoId,
+                    playbackContext: {
+                        contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' }
+                    }
+                }),
+                signal: AbortSignal.timeout(10000)
+            });
+        } catch {
+            return 'retryable';
+        }
+        if (response.status === 401 || response.status === 403) return 'signed-out';
+        if (response.status === 429 || response.status >= 500) return 'retryable';
+        if (!response.ok) return 'unavailable';
+        let data;
+        try { data = await response.json(); } catch { return 'retryable'; }
+        if (data?.responseContext?.mainAppWebResponseContext?.loggedOut === true) return 'signed-out';
+        const tracking = data?.playbackTracking;
+        const playbackBase = normalizeStatsURL(tracking?.videostatsPlaybackUrl?.baseUrl);
+        const watchtimeBase = normalizeStatsURL(tracking?.videostatsWatchtimeUrl?.baseUrl);
+        if (!playbackBase || !watchtimeBase) return 'unavailable';
+        const apiLength = Number(data?.videoDetails?.lengthSeconds || 0);
+        entry = {
+            playbackURL: playbackBase.toString(),
+            watchtimeURL: watchtimeBase.toString(),
+            length: apiLength > 0 ? apiLength : 0,
+            playbackSent: false,
+            startedAt: Date.now()
+        };
+        const keys = Object.keys(sessions);
+        if (keys.length > 20) delete sessions[keys[0]];
+        sessions[sessionKey] = entry;
+    }
+    const totalLen = Math.max(Number(duration) || 0, entry.length || 0);
+    if (!(totalLen > 0)) return 'unavailable';
+    const clamp = (v) => Math.max(0, Math.min(totalLen, Number(v) || 0));
+    const cmtVal = clamp(currentTime);
+    const stVal = clamp(Math.min(startTime, endTime));
+    const etVal = clamp(Math.max(startTime, endTime));
+    const rt = Math.max(0, (Date.now() - entry.startedAt) / 1000);
+    const clientName = String(context.client.clientName || 'WEB');
+    const clientVersion = String(cfg.get('INNERTUBE_CLIENT_VERSION') || context.client.clientVersion || '');
+    const applyCommon = (url) => {
+        const p = url.searchParams;
+        if (!p.get('ns')) p.set('ns', 'yt');
+        if (!p.get('el')) p.set('el', 'detailpage');
+        p.set('cpn', cpn);
+        p.set('ver', '2');
+        p.set('cmt', cmtVal.toFixed(3));
+        p.set('len', totalLen.toFixed(3));
+        p.set('rt', rt.toFixed(3));
+        p.set('rtn', (rt + 10).toFixed(3));
+        p.set('volume', '100');
+        p.set('muted', '0');
+        p.set('fmt', '243');
+        if (!p.get('docid')) p.set('docid', videoId);
+        if (clientName) p.set('c', clientName);
+        if (clientVersion) p.set('cver', clientVersion);
+    };
+    if (!entry.playbackSent) {
+        const pb = new URL(entry.playbackURL);
+        applyCommon(pb);
+        pb.searchParams.set('state', 'playing');
+        try {
+            const r = await fetch(pb.toString(), {
+                method: 'GET', credentials: 'same-origin', redirect: 'error',
+                signal: AbortSignal.timeout(10000)
+            });
+            if (r.status === 401 || r.status === 403) return 'signed-out';
+            if (r.status === 429 || r.status >= 500) return 'retryable';
+            if (!r.ok) return 'unavailable';
+            entry.playbackSent = true;
+        } catch {
+            return 'retryable';
+        }
+    }
+    const wt = new URL(entry.watchtimeURL);
+    applyCommon(wt);
+    wt.searchParams.set('st', stVal.toFixed(3));
+    wt.searchParams.set('et', etVal.toFixed(3));
+    wt.searchParams.set('state', state || 'playing');
+    if (isFinal) wt.searchParams.set('final', '1');
+    try {
+        const r = await fetch(wt.toString(), {
+            method: 'GET', credentials: 'same-origin', redirect: 'error',
+            signal: AbortSignal.timeout(10000)
+        });
+        if (r.status === 401 || r.status === 403) return 'signed-out';
+        if (r.status === 429 || r.status >= 500) return 'retryable';
+        return r.ok ? 'ok' : 'unavailable';
+    } catch {
+        return 'retryable';
+    }
+    """
+
     func homeData(channel: String?, after token: String?) async throws -> Data {
         try await browseData(channel: channel, after: token, browseID: "")
     }
@@ -418,7 +651,30 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         try await browseData(channel: channel, after: nil, browseID: "FEhistory")
     }
 
+    func reportWatch(_ report: YouTubeWatchReport, channel: String?) async throws {
+        let args: [String: Any] = [
+            "expected": channel ?? "",
+            "videoId": report.videoID,
+            "cpn": report.cpn,
+            "startTime": report.startTime,
+            "endTime": report.endTime,
+            "currentTime": report.currentTime,
+            "duration": report.duration,
+            "state": report.state.rawValue,
+            "isFinal": report.isFinal
+        ]
+        _ = try await executePageScript(Self.reportWatchScript, arguments: args)
+    }
+
     private func browseData(channel: String?, after token: String?, browseID: String) async throws -> Data {
+        let value = try await executePageScript(
+            Self.readHome,
+            arguments: ["cursor": token ?? "", "expected": channel ?? "", "browseId": browseID]
+        )
+        return Data(value.utf8)
+    }
+
+    private func executePageScript(_ script: String, arguments: [String: Any]) async throws -> String {
         let deadline = ContinuousClock.now.advanced(by: .seconds(16))
         var signedOutCount = 0
         var wrongPageCount = 0
@@ -435,8 +691,8 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                 let value: String
                 do {
                     value = try await withCheckedThrowingContinuation { continuation in
-                        view.callAsyncJavaScript(Self.readHome,
-                                                 arguments: ["cursor": token ?? "", "expected": channel ?? "", "browseId": browseID],
+                        view.callAsyncJavaScript(script,
+                                                 arguments: arguments,
                                                  in: nil, in: .page) { result in
                             continuation.resume(with: result.map { $0 as? String ?? "unavailable" })
                         }
@@ -471,7 +727,7 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                 case "", "unavailable":
                     throw CatalogError.incompatible
                 default:
-                    return Data(value.utf8)
+                    return value
                 }
             } else if view.url != nil && !view.isLoading {
                 wrongPageCount += 1

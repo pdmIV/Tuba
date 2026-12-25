@@ -215,10 +215,10 @@ final class SpotifyAccount {
         let artists: Page
     }
 
-    static let autoSyncInterval: TimeInterval = 24 * 60 * 60
-    static let retryBackoffInterval: TimeInterval = 60 * 60
+    nonisolated static let autoSyncInterval: TimeInterval = 24 * 60 * 60
+    nonisolated static let retryBackoffInterval: TimeInterval = 60 * 60
 
-    static func shouldAutoSync(
+    nonisolated static func shouldAutoSync(
         connected: Bool,
         busy: Bool,
         privateMode: Bool,

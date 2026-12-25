@@ -69,7 +69,7 @@ struct TubaApp: App {
                 }
                 .onChange(of: player.library.privateMode) { _, paused in
                     if paused {
-                        account.homeSession.stopReading()
+                        account.homeSession.stopReading(cancelReports: true)
                         spotify.stopAutoSync()
                     }
                     player.historyModeChanged()
@@ -78,7 +78,7 @@ struct TubaApp: App {
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                    account.homeSession.stopReading()
+                    account.homeSession.stopReading(cancelReports: true)
                     Task { await ArtworkCache.shared.trim() }
                 }
                 .onChange(of:scene) { _,phase in

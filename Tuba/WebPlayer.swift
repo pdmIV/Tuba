@@ -67,5 +67,10 @@ struct WebSheet: View {
                     }
                 }
         }
+        .onDisappear {
+            if !library.privateMode {
+                account.homeSession.syncHistoryIfNeeded(into: library, channel: account.channel?.id, force: true)
+            }
+        }
     }
 }

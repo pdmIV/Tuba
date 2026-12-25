@@ -151,6 +151,119 @@ struct InnerTubeHome {
     }
 }
 
+struct YouTubeWatchReport: Equatable, Sendable {
+    enum State: String, Sendable {
+        case playing, paused, ended
+    }
+
+    let videoID: String
+    let cpn: String
+    let startTime: Double
+    let endTime: Double
+    let currentTime: Double
+    let duration: Double
+    let state: State
+    let isFinal: Bool
+}
+
+struct YouTubeWatchReporter: Sendable {
+    static let initialFlushSeconds = 5.0
+    static let periodicFlushSeconds = 30.0
+    static let minimumSegmentSeconds = 1.0
+
+    private(set) var videoID: String?
+    private(set) var cpn = ""
+    private(set) var segmentStart: Double?
+    private(set) var lastReportedEnd: Double?
+    private(set) var sentAny = false
+    private(set) var sentEnded = false
+
+    private static let cpnAlphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+
+    static func makeCPN() -> String {
+        String((0..<16).map { _ in cpnAlphabet.randomElement()! })
+    }
+
+    mutating func begin(videoID: String, at seconds: Double, cpn: String = makeCPN()) {
+        self.videoID = videoID
+        self.cpn = cpn
+        segmentStart = seconds.isFinite ? max(0, seconds) : 0
+        lastReportedEnd = nil
+        sentAny = false
+        sentEnded = false
+    }
+
+    mutating func reset() {
+        videoID = nil
+        cpn = ""
+        segmentStart = nil
+        lastReportedEnd = nil
+        sentAny = false
+        sentEnded = false
+    }
+
+    mutating func anchor(at seconds: Double) {
+        guard videoID != nil, seconds.isFinite else { return }
+        segmentStart = max(0, seconds)
+        sentEnded = false
+    }
+
+    mutating func sample(currentTime: Double, duration: Double) -> YouTubeWatchReport? {
+        guard let videoID, duration.isFinite, duration > 0, currentTime.isFinite else { return nil }
+        let clamped = min(duration, max(0, currentTime))
+        guard let start = segmentStart else {
+            segmentStart = clamped
+            return nil
+        }
+        let delta = clamped - start
+        let threshold = sentAny ? Self.periodicFlushSeconds : Self.initialFlushSeconds
+        guard delta >= threshold else { return nil }
+        segmentStart = clamped
+        lastReportedEnd = clamped
+        sentAny = true
+        return YouTubeWatchReport(
+            videoID: videoID,
+            cpn: cpn,
+            startTime: start,
+            endTime: clamped,
+            currentTime: clamped,
+            duration: duration,
+            state: .playing,
+            isFinal: false
+        )
+    }
+
+    mutating func flush(
+        currentTime: Double,
+        duration: Double,
+        state: YouTubeWatchReport.State
+    ) -> YouTubeWatchReport? {
+        guard let videoID, duration.isFinite, duration > 0, currentTime.isFinite else { return nil }
+        let clamped = min(duration, max(0, currentTime))
+        let isEnded = state == .ended || clamped / duration >= 0.98
+        if isEnded && sentEnded { return nil }
+        let start = min(clamped, segmentStart ?? clamped)
+        let delta = clamped - start
+        guard isEnded || delta >= Self.minimumSegmentSeconds else { return nil }
+        let reportedEnd = isEnded ? duration : clamped
+        let reportedState: YouTubeWatchReport.State = isEnded ? .ended : state
+        segmentStart = reportedEnd
+        lastReportedEnd = reportedEnd
+        sentAny = true
+        if isEnded { sentEnded = true }
+        return YouTubeWatchReport(
+            videoID: videoID,
+            cpn: cpn,
+            startTime: start,
+            endTime: reportedEnd,
+            currentTime: reportedEnd,
+            duration: duration,
+            state: reportedState,
+            isFinal: true
+        )
+    }
+}
+
 struct RemoteWatchEntry: Sendable, Equatable {
     let clip: Clip
     let percentWatched: Double?
@@ -234,14 +347,27 @@ enum YouTubeWatchHistory {
         return result
     }
 
-    private static func extractPercent(in row: ObjectMap) -> Double? {
-        if let legacy = FeedParser.first("thumbnailOverlayResumePlaybackRenderer", in: row) as? ObjectMap {
-            if let value = legacy["percentDurationWatched"] as? Int { return Double(value) }
-            if let value = legacy["percentDurationWatched"] as? Double { return value }
+    private static func numericPercent(_ value: Any?) -> Double? {
+        if let n = value as? Double, n.isFinite { return n }
+        if let n = value as? Int { return Double(n) }
+        if let n = value as? NSNumber {
+            let d = n.doubleValue
+            return d.isFinite ? d : nil
         }
-        if let bar = FeedParser.first("thumbnailOverlayProgressBarViewModel", in: row) as? ObjectMap {
-            if let value = bar["startPercent"] as? Int { return Double(value) }
-            if let value = bar["startPercent"] as? Double { return value }
+        if let s = value as? String, let d = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)), d.isFinite {
+            return d
+        }
+        return nil
+    }
+
+    private static func extractPercent(in row: ObjectMap) -> Double? {
+        if let legacy = FeedParser.first("thumbnailOverlayResumePlaybackRenderer", in: row) as? ObjectMap,
+           let value = numericPercent(legacy["percentDurationWatched"]) {
+            return value
+        }
+        if let bar = FeedParser.first("thumbnailOverlayProgressBarViewModel", in: row) as? ObjectMap,
+           let value = numericPercent(bar["startPercent"]) {
+            return value
         }
         return nil
     }

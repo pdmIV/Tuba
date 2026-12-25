@@ -201,8 +201,10 @@ struct WatchView: View {
             ForEach(Array(channels.enumerated()),id:\.offset) { _,entry in
                 let target = channels.count > 1 ? entry.ownerClip : clip
                 HStack(spacing:10) {
-                    if target.channelID.isEmpty { Text(target.channel).font(.subheadline.bold()).lineLimit(2) }
-                    else {
+                    if target.channelID.isEmpty {
+                        ChannelIdentity(clip:target)
+                            .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+                    } else {
                         NavigationLink {
                             ChannelView(owner:target)
                         } label: {
