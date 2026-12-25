@@ -111,6 +111,41 @@ final class YouTubeHomeSession {
         }
     }
 
+    func notificationInbox(channel: String?) async throws -> Data {
+        guard let profile = identifier else { throw CancellationError() }
+        let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
+        var lastError: Error?
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            guard identifier == profile else { throw CancellationError() }
+            let browser: HomeBrowser
+            if attempt == 0, let existing = historyReader, existing.id == profile, existing.isReusable {
+                browser = existing
+            } else {
+                historyReader?.stop()
+                browser = HomeBrowser(id: profile, interactive: false)
+                historyReader = browser
+                browser.openHome()
+            }
+            do {
+                let data = try await browser.notificationsData(channel: expected)
+                guard identifier == profile, historyReader === browser else { throw CancellationError() }
+                return data
+            } catch {
+                try Task.checkCancellation()
+                guard identifier == profile else { throw CancellationError() }
+                lastError = error
+                if historyReader === browser {
+                    browser.stop()
+                    historyReader = nil
+                }
+                guard attempt == 0, InnerTubeHome.shouldRetry(error) else { throw error }
+                try await Task.sleep(for: .milliseconds(350))
+            }
+        }
+        throw lastError ?? CatalogError.incompatible
+    }
+
     func watchHistory(profile: UUID, channel: String?) async throws -> [RemoteWatchEntry] {
         guard identifier == profile else { throw CancellationError() }
         let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
@@ -642,6 +677,93 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         return 'retryable';
     }
     """
+
+    private static let readNotificationsScript = """
+    if (!['https://www.youtube.com','https://m.youtube.com'].includes(location.origin)
+        || location.pathname !== '/') return 'wrong-page';
+    const cfg = window.ytcfg;
+    if (!cfg?.get || cfg.get('LOGGED_IN') === undefined) return 'pending';
+    if (cfg.get('LOGGED_IN') !== true) return document.readyState === 'complete' ? 'signed-out' : 'pending';
+    const channel = cfg.get('CHANNEL_ID');
+    if (expected && channel && expected !== channel) return 'wrong-account';
+    const context = cfg.get('INNERTUBE_CONTEXT');
+    if (!context?.client) return 'pending';
+    const getCookie = (name) => {
+        const prefix = name + '=';
+        for (const part of document.cookie.split(';')) {
+            const item = part.trim();
+            if (item.startsWith(prefix)) {
+                try { return decodeURIComponent(item.slice(prefix.length)); }
+                catch { return item.slice(prefix.length); }
+            }
+        }
+        return '';
+    };
+    const makeAuth = async (origin) => {
+        const sapisid = getCookie('SAPISID') || getCookie('__Secure-3PAPISID') || getCookie('__Secure-1PAPISID');
+        if (!sapisid || !crypto?.subtle) return null;
+        const ts = Math.floor(Date.now() / 1000);
+        const sign = async (value) => {
+            const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${ts} ${value} ${origin}`));
+            const hex = Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+            return `${ts}_${hex}`;
+        };
+        const parts = [`SAPISIDHASH ${await sign(sapisid)}`];
+        const s1 = getCookie('__Secure-1PAPISID');
+        if (s1) parts.push(`SAPISID1PHASH ${await sign(s1)}`);
+        const s3 = getCookie('__Secure-3PAPISID');
+        if (s3) parts.push(`SAPISID3PHASH ${await sign(s3)}`);
+        return parts.join(' ');
+    };
+    const headers = { 'Content-Type': 'application/json', 'X-Origin': location.origin };
+    const clientName = cfg.get('INNERTUBE_CONTEXT_CLIENT_NAME');
+    if (clientName !== undefined && clientName !== null && clientName !== '') {
+        headers['X-YouTube-Client-Name'] = String(clientName);
+    }
+    const clientVersion = cfg.get('INNERTUBE_CLIENT_VERSION') || context.client.clientVersion;
+    if (clientVersion) headers['X-YouTube-Client-Version'] = String(clientVersion);
+    const visitor = cfg.get('VISITOR_DATA') || context.client.visitorData;
+    if (visitor) headers['X-Goog-Visitor-Id'] = String(visitor);
+    const authUser = cfg.get('SESSION_INDEX');
+    headers['X-Goog-AuthUser'] = (authUser !== undefined && authUser !== null && authUser !== '') ? String(authUser) : '0';
+    const delegated = cfg.get('DELEGATED_SESSION_ID');
+    if (delegated) headers['X-Goog-PageId'] = String(delegated);
+    const auth = await makeAuth(location.origin);
+    if (auth) headers['Authorization'] = auth;
+    const apiKey = cfg.get('INNERTUBE_API_KEY');
+    const path = apiKey
+        ? '/youtubei/v1/notification/get_notification_menu?prettyPrint=false&key=' + encodeURIComponent(String(apiKey))
+        : '/youtubei/v1/notification/get_notification_menu?prettyPrint=false';
+    let response;
+    try {
+        response = await fetch(path, {
+            method: 'POST', credentials: 'same-origin', redirect: 'error',
+            headers,
+            body: JSON.stringify({
+                context,
+                notificationsMenuRequestType: 'NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX'
+            }),
+            signal: AbortSignal.timeout(10000)
+        });
+    } catch {
+        return 'retryable';
+    }
+    if (response.status === 401 || response.status === 403) return 'signed-out';
+    if (response.status === 429 || response.status >= 500) return 'retryable';
+    if (!response.ok) return 'unavailable';
+    let data;
+    try { data = await response.json(); } catch { return 'retryable'; }
+    if (data?.responseContext?.mainAppWebResponseContext?.loggedOut === true) return 'signed-out';
+    return JSON.stringify(data);
+    """
+
+    func notificationsData(channel: String?) async throws -> Data {
+        let value = try await executePageScript(
+            Self.readNotificationsScript,
+            arguments: ["expected": channel ?? ""]
+        )
+        return Data(value.utf8)
+    }
 
     func homeData(channel: String?, after token: String?) async throws -> Data {
         try await browseData(channel: channel, after: token, browseID: "")

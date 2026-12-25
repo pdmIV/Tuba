@@ -121,33 +121,35 @@ struct DownloadsView: View {
     var body:some View {
         let downloads = library.downloads
         List {
-            if let problem = downloads.problem {
-                Section {
-                    Text(problem).font(.footnote).foregroundStyle(.secondary)
-                    Button("Dismiss") { downloads.clearProblem() }
+            Group {
+                if let problem = downloads.problem {
+                    Section {
+                        Text(problem).font(.footnote).foregroundStyle(.secondary)
+                        Button("Dismiss") { downloads.clearProblem() }
+                    }
                 }
-            }
-            if !downloads.waiting.isEmpty {
-                Section("Downloading") {
-                    ForEach(downloads.waiting) { clip in
-                        HStack {
-                            ProgressView()
-                            Text(clip.title).lineLimit(2)
-                            Spacer()
-                            Button("Cancel",systemImage:"xmark.circle") { downloads.cancel(clip.id) }.labelStyle(.iconOnly)
+                if !downloads.waiting.isEmpty {
+                    Section("Downloading") {
+                        ForEach(downloads.waiting) { clip in
+                            HStack {
+                                ProgressView()
+                                Text(clip.title).lineLimit(2)
+                                Spacer()
+                                Button("Cancel",systemImage:"xmark.circle") { downloads.cancel(clip.id) }.labelStyle(.iconOnly)
+                            }
                         }
                     }
                 }
-            }
-            ForEach(downloads.clips) { clip in
-                VideoCard(clip:clip,compact:true).swipeActions {
-                    Button("Remove download",role:.destructive) { downloads.remove(clip) }
+                ForEach(downloads.clips) { clip in
+                    VideoCard(clip:clip,compact:true).swipeActions {
+                        Button("Remove download",role:.destructive) { downloads.remove(clip) }
+                    }
                 }
-            }
-            if downloads.waiting.isEmpty && downloads.clips.isEmpty && downloads.problem == nil {
-                ContentUnavailableView("No downloads",systemImage:"arrow.down.circle",
-                                       description:Text("Choose Download from a video’s menu to watch it offline."))
-            }
+                if downloads.waiting.isEmpty && downloads.clips.isEmpty && downloads.problem == nil {
+                    ContentUnavailableView("No downloads",systemImage:"arrow.down.circle",
+                                           description:Text("Choose Download from a video’s menu to watch it offline."))
+                }
+            }.tubaRowBackground()
         }.oledList().navigationTitle("Downloads")
     }
 }

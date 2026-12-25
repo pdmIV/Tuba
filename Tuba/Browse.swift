@@ -898,7 +898,6 @@ struct Browsing: View {
 }
 
 struct SearchView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Library.self) var store
     @Environment(Playback.self) var p
     @State private var text = ""
@@ -931,7 +930,7 @@ struct SearchView: View {
                                 }
                             }
                         }
-                    }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                    }.tubaRowBackground()
                 }.oledList().onAppear { if !TubaApp.testing { focused = true } }
             } else {
                 Browsing(feed: .search(submitted)).id(submitted)

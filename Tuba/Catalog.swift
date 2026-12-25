@@ -435,7 +435,25 @@ enum FeedParser {
         var seen = Set<String>()
         var replyTokens = [String:String]()
         var threadIDs = [String]()
+        var pinnedLabels = [String:String]()
+        var heartedToolbarKeys = Set<String>()
+        var heartedCommentIDs = Set<String>()
         let now = Date()
+
+        // Pre-scan frameworkUpdates entity mutations so toolbar heart states work regardless of tree order.
+        if let mutations = ((root as? ObjectMap)?["frameworkUpdates"] as? ObjectMap)
+            .flatMap({ $0["entityBatchUpdate"] as? ObjectMap })
+            .flatMap({ $0["mutations"] as? [ObjectMap] }) {
+            for mutation in mutations {
+                let entityKey = mutation["entityKey"] as? String ?? ""
+                guard let payload = mutation["payload"] as? ObjectMap,
+                      let toolbarState = payload["engagementToolbarStateEntityPayload"] as? ObjectMap else { continue }
+                if toolbarState["heartState"] as? String == "TOOLBAR_HEART_STATE_HEARTED" {
+                    if !entityKey.isEmpty { heartedToolbarKeys.insert(entityKey) }
+                    if let key = toolbarState["key"] as? String,!key.isEmpty { heartedToolbarKeys.insert(key) }
+                }
+            }
+        }
         let types = ["videoRenderer","compactVideoRenderer","gridVideoRenderer","videoWithContextRenderer",
                      "reelItemRenderer","shortsLockupViewModel","lockupViewModel","playlistVideoRenderer","videoViewModel"]
         func count(_ value:Any?) -> Int? {
@@ -549,6 +567,17 @@ enum FeedParser {
                         threadIDs.append(id)
                         if let command = first("continuationCommand",in:thread["replies"]) as? ObjectMap,
                            let token = command["token"] as? String { replyTokens[id] = token }
+                        let pinnedText = text(first("pinnedText",in:thread))
+                        if !pinnedText.isEmpty {
+                            pinnedLabels[id] = pinnedText
+                        } else if let badge = first("pinnedCommentBadgeRenderer",in:thread) as? ObjectMap {
+                            let label = text(badge["label"])
+                            pinnedLabels[id] = label.isEmpty ? "Pinned" : label
+                        }
+                        if let heart = first("creatorHeart",in:thread) as? ObjectMap,
+                           (heart["isHearted"] as? Bool) != false {
+                            heartedCommentIDs.insert(id)
+                        }
                     }
                     if let comment = thread["comment"], comment is ObjectMap || comment is [Any] {
                         stack.append((comment, true))
@@ -560,10 +589,17 @@ enum FeedParser {
                     let body = text(comment["contentText"])
                     let media = CommentMedia.extract(from:comment)
                     if !body.isEmpty || media != nil {
-                        result.discussion.append(DiscussionItem(id:id,author:text(comment["authorText"]),text:body,
+                        let rawAuthorID = (first("browseId",in:comment["authorEndpoint"]) ?? first("browseId",in:comment["authorText"])) as? String
+                        let authorChannelID = rawAuthorID.flatMap { $0.hasPrefix("UC") ? $0 : nil }
+                        let badge = first("pinnedCommentBadgeRenderer",in:comment) as? ObjectMap
+                        let badgeLabel = badge.map { text($0["label"]) }
+                        let pinnedLabel = badgeLabel.map { $0.isEmpty ? "Pinned" : $0 } ?? pinnedLabels[id]
+                        let heartMap = first("creatorHeart",in:comment["actionButtons"]) as? ObjectMap
+                        let isHearted = (heartMap.map { ($0["isHearted"] as? Bool) != false } ?? false) || heartedCommentIDs.contains(id)
+                        result.discussion.append(DiscussionItem(id:id,author:text(comment["authorText"]),authorChannelID:authorChannelID,text:body,
                             replies:count(comment["replyCount"]) ?? 0,likes:count(comment["voteCount"]),
                             dislikes:count(comment["dislikeCount"]),published:commentDate(comment["publishedTimeText"]),
-                            imageURL:media))
+                            imageURL:media,isPinned:pinnedLabel != nil,pinnedLabel:pinnedLabel,isHeartedByCreator:isHearted))
                     }
                     continue
                 }
@@ -571,15 +607,23 @@ enum FeedParser {
                    let p = comment["properties"] as? ObjectMap {
                     let body = text(p["content"])
                     let media = CommentMedia.extract(from:comment)
-                    let name = text((comment["author"] as? ObjectMap)?["displayName"])
+                    let authorMap = comment["author"] as? ObjectMap
+                    let name = text(authorMap?["displayName"])
+                    let rawAuthorID = (authorMap?["channelId"] as? String) ?? (first("browseId",in:authorMap) as? String)
+                    let authorChannelID = rawAuthorID.flatMap { $0.hasPrefix("UC") ? $0 : nil }
                     let id = p["commentId"] as? String ?? comment["key"] as? String ?? UUID().uuidString
                     let bar = comment["toolbar"] as? ObjectMap
+                    let toolbarStateKey = p["toolbarStateKey"] as? String ?? ""
+                    let isHearted = (!toolbarStateKey.isEmpty && heartedToolbarKeys.contains(toolbarStateKey))
+                        || (bar?["heartState"] as? String == "TOOLBAR_HEART_STATE_HEARTED")
+                        || heartedCommentIDs.contains(id)
+                    let pinnedLabel = pinnedLabels[id]
                     if !body.isEmpty || media != nil {
-                        result.discussion.append(DiscussionItem(id:id,author:name,text:body,
+                        result.discussion.append(DiscussionItem(id:id,author:name,authorChannelID:authorChannelID,text:body,
                             replies:count(bar?["replyCount"]) ?? 0,
                             likes:count(bar?["likeCountNotliked"] ?? bar?["likeCountNotLiked"] ?? bar?["likeCount"] ?? bar?["likeCountA11y"]),
                             dislikes:count(bar?["dislikeCount"]),published:commentDate(p["publishedTime"]),
-                            imageURL:media))
+                            imageURL:media,isPinned:pinnedLabel != nil,pinnedLabel:pinnedLabel,isHeartedByCreator:isHearted))
                     }
                     continue
                 }
@@ -717,6 +761,13 @@ enum FeedParser {
         for index in result.discussion.indices {
             let id = result.discussion[index].id
             result.discussion[index].token = replyTokens[id]
+            if let label = pinnedLabels[id], !result.discussion[index].isPinned {
+                result.discussion[index].isPinned = true
+                result.discussion[index].pinnedLabel = label
+            }
+            if heartedCommentIDs.contains(id) {
+                result.discussion[index].isHeartedByCreator = true
+            }
         }
         result.chapters.sort { $0.id < $1.id }
         return result

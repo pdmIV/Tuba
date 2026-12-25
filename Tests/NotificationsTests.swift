@@ -94,4 +94,61 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(parsed.first?.snippet,"Great point!")
         XCTAssertEqual(parsed.first?.clip.id,"abcdefghijk")
     }
+
+    func testInboxRepliesAndTruncatedThreads() throws {
+        let threadsJSON = Data(#"""
+        {
+          "items": [
+            {
+              "id": "t_truncated",
+              "snippet": { "videoId": "abcdefghijk", "totalReplyCount": 9 },
+              "replies": { "comments": [ { "id": "r1", "snippet": { "textOriginal": "one" } } ] }
+            },
+            {
+              "id": "t_complete",
+              "snippet": { "videoId": "lmnopqrstuv", "totalReplyCount": 1 },
+              "replies": { "comments": [ { "id": "r2", "snippet": { "textOriginal": "two" } } ] }
+            }
+          ]
+        }
+        """#.utf8)
+        let truncated = try CommentReplyParser.threadsNeedingFullReplies(threadsJSON)
+        XCTAssertEqual(truncated.count,1)
+        XCTAssertEqual(truncated[0].id,"t_truncated")
+        XCTAssertEqual(truncated[0].videoID,"abcdefghijk")
+
+        let now = Date(timeIntervalSince1970:1_800_000_000)
+        let inboxJSON = Data(#"""
+        {
+          "actions": [{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"sections":[{"multiPageMenuNotificationSectionRenderer":{"items":[
+            {"notificationRenderer":{
+              "notificationId": "n1",
+              "shortMessage": {"simpleText": "Alex replied: \"Totally agree!\""},
+              "sentTimeText": {"simpleText": "2 hours ago"},
+              "navigationEndpoint": {
+                "commandMetadata": {"webCommandMetadata": {"url": "/watch?v=abcdefghijk&lc=UgxReply123"}},
+                "watchEndpoint": {"videoId": "abcdefghijk"}
+              }
+            }},
+            {"notificationRenderer":{
+              "notificationId": "n2",
+              "shortMessage": {"simpleText": "Creator uploaded: New Episode"},
+              "sentTimeText": {"simpleText": "1 hour ago"},
+              "navigationEndpoint": {
+                "commandMetadata": {"webCommandMetadata": {"url": "/watch?v=lmnopqrstuv"}},
+                "watchEndpoint": {"videoId": "lmnopqrstuv"}
+              }
+            }}
+          ]}}]}}}}]
+        }
+        """#.utf8)
+        let inbox = try CommentReplyParser.parseInbox(inboxJSON,now:now)
+        XCTAssertEqual(inbox.count,1)
+        XCTAssertEqual(inbox[0].id,"reply:UgxReply123")
+        XCTAssertEqual(inbox[0].kind,.reply)
+        XCTAssertEqual(inbox[0].subtitle,"Alex")
+        XCTAssertEqual(inbox[0].snippet,"Totally agree!")
+        XCTAssertEqual(inbox[0].clip.id,"abcdefghijk")
+        XCTAssertEqual(inbox[0].timestamp,now.addingTimeInterval(-7200))
+    }
 }

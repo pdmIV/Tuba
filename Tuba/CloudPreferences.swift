@@ -76,6 +76,10 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
         case accentRGB
         case progressRGB
         case timestampRGB
+        case badgeRGB
+        case backgroundRGB
+        case surfaceRGB
+        case chatOverlayRGB
         case showContinue
         case hideShorts
         case exploreIncludeShorts
@@ -109,6 +113,10 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
             case .accentRGB: .int(Palette.red)
             case .progressRGB: .int(Palette.red)
             case .timestampRGB: .int(Palette.red)
+            case .badgeRGB: .int(Palette.white)
+            case .backgroundRGB: .int(Palette.unset)
+            case .surfaceRGB: .int(Palette.unset)
+            case .chatOverlayRGB: .int(Palette.unset)
             case .showContinue: .bool(true)
             case .hideShorts: .bool(false)
             case .exploreIncludeShorts: .bool(true)
@@ -184,9 +192,13 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
         case .theme:
             let raw = defaults.string(forKey: key.rawValue) ?? "Dark"
             return .string(["System", "Dark", "OLED Black", "Light"].contains(raw) ? raw : "Dark")
-        case .accentRGB, .progressRGB, .timestampRGB:
+        case .accentRGB, .progressRGB, .timestampRGB, .badgeRGB:
             guard defaults.object(forKey: key.rawValue) != nil else { return key.defaultValue }
             return .int(defaults.integer(forKey: key.rawValue) & 0xFFFFFF)
+        case .backgroundRGB, .surfaceRGB, .chatOverlayRGB:
+            guard defaults.object(forKey: key.rawValue) != nil else { return key.defaultValue }
+            let raw = defaults.integer(forKey: key.rawValue)
+            return .int(raw < 0 ? Palette.unset : (raw & 0xFFFFFF))
         case .showContinue, .exploreIncludeShorts, .preloadShorts, .showLiveChatOverlay, .muteHomePreviews, .notifyCommentReplies:
             return .bool(defaults.object(forKey: key.rawValue) as? Bool ?? true)
         case .hideShorts, .directShorts, .autoplay, .sponsors, .flowNeuro, .flowDiscovery:
@@ -240,8 +252,11 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
             guard ["System", "Dark", "OLED Black", "Light"].contains(raw) else { return false }
             defaults.set(raw, forKey: key.rawValue)
             return true
-        case (.accentRGB, .int(let v)), (.progressRGB, .int(let v)), (.timestampRGB, .int(let v)):
+        case (.accentRGB, .int(let v)), (.progressRGB, .int(let v)), (.timestampRGB, .int(let v)), (.badgeRGB, .int(let v)):
             defaults.set(v & 0xFFFFFF, forKey: key.rawValue)
+            return true
+        case (.backgroundRGB, .int(let v)), (.surfaceRGB, .int(let v)), (.chatOverlayRGB, .int(let v)):
+            defaults.set(v < 0 ? Palette.unset : (v & 0xFFFFFF), forKey: key.rawValue)
             return true
         case (.showContinue, .bool(let v)), (.hideShorts, .bool(let v)),
              (.exploreIncludeShorts, .bool(let v)), (.directShorts, .bool(let v)),

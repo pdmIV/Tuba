@@ -86,7 +86,6 @@ struct Following: View {
 }
 
 struct LikedView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(YouTubeAccount.self) private var account
     @Environment(Library.self) private var store
     @Environment(Playback.self) private var p
@@ -138,7 +137,7 @@ struct LikedView: View {
                     } else if account.nextLikedPage != nil && !remote.isEmpty {
                         Button("Load more") { loadMore() }.frame(maxWidth:.infinity)
                     }
-                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                }.tubaRowBackground()
             }
             .oledList()
             .listStyle(.plain)
@@ -169,7 +168,6 @@ struct LikedView: View {
 }
 
 struct ClipList: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     let name: String
     @Binding var clips: [Clip]
     @Environment(Playback.self) var p
@@ -186,7 +184,7 @@ struct ClipList: View {
                 ForEach(clips) { clip in VideoCard(clip:clip,compact:true) }
                     .onDelete { clips.remove(atOffsets:$0) }
                     .onMove { clips.move(fromOffsets:$0,toOffset:$1) }
-            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            }.tubaRowBackground()
         }.oledList().listStyle(.plain).navigationTitle(name)
             .toolbar { EditButton() }
             .overlay { if clips.isEmpty { ContentUnavailableView("No videos",systemImage:"rectangle.stack") } }
@@ -194,7 +192,6 @@ struct ClipList: View {
 }
 
 struct LibraryView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(YouTubeAccount.self) private var account
     @Environment(Library.self) var store
     @Binding var settings: Bool
@@ -233,7 +230,7 @@ struct LibraryView: View {
                             .swipeActions { Button("Delete",role:.destructive) { store.data.lists[key] = nil } }
                     }
                 }
-            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            }.tubaRowBackground()
         }.oledList().navigationTitle("Library")
             .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
@@ -254,7 +251,6 @@ struct LibraryView: View {
 private struct LibraryHistory: View {
     enum Format:String,CaseIterable { case all = "All", videos = "Videos", shorts = "Shorts" }
 
-    @AppStorage("theme") private var theme = "Dark"
     @Environment(Library.self) private var library
     @Environment(YouTubeAccount.self) private var account
     @State private var format = Format.all
@@ -291,7 +287,7 @@ private struct LibraryHistory: View {
                 if local.isEmpty && imported.isEmpty {
                     ContentUnavailableView("No matching history",systemImage:"clock.arrow.circlepath")
                 }
-            }.listRowBackground(theme == "OLED Black" ? Color.black : nil)
+            }.tubaRowBackground()
         }
         .oledList()
         .navigationTitle("History")
@@ -319,7 +315,6 @@ private struct LibraryHistory: View {
 }
 
 struct Preferences: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Playback.self) var player
     @Environment(Library.self) var store
     @Environment(\.dismiss) var dismiss
@@ -435,7 +430,7 @@ struct Preferences: View {
                         LabeledContent("Developer",value:"Peter D. Mora IV")
                         Link("GitHub repository",destination:URL(string:"https://github.com/pdmIV/Tuba")!)
                     }
-                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                }.tubaRowBackground()
             }.oledList().navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() } }
                 .onDisappear { if let exportURL { try? FileManager.default.removeItem(at:exportURL) } }
@@ -461,8 +456,9 @@ private struct RecommendationSettings:View {
     @State private var confirm = false
     var body:some View {
         Form {
-            Section {
-                Picker("Signed-in Home", selection:$mode) {
+            Group {
+                Section {
+                    Picker("Signed-in Home", selection:$mode) {
                     ForEach(HomeMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.accessibilityIdentifier("home-mode")
                 switch mode {
@@ -502,6 +498,7 @@ private struct RecommendationSettings:View {
                 Link("Flow Android Client",destination:URL(string:"https://github.com/Flow-Tube/Flow")!)
             Link("How FlowNeuro works",destination:URL(string:"https://flow-tube.org/how-it-works")!)
             }
+            }.tubaRowBackground()
         }
         .oledList()
         .navigationTitle("Recommendations")

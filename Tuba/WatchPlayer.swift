@@ -370,7 +370,6 @@ enum WatchTime {
 }
 
 private struct PlayerSettings: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Playback.self) private var p
     @Environment(\.dismiss) private var dismiss
     let captions: AVMediaSelectionGroup?
@@ -428,7 +427,7 @@ private struct PlayerSettings: View {
                         }
                     }
                     DisclosureGroup("Details") { PlaybackDetails() }
-                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                }.tubaRowBackground()
             }
             .oledList()
             .navigationTitle("Playback settings").navigationBarTitleDisplayMode(.inline)

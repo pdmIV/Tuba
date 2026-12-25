@@ -316,7 +316,7 @@ private struct FeaturedComment: View {
                         Label("GIF / Image",systemImage:"photo").font(.caption).foregroundStyle(.secondary)
                     }.buttonStyle(.plain)
                 }
-            }.padding(12).background(.quaternary, in:.rect(cornerRadius:14))
+            }.padding(12).tubaCardBackground(in:.rect(cornerRadius:14))
         }
     }
 }
@@ -369,7 +369,6 @@ private struct UpNext: View {
 }
 
 private struct VideoDetails: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Playback.self) private var p
     @Environment(\.dismiss) private var dismiss
     let clip: Clip
@@ -401,7 +400,7 @@ private struct VideoDetails: View {
                     }
                     Section("Playback") { PlaybackDetails() }
                     if Clip.valid(clip.id) && !p.isLive { TranscriptInsightSection(clip:clip) }
-                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                }.tubaRowBackground()
             }
             .oledList()
             .navigationTitle("Video details").navigationBarTitleDisplayMode(.inline)
@@ -411,7 +410,6 @@ private struct VideoDetails: View {
 }
 
 private struct PlaylistPicker: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     let clip: Clip
@@ -443,7 +441,7 @@ private struct PlaylistPicker: View {
                             }
                         }.disabled(included)
                     }
-                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                }.tubaRowBackground()
             }
             .oledList()
             .navigationTitle("Add to playlist").navigationBarTitleDisplayMode(.inline)

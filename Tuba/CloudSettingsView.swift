@@ -47,7 +47,6 @@ struct CloudSettingsLink: View {
 }
 
 struct CloudSettingsView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(CloudSyncCoordinator.self) private var cloud
     @Environment(YouTubeAccount.self) private var account
     @Environment(\.webAuthenticationSession) private var browser
@@ -74,7 +73,7 @@ struct CloudSettingsView: View {
                 }
                 privacyFooterSection
             }
-            .listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            .tubaRowBackground()
         }
         .oledList()
         .navigationTitle("Tuba Cloud")

@@ -270,7 +270,6 @@ extension YouTubeAccount {
 }
 
 struct AccountHistory:View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(YouTubeAccount.self) private var account
     @State private var picking = false
     @State private var pickingFolder = false
@@ -331,7 +330,7 @@ struct AccountHistory:View {
                         }
                     }
                 }
-            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            }.tubaRowBackground()
         }
         .oledList()
         .navigationTitle("YouTube history")

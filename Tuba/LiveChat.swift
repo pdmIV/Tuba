@@ -1697,6 +1697,7 @@ struct LiveChatOverlay: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("chatOverlayRGB") private var chatOverlayRGB = Palette.unset
     let clip:Clip
     let source:Page
     let feed:LiveChatFeed
@@ -1802,19 +1803,23 @@ struct LiveChatOverlay: View {
     private func panelView(baseFrame:LiveChatOverlayRect,layout:LiveChatOverlayLayout) -> some View {
         let origin = displayedOrigin(base:baseFrame,translation:panelDrag,layout:layout)
         let isDragging = panelDrag != nil
+        let customOverlay = chatOverlayRGB >= 0
+        let tint = customOverlay ? Palette.color(chatOverlayRGB) : Color.black
+        let lightTint = customOverlay && Palette.isLight(chatOverlayRGB)
+        let ink:Color = lightTint ? .black : .white
         return VStack(spacing:0) {
             HStack(spacing:6) {
                 if !feed.ended && feed.problem == nil {
                     Circle().fill(.red).frame(width:7,height:7)
                 }
-                Text("Live chat").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                Text("Live chat").font(.caption.weight(.semibold)).foregroundStyle(ink)
                 Spacer(minLength:0)
                 Button {
                     setCollapsed(true)
                 } label: {
                     Image(systemName:"xmark")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(ink.opacity(0.9))
                         .frame(width:28,height:28)
                         .contentShape(Rectangle())
                 }
@@ -1826,12 +1831,12 @@ struct LiveChatOverlay: View {
             .padding(.bottom,4)
             .overlay(alignment:.top) {
                 Capsule()
-                    .fill(.white.opacity(isDragging ? 0.55 : 0.28))
+                    .fill(ink.opacity(isDragging ? 0.55 : 0.28))
                     .frame(width:28,height:3)
                     .padding(.top,4)
                     .accessibilityHidden(true)
             }
-            .background(.black.opacity(0.28))
+            .background(tint.opacity(customOverlay ? 0.34 : 0.28))
             .contentShape(Rectangle())
             .gesture(panelDragGesture(baseFrame:baseFrame,layout:layout))
 
@@ -1841,32 +1846,32 @@ struct LiveChatOverlay: View {
                 VStack(alignment:.leading,spacing:6) {
                     if feed.chat.messages.isEmpty {
                         if feed.loading {
-                            ProgressView().tint(.white).padding(.vertical,8)
+                            ProgressView().tint(ink).padding(.vertical,8)
                                 .frame(maxWidth:.infinity)
                         } else if let problem = feed.problem {
                             VStack(alignment:.leading,spacing:4) {
-                                Text(problem).font(.caption2).foregroundStyle(.white.opacity(0.85))
+                                Text(problem).font(.caption2).foregroundStyle(ink.opacity(0.85))
                                 Button("Retry") { feed.retry() }
-                                    .font(.caption2.bold()).foregroundStyle(.white)
+                                    .font(.caption2.bold()).foregroundStyle(ink)
                             }
                         } else if feed.ended {
                             Text("Live chat unavailable.")
-                                .font(.caption2).foregroundStyle(.white.opacity(0.75))
+                                .font(.caption2).foregroundStyle(ink.opacity(0.75))
                         } else {
                             Text("Waiting for messages…")
-                                .font(.caption2).foregroundStyle(.white.opacity(0.75))
+                                .font(.caption2).foregroundStyle(ink.opacity(0.75))
                         }
                     } else {
                         ForEach(feed.chat.messages) { message in
-                            LiveChatRow(message:message,overlay:true).id(message.id)
+                            LiveChatRow(message:message,overlay:true,lightOverlay:lightTint).id(message.id)
                         }
                         if let problem = feed.problem {
                             HStack(spacing:6) {
-                                Text(problem).font(.caption2).foregroundStyle(.white.opacity(0.8))
+                                Text(problem).font(.caption2).foregroundStyle(ink.opacity(0.8))
                                     .lineLimit(2)
                                 Spacer(minLength:0)
                                 Button("Retry") { feed.retry() }
-                                    .font(.caption2.bold()).foregroundStyle(.white)
+                                    .font(.caption2.bold()).foregroundStyle(ink)
                             }
                         }
                     }
@@ -1911,8 +1916,8 @@ struct LiveChatOverlay: View {
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal,8)
                             .padding(.vertical,4)
-                            .background(.black.opacity(0.72),in:Capsule())
-                            .foregroundStyle(.white)
+                            .background(tint.opacity(0.76),in:Capsule())
+                            .foregroundStyle(ink)
                     }
                     .buttonStyle(.plain)
                     .padding(.bottom,6)
@@ -1920,11 +1925,11 @@ struct LiveChatOverlay: View {
             }
         }
         .frame(width:baseFrame.width,height:baseFrame.height)
-        .background(.black.opacity(0.42))
+        .background(tint.opacity(customOverlay ? 0.50 : 0.42))
         .clipShape(.rect(cornerRadius:14))
         .overlay {
             RoundedRectangle(cornerRadius:14)
-                .strokeBorder(.white.opacity(isDragging ? 0.3 : 0.14),lineWidth:isDragging ? 1 : 0.5)
+                .strokeBorder(ink.opacity(isDragging ? 0.3 : 0.14),lineWidth:isDragging ? 1 : 0.5)
         }
         .offset(x:origin.x,y:origin.y)
     }
@@ -1933,20 +1938,24 @@ struct LiveChatOverlay: View {
         let origin = displayedOrigin(base:baseFrame,translation:buttonDrag,layout:layout)
         let isDragging = buttonDrag != nil && buttonDragMoved
         let isPressed = buttonDrag != nil
+        let customOverlay = chatOverlayRGB >= 0
+        let tint = customOverlay ? Palette.color(chatOverlayRGB) : Color.black
+        let lightTint = customOverlay && Palette.isLight(chatOverlayRGB)
+        let ink:Color = lightTint ? .black : .white
         return ZStack {
             Circle()
-                .fill(.black.opacity(0.52))
+                .fill(tint.opacity(customOverlay ? 0.62 : 0.52))
             Circle()
-                .strokeBorder(.white.opacity(isPressed ? 0.42 : 0.25),lineWidth:0.75)
+                .strokeBorder(ink.opacity(isPressed ? 0.42 : 0.25),lineWidth:0.75)
             Image(systemName:"bubble.left.and.text.bubble.right.fill")
                 .font(.system(size:16,weight:.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(ink)
             if !feed.ended && feed.problem == nil {
                 Circle()
                     .fill(.red)
                     .frame(width:7,height:7)
                     .overlay {
-                        Circle().strokeBorder(.black.opacity(0.6),lineWidth:1)
+                        Circle().strokeBorder(tint.opacity(0.6),lineWidth:1)
                     }
                     .offset(x:12,y:-12)
             }
@@ -2032,7 +2041,7 @@ struct LiveChatBanner: View {
             }
             .frame(minHeight:44)
             .padding(.horizontal,12)
-            .background(.quaternary,in:.rect(cornerRadius:14))
+            .tubaCardBackground(in:.rect(cornerRadius:14))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2043,12 +2052,14 @@ struct LiveChatBanner: View {
 private struct LiveChatRow: View {
     let message:LiveChatMessage
     var overlay = false
+    var lightOverlay = false
 
     private var authorColor:Color {
-        if message.badges.contains(.owner) { return .yellow }
-        if message.badges.contains(.moderator) { return overlay ? .cyan : .blue }
+        if message.badges.contains(.owner) { return overlay && lightOverlay ? .orange : .yellow }
+        if message.badges.contains(.moderator) { return overlay && !lightOverlay ? .cyan : .blue }
         if message.badges.contains(.member) { return .green }
-        return overlay ? .white.opacity(0.82) : .secondary
+        if overlay { return lightOverlay ? .black.opacity(0.75) : .white.opacity(0.82) }
+        return .secondary
     }
 
     private var highlightColor:Color? {
@@ -2062,7 +2073,7 @@ private struct LiveChatRow: View {
     var body:some View {
         if overlay {
             rowBody
-                .shadow(color:.black.opacity(0.85),radius:2,y:1)
+                .shadow(color:(lightOverlay ? Color.white : Color.black).opacity(lightOverlay ? 0.45 : 0.85),radius:2,y:1)
                 .padding(.vertical,highlightColor == nil ? 1 : 5)
                 .padding(.horizontal,highlightColor == nil ? 0 : 7)
                 .background {
@@ -2086,7 +2097,8 @@ private struct LiveChatRow: View {
     }
 
     private var rowBody:some View {
-        VStack(alignment:.leading,spacing:overlay ? 2 : 3) {
+        let overlayText:Color = lightOverlay ? .black : .white
+        return VStack(alignment:.leading,spacing:overlay ? 2 : 3) {
             HStack(spacing:5) {
                 Text(message.author)
                     .font(overlay ? Font.caption2.bold() : Font.caption.weight(.semibold))
@@ -2106,7 +2118,7 @@ private struct LiveChatRow: View {
                         .padding(.horizontal,5)
                         .padding(.vertical,1)
                         .background(.orange.opacity(overlay ? 0.45 : 0.28),in:Capsule())
-                        .foregroundStyle(overlay ? .white : .primary)
+                        .foregroundStyle(overlay ? overlayText : .primary)
                 }
                 if !overlay,let timestamp = message.timestamp {
                     Spacer(minLength:0)
@@ -2118,12 +2130,12 @@ private struct LiveChatRow: View {
             if !message.header.isEmpty {
                 Text(message.header)
                     .font((overlay ? Font.caption2 : Font.caption).weight(.semibold))
-                    .foregroundStyle(overlay ? .white.opacity(0.88) : .secondary)
+                    .foregroundStyle(overlay ? overlayText.opacity(0.88) : .secondary)
             }
             if !message.text.isEmpty {
                 Text(verbatim:message.text)
                     .font(overlay ? .caption : .subheadline)
-                    .foregroundStyle(overlay ? .white : .primary)
+                    .foregroundStyle(overlay ? overlayText : .primary)
                     .lineSpacing(overlay ? 0 : 2)
                     .textSelection(.enabled)
             }

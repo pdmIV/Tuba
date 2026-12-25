@@ -50,10 +50,11 @@ enum NotificationFilter: String, CaseIterable, Hashable {
 }
 
 enum CommentReplyParser {
-    private struct Response:Decodable {
+    private struct ThreadResponse:Decodable {
         struct Thread:Decodable {
             struct Snippet:Decodable {
                 let videoId:String?
+                let totalReplyCount:Int?
                 let topLevelComment:Comment?
             }
             struct Replies:Decodable {
@@ -63,43 +64,158 @@ enum CommentReplyParser {
             let snippet:Snippet
             let replies:Replies?
         }
-        struct Comment:Decodable {
-            struct Snippet:Decodable {
-                let authorDisplayName:String?
-                let authorChannelId:AuthorChannel?
-                let textOriginal:String?
-                let textDisplay:String?
-                let publishedAt:String?
-            }
-            struct AuthorChannel:Decodable { let value:String? }
-            let id:String
-            let snippet:Snippet
-        }
         let items:[Thread]?
+    }
+    private struct CommentsResponse:Decodable {
+        let items:[Comment]?
+    }
+    private struct Comment:Decodable {
+        struct Snippet:Decodable {
+            let authorDisplayName:String?
+            let authorChannelId:AuthorChannel?
+            let textOriginal:String?
+            let textDisplay:String?
+            let publishedAt:String?
+        }
+        struct AuthorChannel:Decodable { let value:String? }
+        let id:String
+        let snippet:Snippet
+    }
+
+    private static func notification(from reply:Comment,videoID:String,ownChannelID:String) -> AppNotification? {
+        if !ownChannelID.isEmpty,reply.snippet.authorChannelId?.value == ownChannelID { return nil }
+        let author = reply.snippet.authorDisplayName ?? "YouTube"
+        let text = (reply.snippet.textOriginal ?? reply.snippet.textDisplay ?? "")
+            .trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let published = reply.snippet.publishedAt.flatMap(Clip.publication)
+        let clip = Clip(id:videoID,title:"Comment reply")
+        return AppNotification(
+            id:"reply:" + reply.id,
+            kind:.reply,
+            clip:clip,
+            title:"\(author) replied",
+            subtitle:author,
+            snippet:text,
+            timestamp:published
+        )
     }
 
     static func parse(_ data:Data,ownChannelID:String) throws -> [AppNotification] {
-        let decoded = try JSONDecoder().decode(Response.self,from:data)
+        let decoded = try JSONDecoder().decode(ThreadResponse.self,from:data)
         var results:[AppNotification] = []
         for thread in decoded.items ?? [] {
             guard let videoID = thread.snippet.videoId,Clip.valid(videoID) else { continue }
             for reply in thread.replies?.comments ?? [] {
-                if !ownChannelID.isEmpty,reply.snippet.authorChannelId?.value == ownChannelID { continue }
-                let author = reply.snippet.authorDisplayName ?? "YouTube"
-                let text = (reply.snippet.textOriginal ?? reply.snippet.textDisplay ?? "")
-                    .trimmingCharacters(in:.whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                let published = reply.snippet.publishedAt.flatMap(Clip.publication)
-                let clip = Clip(id:videoID,title:"Comment reply")
+                if let item = notification(from:reply,videoID:videoID,ownChannelID:ownChannelID) {
+                    results.append(item)
+                }
+            }
+        }
+        return results
+    }
+
+    static func threadsNeedingFullReplies(_ data:Data,limit:Int = 5) throws -> [(id:String,videoID:String)] {
+        let decoded = try JSONDecoder().decode(ThreadResponse.self,from:data)
+        var targets:[(id:String,videoID:String)] = []
+        for thread in decoded.items ?? [] {
+            guard let videoID = thread.snippet.videoId,Clip.valid(videoID) else { continue }
+            let embedded = thread.replies?.comments?.count ?? 0
+            let total = thread.snippet.totalReplyCount ?? embedded
+            if total > embedded {
+                targets.append((thread.id,videoID))
+                if targets.count >= limit { break }
+            }
+        }
+        return targets
+    }
+
+    static func parseThreadReplies(_ data:Data,videoID:String,ownChannelID:String) throws -> [AppNotification] {
+        guard Clip.valid(videoID) else { return [] }
+        let decoded = try JSONDecoder().decode(CommentsResponse.self,from:data)
+        return (decoded.items ?? []).compactMap { notification(from:$0,videoID:videoID,ownChannelID:ownChannelID) }
+    }
+
+    static func parseInbox(_ data:Data,now:Date = Date()) throws -> [AppNotification] {
+        guard !data.isEmpty,data.count <= 8_000_000,
+              let root = try? JSONSerialization.jsonObject(with:data) as? ObjectMap else { return [] }
+        var results:[AppNotification] = []
+        var seen = Set<String>()
+        var stack:[Any] = [root]
+        while let current = stack.popLast() {
+            if let list = current as? [Any] {
+                for item in list.reversed() where item is ObjectMap || item is [Any] { stack.append(item) }
+                continue
+            }
+            guard let map = current as? ObjectMap else { continue }
+            if let renderer = map["notificationRenderer"] as? ObjectMap {
+                let message = FeedParser.text(renderer["shortMessage"]).trimmingCharacters(in:.whitespacesAndNewlines)
+                let endpoint = renderer["navigationEndpoint"] as? ObjectMap
+                let webURL = (FeedParser.first("url",in:endpoint?["commandMetadata"]) as? String)
+                    ?? (FeedParser.first("url",in:endpoint) as? String)
+                    ?? ""
+                let urlParts = webURL.isEmpty ? nil : URLComponents(string:webURL.hasPrefix("http") ? webURL : "https://www.youtube.com" + webURL)
+                let queryItems = urlParts?.queryItems ?? []
+                let lc = queryItems.first(where:{ $0.name == "lc" })?.value ?? ""
+                let videoID = (FeedParser.first("videoId",in:endpoint?["watchEndpoint"]) as? String)
+                    ?? queryItems.first(where:{ $0.name == "v" })?.value
+                    ?? ""
+                guard Clip.valid(videoID),!message.isEmpty else { continue }
+                let lower = message.lowercased()
+                if lower.contains("liked your comment") { continue }
+                let isReply = !lc.isEmpty
+                    || lower.contains("replied")
+                    || lower.contains("mentioned you")
+                guard isReply else { continue }
+                let notificationID = (renderer["notificationId"] as? String) ?? "\(videoID)-\(message)"
+                let id = !lc.isEmpty ? "reply:" + lc : "reply:inbox:" + notificationID
+                guard seen.insert(id).inserted else { continue }
+
+                let sentTime = FeedParser.text(renderer["sentTimeText"])
+                let timestamp:Date?
+                if sentTime.localizedCaseInsensitiveContains("just now") {
+                    timestamp = now
+                } else {
+                    let age = Following.age(sentTime)
+                    timestamp = age == Int.max ? nil : now.addingTimeInterval(-Double(age))
+                }
+
+                let title:String
+                let subtitle:String
+                let snippet:String?
+                if let colon = message.range(of:": ") {
+                    let prefix = String(message[..<colon.lowerBound]).trimmingCharacters(in:.whitespacesAndNewlines)
+                    let rest = String(message[colon.upperBound...])
+                        .trimmingCharacters(in:CharacterSet(charactersIn:"\"“”").union(.whitespacesAndNewlines))
+                    title = prefix.isEmpty ? "Comment reply" : prefix
+                    if let repliedRange = prefix.range(of:" replied",options:.caseInsensitive) {
+                        subtitle = String(prefix[..<repliedRange.lowerBound]).trimmingCharacters(in:.whitespacesAndNewlines)
+                    } else {
+                        subtitle = prefix.isEmpty ? "YouTube" : prefix
+                    }
+                    snippet = rest.isEmpty ? nil : rest
+                } else {
+                    title = message
+                    if let repliedRange = message.range(of:" replied",options:.caseInsensitive) {
+                        subtitle = String(message[..<repliedRange.lowerBound]).trimmingCharacters(in:.whitespacesAndNewlines)
+                    } else {
+                        subtitle = "YouTube"
+                    }
+                    snippet = nil
+                }
                 results.append(AppNotification(
-                    id:"reply:" + reply.id,
+                    id:id,
                     kind:.reply,
-                    clip:clip,
-                    title:"\(author) replied",
-                    subtitle:author,
-                    snippet:text,
-                    timestamp:published
+                    clip:Clip(id:videoID,title:"Comment reply"),
+                    title:title,
+                    subtitle:subtitle.isEmpty ? "YouTube" : subtitle,
+                    snippet:snippet,
+                    timestamp:timestamp
                 ))
+                continue
+            }
+            for key in map.keys.sorted().reversed() where !["trackingParams","topbar"].contains(key) {
+                if let value = map[key],value is ObjectMap || value is [Any] { stack.append(value) }
             }
         }
         return results
@@ -114,9 +230,24 @@ extension YouTubeAccount {
             "allThreadsRelatedToChannelId":channelID,
             "textFormat":"plainText",
             "order":"time",
-            "maxResults":"20"
+            "maxResults":"50"
         ])
-        return try CommentReplyParser.parse(data,ownChannelID:channelID)
+        var results = try CommentReplyParser.parse(data,ownChannelID:channelID)
+        // YouTube's commentThreads endpoint truncates embedded replies at 5 per thread.
+        let truncated = (try? CommentReplyParser.threadsNeedingFullReplies(data,limit:5)) ?? []
+        for target in truncated {
+            guard !Task.isCancelled else { break }
+            if let repliesData = try? await api("comments",[
+                "part":"snippet",
+                "parentId":target.id,
+                "textFormat":"plainText",
+                "maxResults":"50"
+            ]), let expanded = try? CommentReplyParser.parseThreadReplies(repliesData,videoID:target.videoID,ownChannelID:channelID) {
+                results += expanded
+            }
+        }
+        var seen = Set<String>()
+        return results.filter { seen.insert($0.id).inserted }
     }
 }
 
@@ -222,7 +353,7 @@ final class NotificationCenterStore {
         return result.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
-    func refresh(account:YouTubeAccount,follows:[Clip]) async {
+    func refresh(account:YouTubeAccount,follows:[Clip],privateMode:Bool = false) async {
         guard !refreshing else { return }
         if TubaApp.testing {
             lastUpdated = Date()
@@ -318,6 +449,14 @@ final class NotificationCenterStore {
                 anyFailed = true
             }
         }
+        if !privateMode && account.homeSession.identifier != nil && notifyCommentReplies {
+            do {
+                let inboxData = try await account.homeSession.notificationInbox(channel:account.channel?.id)
+                collected += try CommentReplyParser.parseInbox(inboxData)
+            } catch {
+                anyFailed = true
+            }
+        }
 
         guard !Task.isCancelled else { return }
         if !collected.isEmpty {
@@ -375,7 +514,6 @@ struct ChannelAlertButton: View {
 }
 
 struct NotificationsView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Library.self) private var library
     @Environment(YouTubeAccount.self) private var account
     @Environment(Playback.self) private var player
@@ -438,7 +576,7 @@ struct NotificationsView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+                }.tubaRowBackground()
             }
             .oledList()
             .navigationTitle("Notifications")
@@ -454,11 +592,11 @@ struct NotificationsView: View {
                 }
             }
             .refreshable {
-                await store.refresh(account:account,follows:library.data.follows)
+                await store.refresh(account:account,follows:library.data.follows,privateMode:library.privateMode)
             }
             .task {
                 if store.lastUpdated == nil && !library.privateMode {
-                    await store.refresh(account:account,follows:library.data.follows)
+                    await store.refresh(account:account,follows:library.data.follows,privateMode:library.privateMode)
                 }
             }
         }
@@ -516,7 +654,6 @@ private struct NotificationRow: View {
 }
 
 private struct NotificationSettingsView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(Library.self) private var library
     @Environment(YouTubeAccount.self) private var account
 
@@ -574,7 +711,7 @@ private struct NotificationSettingsView: View {
                 } header: { Text("Channels") } footer: {
                     Text("Tuba checks up to 12 enabled channels when you open or refresh notifications.")
                 }
-            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            }.tubaRowBackground()
         }
         .oledList()
         .navigationTitle("Manage alerts")

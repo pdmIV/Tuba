@@ -235,7 +235,7 @@ struct ShortsPlayer: View {
         }
         .sheet(item:$transcriptClip) { item in
             NavigationStack {
-                List { TranscriptInsightSection(clip:item) }.oledList()
+                List { TranscriptInsightSection(clip:item).tubaRowBackground() }.oledList()
                     .navigationTitle("Transcript Insights").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Done") { transcriptClip = nil } }
             }.presentationDetents([.medium,.large])

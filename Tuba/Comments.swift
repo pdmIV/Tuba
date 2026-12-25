@@ -3,6 +3,7 @@ import SwiftUI
 struct DiscussionItem: Identifiable, Sendable {
     let id:String
     let author:String
+    var authorChannelID:String? = nil
     let text:String
     var replies = 0
     var token:String?
@@ -10,12 +11,17 @@ struct DiscussionItem: Identifiable, Sendable {
     var dislikes:Int?
     var published:Date?
     var imageURL:URL?
+    var isPinned = false
+    var pinnedLabel:String? = nil
+    var isHeartedByCreator = false
     let timestamps:[CommentTimestamp]
 
-    init(id:String,author:String,text:String,replies:Int = 0,token:String? = nil,likes:Int? = nil,
-         dislikes:Int? = nil,published:Date? = nil,imageURL:URL? = nil) {
+    init(id:String,author:String,authorChannelID:String? = nil,text:String,replies:Int = 0,token:String? = nil,likes:Int? = nil,
+         dislikes:Int? = nil,published:Date? = nil,imageURL:URL? = nil,isPinned:Bool = false,
+         pinnedLabel:String? = nil,isHeartedByCreator:Bool = false) {
         self.id = id
         self.author = author
+        self.authorChannelID = authorChannelID
         self.text = text
         self.replies = replies
         self.token = token
@@ -23,6 +29,9 @@ struct DiscussionItem: Identifiable, Sendable {
         self.dislikes = dislikes
         self.published = published
         self.imageURL = imageURL
+        self.isPinned = isPinned
+        self.pinnedLabel = pinnedLabel
+        self.isHeartedByCreator = isHeartedByCreator
         timestamps = CommentTimestamp.matches(text)
     }
 
@@ -87,7 +96,19 @@ struct DiscussionStart: Sendable {
         }
         if account.connected {
             do {
-                return Self(discussion:try await account.discussion(video:clip.id,parent:nil,cursor:nil,sort:sort))
+                var apiPage = try await account.discussion(video:clip.id,parent:nil,cursor:nil,sort:sort)
+                // YouTube Data API v3 omits pinned and creator-heart metadata; enrich best-effort from the public page.
+                if sort == .relevance {
+                    var base = source
+                    if base.commentsToken == nil {
+                        base = (try? await Catalog.shared.page(.related(clip.id))) ?? base
+                    }
+                    if base.commentsToken != nil,
+                       let publicPage = try? await Catalog.shared.page(.related(clip.id),after:base,comments:true) {
+                        apiPage.enrichMetadata(from:publicPage.discussion,floatPinned:true)
+                    }
+                }
+                return Self(discussion:apiPage)
             } catch AccountError.disabled { throw AccountError.disabled }
             catch { try Task.checkCancellation() }
         }
@@ -121,7 +142,9 @@ struct DiscussionPage: Sendable {
 
     private struct Comment:Decodable {
         struct Snippet:Decodable {
+            struct AuthorChannel:Decodable { let value:String? }
             let authorDisplayName:String?
+            let authorChannelId:AuthorChannel?
             let textDisplay:String?
             let textOriginal:String?
             let likeCount:Int?
@@ -132,10 +155,34 @@ struct DiscussionPage: Sendable {
         let id:String
         let snippet:Snippet
         var row:DiscussionItem {
-            DiscussionItem(id:id,author:snippet.authorDisplayName ?? "YouTube",
-                           text:snippet.textOriginal ?? snippet.textDisplay ?? "",likes:snippet.likeCount,
-                           dislikes:snippet.dislikeCount,published:snippet.publishedAt.flatMap(Clip.publication),
-                           imageURL:CommentMedia.trusted(snippet.imageUrl))
+            let channelID = snippet.authorChannelId?.value.flatMap { $0.hasPrefix("UC") ? $0 : nil }
+            return DiscussionItem(id:id,author:snippet.authorDisplayName ?? "YouTube",authorChannelID:channelID,
+                                  text:snippet.textOriginal ?? snippet.textDisplay ?? "",likes:snippet.likeCount,
+                                  dislikes:snippet.dislikeCount,published:snippet.publishedAt.flatMap(Clip.publication),
+                                  imageURL:CommentMedia.trusted(snippet.imageUrl))
+        }
+    }
+
+    mutating func enrichMetadata(from publicRows:[DiscussionItem],floatPinned:Bool = false) {
+        let meta = Dictionary(publicRows.compactMap { row -> (String,DiscussionItem)? in
+            guard row.isPinned || row.isHeartedByCreator || row.authorChannelID != nil else { return nil }
+            return (row.id,row)
+        },uniquingKeysWith:{ first,_ in first })
+        guard !meta.isEmpty else { return }
+        for index in rows.indices {
+            guard let source = meta[rows[index].id] else { continue }
+            if rows[index].authorChannelID == nil { rows[index].authorChannelID = source.authorChannelID }
+            if source.isPinned {
+                rows[index].isPinned = true
+                rows[index].pinnedLabel = source.pinnedLabel ?? rows[index].pinnedLabel ?? "Pinned"
+            }
+            if source.isHeartedByCreator {
+                rows[index].isHeartedByCreator = true
+            }
+        }
+        if floatPinned,let pinnedIndex = rows.firstIndex(where:\.isPinned),pinnedIndex > 0 {
+            let pinned = rows.remove(at:pinnedIndex)
+            rows.insert(pinned,at:0)
         }
     }
     private struct Thread:Decodable {
@@ -276,7 +323,6 @@ struct CommentsInlinePanel: View {
 }
 
 private struct CommentsPanelContent: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     let clip:Clip
     let source:Page
     var initial:DiscussionStart?
@@ -474,8 +520,7 @@ private struct CommentsPanelContent: View {
                     .focused($focused)
                     .padding(.horizontal,12)
                     .padding(.vertical,8)
-                    .background(rowTheme == "OLED Black" ? Color(white:0.12) : Color(.secondarySystemBackground),
-                                in:.rect(cornerRadius:18))
+                    .tubaCardBackground(in:.rect(cornerRadius:18),composer:true)
                 if posting {
                     ProgressView()
                         .frame(width:34,height:34)
@@ -689,11 +734,30 @@ private struct ThreadView: View {
         HStack(alignment:.top,spacing:10) {
             CommentAvatar(name:row.author,size:avatarSize)
             VStack(alignment:.leading,spacing:4) {
-                HStack(spacing:6) {
-                    Text(row.author)
-                        .font(.caption.weight(.semibold))
+                if row.isPinned {
+                    Label(row.pinnedLabel ?? "Pinned",systemImage:"pin.fill")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                }
+                HStack(spacing:6) {
+                    if let channelID = row.authorChannelID,channelID.hasPrefix("UC") {
+                        NavigationLink {
+                            ChannelView(owner:Clip(id:"",title:row.author,channel:row.author,channelID:channelID))
+                        } label: {
+                            Text(row.author)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens \(row.author) channel")
+                    } else {
+                        Text(row.author)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     if let published = row.published {
                         Text(relativeAge(published))
                             .font(.caption2)
@@ -732,6 +796,15 @@ private struct ThreadView: View {
                     if let dislikes = row.dislikes {
                         Label(dislikes.formatted(.number.notation(.compactName)),systemImage:"hand.thumbsdown")
                             .accessibilityLabel("\(dislikes) dislikes")
+                    }
+                    if row.isHeartedByCreator {
+                        HStack(spacing:3) {
+                            Image(systemName:"heart.fill")
+                                .foregroundStyle(.red)
+                            Text("Creator")
+                        }
+                        .accessibilityElement(children:.ignore)
+                        .accessibilityLabel("Liked by creator")
                     }
                 }
                 .font(.caption2)

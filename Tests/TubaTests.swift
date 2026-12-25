@@ -87,6 +87,21 @@ final class TubaTests: XCTestCase {
         for value in [0,Palette.red,0x13DA84,0xFFFFFF] {
             XCTAssertEqual(Palette.encode(Palette.color(value)),value)
         }
+        XCTAssertTrue(Palette.isLight(0xF5EFE6))
+        XCTAssertFalse(Palette.isLight(0x0B132B))
+        XCTAssertEqual(Palette.contrastingTextRGB(for:0xFFFFFF),0x000000)
+        XCTAssertEqual(Palette.contrastingTextRGB(for:0x000000),0xFFFFFF)
+        XCTAssertNil(Palette.effectiveBackgroundRGB(theme:"Dark",backgroundRGB:Palette.unset))
+        XCTAssertEqual(Palette.effectiveBackgroundRGB(theme:"OLED Black",backgroundRGB:Palette.unset),0x000000)
+        XCTAssertEqual(Palette.effectiveBackgroundRGB(theme:"Dark",backgroundRGB:0x0B132B),0x0B132B)
+        XCTAssertNil(Palette.effectiveSurfaceRGB(theme:"Dark",backgroundRGB:Palette.unset,surfaceRGB:Palette.unset))
+        XCTAssertEqual(Palette.effectiveSurfaceRGB(theme:"OLED Black",backgroundRGB:Palette.unset,surfaceRGB:Palette.unset),0x000000)
+        XCTAssertEqual(Palette.effectiveSurfaceRGB(theme:"Dark",backgroundRGB:0x0B132B,surfaceRGB:0x1C2541),0x1C2541)
+        XCTAssertGreaterThan(Palette.luminance(Palette.derivedSurfaceRGB(for:0x0B132B)),Palette.luminance(0x0B132B))
+        XCTAssertLessThan(Palette.luminance(Palette.derivedSurfaceRGB(for:0xF5EFE6)),Palette.luminance(0xF5EFE6))
+        XCTAssertEqual(Palette.preferredScheme(theme:"Dark",backgroundRGB:0xF5EFE6),.light)
+        XCTAssertEqual(Palette.preferredScheme(theme:"Light",backgroundRGB:0x0B132B),.dark)
+        XCTAssertNil(Palette.preferredScheme(theme:"System",backgroundRGB:Palette.unset))
     }
 
     func testSignInCallbackAndScope() throws {

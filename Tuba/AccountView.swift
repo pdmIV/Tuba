@@ -18,7 +18,6 @@ struct AccountLink: View {
 }
 
 struct AccountView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @Environment(YouTubeAccount.self) private var account
     @Environment(\.webAuthenticationSession) private var browser
     @State private var input = ""
@@ -78,7 +77,7 @@ struct AccountView: View {
                 } footer: {
                     Text("Tuba uses YouTube API Services for personalization and account actions. A refresh token is stored in the iOS Keychain. Disconnect removes it and requests revocation. Videos you watch or save can appear in local history and exports.")
                 }
-            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            }.tubaRowBackground()
         }.oledList().navigationTitle("YouTube account").navigationBarTitleDisplayMode(.inline)
             .task { account.refreshClientID(); input = account.client; if account.connected { await account.refresh() } }
             .onChange(of:account.client) { old,new in if input.isEmpty || input == old { input = new } }

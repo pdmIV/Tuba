@@ -18,6 +18,7 @@ struct TranscriptInsightsSettings: View {
     var body:some View {
         @Bindable var insights = library.transcriptInsights
         Form {
+            Group {
             Section {
                 Picker("Provider",selection:$insights.provider) {
                     ForEach(TranscriptProvider.allCases,id:\.self) { Text($0.rawValue).tag($0) }
@@ -97,6 +98,7 @@ struct TranscriptInsightsSettings: View {
                     Text("Enter your available API credit. Tuba subtracts the cost of new requests from that amount. This is a local estimate, not a live balance or a spending limit.")
                 }
             }
+            }.tubaRowBackground()
         }.oledList().navigationTitle("Transcript Insights").navigationBarTitleDisplayMode(.inline)
             .task(id:insights.provider) {
                 apiKey = ""

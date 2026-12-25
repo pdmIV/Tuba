@@ -4,7 +4,6 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct SpotifyView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
     @AppStorage("flowDiscovery") private var discovery = false
     @Environment(Library.self) private var library
     @Environment(SpotifyAccount.self) private var spotify
@@ -94,7 +93,7 @@ struct SpotifyView: View {
                 } header: { Text("Privacy & discovery") } footer: {
                     Text("Spotify tokens stay in the device-only Keychain. When discovery is on, learned artist and track names may be sent to YouTube search to build Quick picks, Radio and Discover.")
                 }
-            }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
+            }.tubaRowBackground()
         }
         .oledList()
         .navigationTitle("Spotify taste")

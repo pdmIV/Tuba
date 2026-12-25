@@ -1,8 +1,47 @@
 import SwiftUI
 import AVKit
 
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    private static var isPortraitLocked = false
+
+    private static var defaultOrientations: UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+    }
+
+    static var orientationLock: UIInterfaceOrientationMask {
+        isPortraitLocked ? .portrait : defaultOrientations
+    }
+
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        Self.orientationLock
+    }
+
+    static func setPortraitLock(_ locked: Bool) {
+        guard isPortraitLocked != locked else { return }
+        isPortraitLocked = locked
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                var controller = window.rootViewController
+                while let current = controller {
+                    current.setNeedsUpdateOfSupportedInterfaceOrientations()
+                    controller = current.presentedViewController
+                }
+            }
+            if locked {
+                windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            }
+        }
+    }
+}
+
 @main
 struct TubaApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage("accentRGB") private var accent = Palette.red
     @State private var account:YouTubeAccount
     @State private var spotify:SpotifyAccount
@@ -214,6 +253,7 @@ struct RootView: View {
     @Environment(Library.self) var library
     @AppStorage("hideShorts") private var hideShorts = false
     @AppStorage("theme") private var theme = "Dark"
+    @AppStorage("backgroundRGB") private var backgroundRGB = Palette.unset
     @State private var tab = 0
     @State private var homePath = NavigationPath()
     @State private var showHeader = true
@@ -306,9 +346,15 @@ struct RootView: View {
         .sheet(isPresented: $notifications) { NotificationsView() }
         .sheet(isPresented: $settings) { Preferences() }
         .fullScreenCover(isPresented: $p.expanded) { WatchView() }
-        .preferredColorScheme(theme == "Dark" || theme == "OLED Black" ? .dark : theme == "Light" ? .light : nil)
+        .preferredColorScheme(Palette.preferredScheme(theme: theme, backgroundRGB: backgroundRGB))
         .onChange(of: hideShorts) { _, hidden in if hidden && tab == 1 { tab = 0 } }
         .onChange(of:tab) { old,new in if old == 1 && new != 1 { skipDirectShorts = false } }
+        .onChange(of:lockPortrait,initial:true) { _,locked in
+            AppDelegate.setPortraitLock(locked)
+        }
+    }
+    private var lockPortrait:Bool {
+        p.shortSession != nil || (p.expanded && p.current?.short == true)
     }
     private func homeIcon(_ title:String,symbol:String) -> some View {
         Label(title,systemImage:symbol).labelStyle(.iconOnly).font(.title3.weight(.semibold))
