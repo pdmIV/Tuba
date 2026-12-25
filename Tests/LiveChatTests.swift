@@ -520,4 +520,69 @@ final class LiveChatTests: XCTestCase {
         XCTAssertTrue(state.followLatest)
         XCTAssertFalse(state.didInitialScroll)
     }
+
+    func testOverlayLayoutDefaultsClampingAndResizing() {
+        let fullScreen = LiveChatOverlayLayout(
+            container:LiveChatOverlaySize(width:852,height:393),
+            safeInsets:LiveChatOverlayInsets(top:0,leading:59,bottom:21,trailing:59)
+        )
+
+        // Default panel matches the original trailing placement and height between controls.
+        let defaultPanel = fullScreen.defaultPanelFrame
+        XCTAssertEqual(defaultPanel.width,852 * 0.34,accuracy:0.01)
+        XCTAssertEqual(defaultPanel.minY,54,accuracy:0.01)
+        XCTAssertEqual(defaultPanel.height,393 - 54 - 69,accuracy:0.01)
+        XCTAssertEqual(defaultPanel.maxX,852 - 67,accuracy:0.01)
+
+        // Panel stays clamped inside safe area margins on all four sides.
+        let panelSize = LiveChatOverlaySize(width:defaultPanel.width,height:defaultPanel.height)
+        let tooFarTopLeft = fullScreen.clampedOrigin(x:-200,y:-100,size:panelSize)
+        XCTAssertEqual(tooFarTopLeft.x,65,accuracy:0.01)
+        XCTAssertEqual(tooFarTopLeft.y,8,accuracy:0.01)
+
+        let tooFarBottomRight = fullScreen.clampedOrigin(x:2000,y:2000,size:panelSize)
+        XCTAssertEqual(tooFarBottomRight.x,787 - defaultPanel.width,accuracy:0.01)
+        XCTAssertEqual(tooFarBottomRight.y,366 - defaultPanel.height,accuracy:0.01)
+
+        // Normalized position preserves edge pinning across container resize.
+        let leftNormalized = fullScreen.normalized(from:tooFarTopLeft,size:panelSize)
+        XCTAssertEqual(leftNormalized.x,0,accuracy:0.001)
+        XCTAssertEqual(leftNormalized.y,0,accuracy:0.001)
+
+        let sideBySide = LiveChatOverlayLayout(
+            container:LiveChatOverlaySize(width:528,height:393),
+            safeInsets:LiveChatOverlayInsets(top:0,leading:0,bottom:0,trailing:0)
+        )
+        let resizedPanel = sideBySide.panelFrame(normalized:leftNormalized)
+        XCTAssertEqual(resizedPanel.minX,8,accuracy:0.01)
+        XCTAssertEqual(resizedPanel.minY,8,accuracy:0.01)
+        XCTAssertEqual(resizedPanel.width,210,accuracy:0.01)
+
+        // Default collapsed button anchors near the panel's top-trailing corner and stays draggable.
+        let defaultButton = fullScreen.defaultButtonFrame(relativeTo:defaultPanel)
+        XCTAssertEqual(defaultButton.width,LiveChatOverlayLayout.buttonSize,accuracy:0.01)
+        XCTAssertEqual(defaultButton.height,LiveChatOverlayLayout.buttonSize,accuracy:0.01)
+        XCTAssertGreaterThanOrEqual(defaultButton.minX,fullScreen.dragBounds.minX)
+        XCTAssertLessThanOrEqual(defaultButton.maxX,fullScreen.dragBounds.maxX)
+        XCTAssertGreaterThanOrEqual(defaultButton.minY,fullScreen.dragBounds.minY)
+        XCTAssertLessThanOrEqual(defaultButton.maxY,fullScreen.dragBounds.maxY)
+
+        let customButtonNorm = fullScreen.normalized(
+            from:LiveChatOverlayPoint(x:0,y:999),
+            size:LiveChatOverlaySize(width:LiveChatOverlayLayout.buttonSize,height:LiveChatOverlayLayout.buttonSize)
+        )
+        let movedButton = fullScreen.buttonFrame(normalized:customButtonNorm,panelFrame:defaultPanel)
+        XCTAssertEqual(movedButton.minX,65,accuracy:0.01)
+        XCTAssertEqual(movedButton.maxY,366,accuracy:0.01)
+
+        // Zero-size container does not crash or produce negative dimensions.
+        let empty = LiveChatOverlayLayout(
+            container:LiveChatOverlaySize(width:0,height:0),
+            safeInsets:LiveChatOverlayInsets(top:0,leading:0,bottom:0,trailing:0)
+        )
+        XCTAssertEqual(empty.defaultPanelFrame.width,0,accuracy:0.01)
+        XCTAssertEqual(empty.defaultPanelFrame.height,0,accuracy:0.01)
+        let emptyNorm = empty.normalized(from:LiveChatOverlayPoint(x:50,y:50),size:LiveChatOverlaySize(width:44,height:44))
+        XCTAssertTrue(emptyNorm.x.isFinite && emptyNorm.y.isFinite)
+    }
 }

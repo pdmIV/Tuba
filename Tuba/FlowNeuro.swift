@@ -905,6 +905,7 @@ final class FlowEngine {
     private(set) var revision = 0
     private(set) var storageError = false
     var enabled:Bool { !paused && !storageError && defaults?.bool(forKey:"flowNeuro") == true }
+    var canEditMusic:Bool { !paused && !storageError && defaults != nil }
     // nil means analysis is disabled. An empty list can still receive a late result.
     private let transcriptTopics:@MainActor (String) -> [String]?
     @ObservationIgnored private var recentFeedback:(clip:Clip,event:FlowAction,description:String,tags:[String],date:Date)?
@@ -957,7 +958,13 @@ final class FlowEngine {
         }
     }
     func edit(_ change:@escaping @Sendable (inout FlowState)->Void) {
+        guard enabled else { return }
         enqueue { state,_ in change(&state) }
+        onCloudMutation?()
+    }
+    func editMusic(_ change:@escaping @Sendable (inout FlowState)->Void) {
+        guard canEditMusic else { return }
+        enqueue(musicOnly:true) { state,_ in change(&state) }
         onCloudMutation?()
     }
     func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = []) {

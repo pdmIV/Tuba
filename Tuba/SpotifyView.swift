@@ -26,7 +26,7 @@ struct SpotifyView: View {
                     Text(error).font(.callout).foregroundStyle(.orange)
                 }
                 if spotify.connected {
-                    Section("Spotify account") {
+                    Section {
                         Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                         if let lastSync = spotify.lastSync {
                             LabeledContent("Last synced", value: lastSync.formatted(date: .abbreviated, time: .shortened))
@@ -45,6 +45,8 @@ struct SpotifyView: View {
                         }.disabled(spotify.busy)
                         Button("Disconnect", role: .destructive) { confirmDisconnect = true }
                             .disabled(spotify.busy)
+                    } header: { Text("Spotify account") } footer: {
+                        Text("Automatically syncs once a day when Tuba opens and history isn’t paused.")
                     }
                 } else {
                     Section {
@@ -158,13 +160,20 @@ struct SpotifyView: View {
                 return
             }
             let events = parsed.events
+            guard library.flow.canEditMusic else {
+                importError = library.privateMode
+                    ? SpotifyError.paused.errorDescription
+                    : "Couldn’t save imported Spotify history right now."
+                return
+            }
             let now = Date()
             let artists = Set(events.map { $0.artist.lowercased() }).count
             let tracks = Set(events.map { "\($0.artist.lowercased())\t\($0.track.lowercased())" }).count
-            library.flow.edit { state in
+            library.flow.editMusic { state in
                 if state.music == nil { state.music = FlowMusic() }
                 state.music?.mergeSpotifyPlays(events, now: now)
             }
+            await library.flow.drain()
             importStatus = "Imported \(events.count.formatted()) plays across \(artists.formatted()) artists and \(tracks.formatted()) tracks."
         }
     }

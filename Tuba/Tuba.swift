@@ -58,6 +58,7 @@ struct TubaApp: App {
                     cloud.refreshAccountBinding()
                     if scene == .active {
                         account.homeSession.syncHistoryIfNeeded(into: player.library, channel: account.channel?.id)
+                        spotify.syncIfNeeded(into: player.library.flow, privateMode: player.library.privateMode)
                     }
                 }
                 .onChange(of: account.channel?.id) { _, channelID in
@@ -67,8 +68,14 @@ struct TubaApp: App {
                     }
                 }
                 .onChange(of: player.library.privateMode) { _, paused in
-                    if paused { account.homeSession.stopReading() }
+                    if paused {
+                        account.homeSession.stopReading()
+                        spotify.stopAutoSync()
+                    }
                     player.historyModeChanged()
+                    if !paused && scene == .active {
+                        spotify.syncIfNeeded(into: player.library.flow, privateMode: false)
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     account.homeSession.stopReading()
@@ -80,9 +87,11 @@ struct TubaApp: App {
                         spotify.refreshClientID()
                         account.scheduleHistoryRestore()
                         account.homeSession.syncHistoryIfNeeded(into: player.library, channel: account.channel?.id)
+                        spotify.syncIfNeeded(into: player.library.flow, privateMode: player.library.privateMode)
                         cloud.handleForeground()
                     } else {
                         account.homeSession.stopReading()
+                        spotify.stopAutoSync()
                         player.endBoost()
                         player.savePosition()
                         player.library.flush()

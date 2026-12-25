@@ -215,6 +215,26 @@ final class SpotifyAccount {
         let artists: Page
     }
 
+    static let autoSyncInterval: TimeInterval = 24 * 60 * 60
+    static let retryBackoffInterval: TimeInterval = 60 * 60
+
+    static func shouldAutoSync(
+        connected: Bool,
+        busy: Bool,
+        privateMode: Bool,
+        lastSync: Date?,
+        lastAttempt: Date?,
+        now: Date = Date()
+    ) -> Bool {
+        guard connected, !busy, !privateMode else { return false }
+        if let lastAttempt {
+            let sinceAttempt = now.timeIntervalSince(lastAttempt)
+            if sinceAttempt >= 0 && sinceAttempt < retryBackoffInterval { return false }
+        }
+        guard let lastSync else { return true }
+        return now.timeIntervalSince(lastSync) >= autoSyncInterval
+    }
+
     private(set) var client = ""
     private(set) var connected = false
     private(set) var busy = false
@@ -228,6 +248,8 @@ final class SpotifyAccount {
     @ObservationIgnored private var access: String?
     @ObservationIgnored private var expiry = Date.distantPast
     @ObservationIgnored private var sessionID = UUID()
+    @ObservationIgnored private var autoSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var lastAutoSyncAttempt: Date?
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private let network: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -388,7 +410,42 @@ final class SpotifyAccount {
         }
     }
 
+    func syncIfNeeded(into flow: FlowEngine, privateMode: Bool, now: Date = Date()) {
+        guard autoSyncTask == nil,
+              flow.canEditMusic,
+              Self.shouldAutoSync(
+                  connected: connected,
+                  busy: busy,
+                  privateMode: privateMode,
+                  lastSync: lastSync,
+                  lastAttempt: lastAutoSyncAttempt,
+                  now: now
+              ) else { return }
+        lastAutoSyncAttempt = now
+        autoSyncTask = Task { [weak self, weak flow] in
+            defer { self?.autoSyncTask = nil }
+            guard let self, let flow, self.connected, !self.busy else { return }
+            self.busy = true
+            defer { self.busy = false }
+            do {
+                try await self.performSync(into: flow)
+                self.message = nil
+            } catch SpotifyError.session {
+                self.message = SpotifyError.session.errorDescription
+            } catch {
+                // Best-effort daily background sync; retry after backoff on transient failures.
+            }
+        }
+    }
+
+    func stopAutoSync() {
+        autoSyncTask?.cancel()
+        autoSyncTask = nil
+    }
+
     func disconnect(notifyCloud: Bool = true) {
+        stopAutoSync()
+        lastAutoSyncAttempt = nil
         sessionID = UUID()
         if !client.isEmpty { try? SpotifyRefreshKey.remove(client) }
         access = nil
@@ -476,6 +533,10 @@ final class SpotifyAccount {
     }
 
     private func performSync(into flow: FlowEngine) async throws {
+        guard flow.canEditMusic else {
+            throw flow.storageError ? SpotifyError.storage : SpotifyError.paused
+        }
+        let session = sessionID
         let token = try await ensureToken()
         let now = Date()
         let ranges: [(term: String, top: Double, floor: Double)] = [
@@ -586,7 +647,11 @@ final class SpotifyAccount {
         let capturedArtists = artistEntries
         let capturedTracks = trackSeeds
         let capturedEvents = recentEvents
-        flow.edit { state in
+        guard sessionID == session, !Task.isCancelled else { throw CancellationError() }
+        guard flow.canEditMusic else {
+            throw flow.storageError ? SpotifyError.storage : SpotifyError.paused
+        }
+        flow.editMusic { state in
             if state.music == nil { state.music = FlowMusic() }
             state.music?.mergeSpotifyArtists(capturedArtists, now: now)
             if !capturedTracks.isEmpty {
@@ -614,6 +679,8 @@ final class SpotifyAccount {
                 state.music?.mergeSpotifyPlays(capturedEvents, now: now)
             }
         }
+        await flow.drain()
+        guard sessionID == session, !Task.isCancelled else { throw CancellationError() }
 
         if let newest = recentEvents.map(\.playedAt).max() {
             defaults?.set(newest.timeIntervalSince1970, forKey: "spotifyLastPlayedCursor")

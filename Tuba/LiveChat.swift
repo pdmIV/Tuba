@@ -1286,15 +1286,13 @@ private extension LiveChatScrollMetrics {
 }
 
 struct LiveChatView: View {
-    @AppStorage("theme") private var rowTheme = "Dark"
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
     let clip:Clip
     let source:Page
     private let sharedFeed:LiveChatFeed?
     @State private var ownedFeed = LiveChatFeed()
     @State private var consumerID = UUID()
-    @State private var scroll = LiveChatScrollController()
 
     init(clip:Clip,source:Page,feed:LiveChatFeed? = nil) {
         self.clip = clip
@@ -1303,6 +1301,100 @@ struct LiveChatView: View {
     }
 
     private var feed:LiveChatFeed { sharedFeed ?? ownedFeed }
+
+    var body:some View {
+        NavigationStack {
+            LiveChatPanelContent(clip:clip,source:source,feed:feed)
+                .navigationTitle("Live chat")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement:.topBarLeading) {
+                        if !feed.ended && feed.problem == nil {
+                            Label("Live",systemImage:"circle.fill")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    ToolbarItem(placement:.topBarTrailing) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+        .onAppear {
+            feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onChange(of:scenePhase) { _,phase in
+            feed.setActive(phase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onChange(of:clip.id) { _,_ in
+            feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onDisappear {
+            feed.setActive(false,consumer:consumerID,clip:clip,source:source)
+        }
+        .presentationDetents([.medium,.large])
+        .presentationBackgroundInteraction(.enabled(upThrough:.medium))
+    }
+}
+
+struct LiveChatInlinePanel: View {
+    @Environment(\.scenePhase) private var scenePhase
+    let clip:Clip
+    let source:Page
+    let feed:LiveChatFeed
+    let close:() -> Void
+    @State private var consumerID = UUID()
+
+    var body:some View {
+        VStack(spacing:0) {
+            HStack(spacing:8) {
+                Text("Live chat").font(.headline)
+                if !feed.ended && feed.problem == nil {
+                    HStack(spacing:4) {
+                        Circle().fill(.red).frame(width:6,height:6)
+                        Text("Live")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.red)
+                    }
+                    .padding(.horizontal,7)
+                    .padding(.vertical,2)
+                    .background(.red.opacity(0.14),in:Capsule())
+                }
+                Spacer(minLength:0)
+                Button("Close live chat",systemImage:"xmark.circle.fill",action:close)
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width:44,height:44)
+                    .contentShape(Rectangle())
+            }
+            .padding(.leading,16)
+            .padding(.trailing,6)
+            .padding(.vertical,4)
+            Divider()
+            LiveChatPanelContent(clip:clip,source:source,feed:feed)
+        }
+        .oledCanvas()
+        .onAppear {
+            feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onChange(of:scenePhase) { _,phase in
+            feed.setActive(phase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onChange(of:clip.id) { _,_ in
+            feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
+        }
+        .onDisappear {
+            feed.setActive(false,consumer:consumerID,clip:clip,source:source)
+        }
+    }
+}
+
+private struct LiveChatPanelContent: View {
+    let clip:Clip
+    let source:Page
+    let feed:LiveChatFeed
+    @State private var scroll = LiveChatScrollController()
 
     private func scrollToBottom(_ proxy:ScrollViewProxy,action:LiveChatFollowState.Action) {
         switch action {
@@ -1319,135 +1411,308 @@ struct LiveChatView: View {
 
     var body:some View {
         @Bindable var feed = feed
-        NavigationStack {
-            ScrollViewReader { proxy in
-                List {
-                    Group {
-                        if feed.modeTokens.count > 1 {
-                            Picker("Chat mode",selection:$feed.mode) {
-                                ForEach(LiveChatMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            .onChange(of:feed.mode) { _,_ in
-                                scroll.reset()
-                            }
+        let messages = feed.chat.messages
+        ScrollViewReader { proxy in
+            ScrollView {
+                // LiveChatState caps history at 250 lightweight text rows; a non-lazy stack
+                // keeps contentSize exact so bottom scrolling never stops short on height estimates.
+                VStack(alignment:.leading,spacing:0) {
+                    if feed.modeTokens.count > 1 {
+                        Picker("Chat mode",selection:$feed.mode) {
+                            ForEach(LiveChatMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                         }
-                        if feed.chat.messages.isEmpty {
-                            if feed.loading {
-                                HStack { Spacer(); ProgressView("Loading live chat…"); Spacer() }
-                                    .padding(.vertical,12)
-                            } else if let problem = feed.problem {
-                                VStack(alignment:.leading,spacing:8) {
-                                    Text(problem).foregroundStyle(.secondary)
-                                    Button("Try again") { feed.retry() }
-                                }
-                            } else if feed.ended {
-                                Text("Live chat has ended or is turned off for this stream.")
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                Text("Waiting for live chat messages…").foregroundStyle(.secondary)
-                            }
-                        } else {
-                            ForEach(feed.chat.messages) { message in
-                                LiveChatRow(message:message).id(message.id)
-                            }
-                            if let problem = feed.problem {
-                                HStack {
-                                    Text(problem).font(.footnote).foregroundStyle(.secondary)
-                                    Spacer()
-                                    Button("Retry") { feed.retry() }.font(.footnote.bold())
-                                }
-                            } else if feed.ended {
-                                Text("Live chat has ended.").font(.footnote).foregroundStyle(.secondary)
-                            }
+                        .pickerStyle(.segmented)
+                        .onChange(of:feed.mode) { _,_ in
+                            scroll.reset()
                         }
-                        Link("Open live chat in YouTube",destination:clip.link)
-                            .font(.footnote)
-                        Color.clear.frame(height:1)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets())
-                            .id("live-chat-bottom")
-                    }.listRowBackground(rowTheme == "OLED Black" ? Color.black : nil)
-                }
-                .oledList()
-                .onScrollPhaseChange { _,phase,_ in
-                    scroll.userScrollChanged(phase == .interacting || phase == .decelerating)
-                }
-                .onScrollGeometryChange(for:LiveChatScrollMetrics.self) { geometry in
-                    LiveChatScrollMetrics(geometry)
-                } action: { _,metrics in
-                    let action = scroll.geometryChanged(metrics,hasMessages:!feed.chat.messages.isEmpty)
-                    guard action != .none else { return }
-                    Task { @MainActor in
-                        scrollToBottom(proxy,action:action)
+                        .padding(.horizontal,16)
+                        .padding(.top,10)
+                        .padding(.bottom,8)
+                        Divider()
                     }
+
+                    if messages.isEmpty {
+                        emptyState
+                            .frame(maxWidth:.infinity)
+                            .padding(.horizontal,16)
+                            .padding(.vertical,24)
+                    } else {
+                        ForEach(Array(messages.enumerated()),id:\.element.id) { index,message in
+                            let highlighted = message.kind != .message
+                            let nextHighlighted = index + 1 < messages.count && messages[index + 1].kind != .message
+                            LiveChatRow(message:message)
+                                .padding(.horizontal,highlighted ? 12 : 16)
+                                .padding(.vertical,highlighted ? 4 : 9)
+                                .id(message.id)
+                            if !highlighted && !nextHighlighted && index + 1 < messages.count {
+                                Divider().padding(.leading,54)
+                            }
+                        }
+
+                        footer
+                            .frame(maxWidth:.infinity)
+                            .padding(.horizontal,16)
+                            .padding(.vertical,14)
+                    }
+
+                    Color.clear.frame(height:1)
+                        .id("live-chat-bottom")
                 }
-                .task(id:feed.chat.messages.last?.id) {
-                    let hasMessages = feed.chat.messages.last != nil
-                    guard hasMessages,scroll.followingLatest else { return }
-                    try? await Task.sleep(for:.milliseconds(16))
-                    guard !Task.isCancelled else { return }
-                    let action = scroll.actionForNewMessage(hasMessages:!feed.chat.messages.isEmpty)
+            }
+            .oledCanvas()
+            .defaultScrollAnchor(.bottom,for:.initialOffset)
+            .defaultScrollAnchor(.bottom,for:.sizeChanges)
+            .onScrollPhaseChange { _,phase,_ in
+                scroll.userScrollChanged(phase == .interacting || phase == .decelerating)
+            }
+            .onScrollGeometryChange(for:LiveChatScrollMetrics.self) { geometry in
+                LiveChatScrollMetrics(geometry)
+            } action: { _,metrics in
+                let action = scroll.geometryChanged(metrics,hasMessages:!messages.isEmpty)
+                guard action != .none else { return }
+                Task { @MainActor in
                     scrollToBottom(proxy,action:action)
                 }
-                .overlay(alignment:.bottom) {
-                    if !scroll.followingLatest && !feed.chat.messages.isEmpty {
-                        Button("Latest messages",systemImage:"arrow.down") {
-                            scroll.jumpToLatest()
-                            withAnimation(.easeOut(duration:0.2)) {
-                                proxy.scrollTo("live-chat-bottom",anchor:.bottom)
-                            }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.glass)
-                        .padding(.bottom,12)
-                    }
-                }
             }
-            .navigationTitle("Live chat")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement:.topBarLeading) {
-                    if !feed.ended && feed.problem == nil {
-                        Label("Live",systemImage:"circle.fill")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.red)
-                    }
-                }
-                ToolbarItem(placement:.topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .onAppear {
-                feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
-            }
-            .onChange(of:scenePhase) { _,phase in
-                feed.setActive(phase == .active,consumer:consumerID,clip:clip,source:source)
+            .task(id:messages.last?.id) {
+                let hasMessages = messages.last != nil
+                guard hasMessages,scroll.followingLatest else { return }
+                try? await Task.sleep(for:.milliseconds(16))
+                guard !Task.isCancelled else { return }
+                let action = scroll.actionForNewMessage(hasMessages:!feed.chat.messages.isEmpty)
+                scrollToBottom(proxy,action:action)
             }
             .onChange(of:clip.id) { _,_ in
                 scroll.reset()
-                feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
             }
-            .onDisappear {
-                feed.setActive(false,consumer:consumerID,clip:clip,source:source)
+            .overlay(alignment:.bottom) {
+                if !scroll.followingLatest && !messages.isEmpty {
+                    Button("Latest messages",systemImage:"arrow.down") {
+                        scroll.jumpToLatest()
+                        withAnimation(.easeOut(duration:0.2)) {
+                            proxy.scrollTo("live-chat-bottom",anchor:.bottom)
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.glass)
+                    .padding(.bottom,12)
+                }
             }
         }
-        .presentationDetents([.medium,.large])
+    }
+
+    @ViewBuilder
+    private var emptyState:some View {
+        if feed.loading {
+            HStack(spacing:8) {
+                ProgressView().controlSize(.small)
+                Text("Loading live chat…")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else if let problem = feed.problem {
+            VStack(spacing:8) {
+                Text(problem)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Try again") { feed.retry() }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                Link("Open live chat in YouTube",destination:clip.link)
+                    .font(.caption)
+            }
+        } else if feed.ended {
+            VStack(spacing:8) {
+                Image(systemName:"bubble.left.and.text.bubble.right")
+                    .font(.title2).foregroundStyle(.tertiary)
+                Text("Live chat has ended or is turned off for this stream.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Link("Open live chat in YouTube",destination:clip.link)
+                    .font(.caption)
+            }
+        } else {
+            VStack(spacing:8) {
+                Image(systemName:"bubble.left.and.text.bubble.right")
+                    .font(.title2).foregroundStyle(.tertiary)
+                Text("Waiting for live chat messages…")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Link("Open live chat in YouTube",destination:clip.link)
+                    .font(.caption)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var footer:some View {
+        if let problem = feed.problem {
+            VStack(spacing:8) {
+                Text(problem)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Retry") { feed.retry() }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                Link("Open live chat in YouTube",destination:clip.link)
+                    .font(.caption)
+            }
+        } else if feed.ended {
+            VStack(spacing:6) {
+                Text("Live chat has ended.")
+                    .font(.caption).foregroundStyle(.tertiary)
+                Link("Open live chat in YouTube",destination:clip.link)
+                    .font(.caption)
+            }
+        } else {
+            Link("Open live chat in YouTube",destination:clip.link)
+                .font(.caption)
+        }
+    }
+}
+
+struct LiveChatOverlayInsets: Equatable, Sendable {
+    var top:Double
+    var leading:Double
+    var bottom:Double
+    var trailing:Double
+}
+
+struct LiveChatOverlayPoint: Equatable, Sendable {
+    var x:Double
+    var y:Double
+}
+
+struct LiveChatOverlaySize: Equatable, Sendable {
+    var width:Double
+    var height:Double
+}
+
+struct LiveChatOverlayRect: Equatable, Sendable {
+    var minX:Double
+    var minY:Double
+    var width:Double
+    var height:Double
+
+    var maxX:Double { minX + width }
+    var maxY:Double { minY + height }
+}
+
+struct LiveChatOverlayLayout: Equatable, Sendable {
+    let container:LiveChatOverlaySize
+    let safeInsets:LiveChatOverlayInsets
+
+    static let edgeMargin = 6.0
+    static let minimumEdgeInset = 8.0
+    static let defaultTopPadding = 54.0
+    static let defaultBottomPadding = 54.0
+    static let defaultTrailingPadding = 10.0
+    static let controlOffsetTop = 48.0
+    static let controlOffsetBottom = 48.0
+    static let controlOffsetTrailing = 8.0
+    static let buttonSize = 44.0
+
+    var dragBounds:LiveChatOverlayRect {
+        let minX = max(Self.minimumEdgeInset,safeInsets.leading + Self.edgeMargin)
+        let minY = max(Self.minimumEdgeInset,safeInsets.top + Self.edgeMargin)
+        let maxX = max(minX,container.width - max(Self.minimumEdgeInset,safeInsets.trailing + Self.edgeMargin))
+        let maxY = max(minY,container.height - max(Self.minimumEdgeInset,safeInsets.bottom + Self.edgeMargin))
+        return LiveChatOverlayRect(minX:minX,minY:minY,width:maxX - minX,height:maxY - minY)
+    }
+
+    var defaultPanelFrame:LiveChatOverlayRect {
+        let bounds = dragBounds
+        let width = min(300.0,max(210.0,container.width * 0.34))
+        let top = max(Self.defaultTopPadding,safeInsets.top + Self.controlOffsetTop)
+        let bottom = max(Self.defaultBottomPadding,safeInsets.bottom + Self.controlOffsetBottom)
+        let trailing = max(Self.defaultTrailingPadding,safeInsets.trailing + Self.controlOffsetTrailing)
+        let clampedWidth = min(width,bounds.width)
+        let height = max(0.0,container.height - top - bottom)
+        let clampedHeight = min(height,bounds.height)
+        let origin = clampedOrigin(
+            x:container.width - trailing - clampedWidth,
+            y:top,
+            size:LiveChatOverlaySize(width:clampedWidth,height:clampedHeight)
+        )
+        return LiveChatOverlayRect(minX:origin.x,minY:origin.y,width:clampedWidth,height:clampedHeight)
+    }
+
+    func clampedOrigin(x:Double,y:Double,size:LiveChatOverlaySize) -> LiveChatOverlayPoint {
+        let bounds = dragBounds
+        let maxOriginX = max(bounds.minX,bounds.maxX - size.width)
+        let maxOriginY = max(bounds.minY,bounds.maxY - size.height)
+        return LiveChatOverlayPoint(
+            x:min(max(bounds.minX,x),maxOriginX),
+            y:min(max(bounds.minY,y),maxOriginY)
+        )
+    }
+
+    func origin(for normalized:LiveChatOverlayPoint,size:LiveChatOverlaySize) -> LiveChatOverlayPoint {
+        let bounds = dragBounds
+        let travelX = max(0.0,bounds.width - size.width)
+        let travelY = max(0.0,bounds.height - size.height)
+        return LiveChatOverlayPoint(
+            x:bounds.minX + min(max(0.0,normalized.x),1.0) * travelX,
+            y:bounds.minY + min(max(0.0,normalized.y),1.0) * travelY
+        )
+    }
+
+    func normalized(from origin:LiveChatOverlayPoint,size:LiveChatOverlaySize) -> LiveChatOverlayPoint {
+        let bounds = dragBounds
+        let clamped = clampedOrigin(x:origin.x,y:origin.y,size:size)
+        let travelX = max(0.0,bounds.width - size.width)
+        let travelY = max(0.0,bounds.height - size.height)
+        return LiveChatOverlayPoint(
+            x:travelX > 0.001 ? (clamped.x - bounds.minX) / travelX : 1.0,
+            y:travelY > 0.001 ? (clamped.y - bounds.minY) / travelY : 0.0
+        )
+    }
+
+    func panelFrame(normalized:LiveChatOverlayPoint?) -> LiveChatOverlayRect {
+        let fallback = defaultPanelFrame
+        let size = LiveChatOverlaySize(width:fallback.width,height:fallback.height)
+        guard let normalized else { return fallback }
+        let origin = origin(for:normalized,size:size)
+        return LiveChatOverlayRect(minX:origin.x,minY:origin.y,width:size.width,height:size.height)
+    }
+
+    func defaultButtonFrame(relativeTo panel:LiveChatOverlayRect) -> LiveChatOverlayRect {
+        let size = LiveChatOverlaySize(width:Self.buttonSize,height:Self.buttonSize)
+        // Anchor at the panel header's top-trailing corner where the collapse button sits.
+        let targetX = panel.maxX - 10.0 - 14.0 - size.width / 2.0
+        let targetY = panel.minY + 20.0 - size.height / 2.0
+        let origin = clampedOrigin(x:targetX,y:targetY,size:size)
+        return LiveChatOverlayRect(minX:origin.x,minY:origin.y,width:size.width,height:size.height)
+    }
+
+    func buttonFrame(normalized:LiveChatOverlayPoint?,panelFrame:LiveChatOverlayRect) -> LiveChatOverlayRect {
+        let size = LiveChatOverlaySize(width:Self.buttonSize,height:Self.buttonSize)
+        guard let normalized else { return defaultButtonFrame(relativeTo:panelFrame) }
+        let origin = origin(for:normalized,size:size)
+        return LiveChatOverlayRect(minX:origin.x,minY:origin.y,width:size.width,height:size.height)
     }
 }
 
 struct LiveChatOverlay: View {
+    private static let coordinateSpace = "live-chat-overlay-space"
+    private static let dragThreshold:CGFloat = 6
+
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let clip:Clip
     let source:Page
     let feed:LiveChatFeed
-    let maxWidth:CGFloat
+    let containerSize:CGSize
     let controlInsets:EdgeInsets
-    let hide:() -> Void
+    @Binding var collapsed:Bool
+    @Binding var panelPosition:LiveChatOverlayPoint?
+    @Binding var buttonPosition:LiveChatOverlayPoint?
 
     @State private var consumerID = UUID()
     @State private var scroll = LiveChatScrollController()
     @State private var scrollPosition = ScrollPosition(idType:String.self)
+    @GestureState private var panelDrag:CGSize?
+    @GestureState private var buttonDrag:CGSize?
+    @State private var buttonDragStart:CGPoint?
+    @State private var buttonDragMoved = false
 
     private func scrollToBottom(action:LiveChatFollowState.Action) {
         switch action {
@@ -1462,16 +1727,91 @@ struct LiveChatOverlay: View {
         }
     }
 
-    var body:some View {
-        let panelWidth = min(300,max(210,maxWidth * 0.34))
-        VStack(spacing:0) {
+    private func setCollapsed(_ value:Bool) {
+        if !value {
+            scroll.reset()
+        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration:0.2)) {
+            collapsed = value
+        }
+    }
+
+    private func displayedOrigin(
+        base:LiveChatOverlayRect,
+        translation:CGSize?,
+        layout:LiveChatOverlayLayout
+    ) -> LiveChatOverlayPoint {
+        guard let translation else {
+            return LiveChatOverlayPoint(x:base.minX,y:base.minY)
+        }
+        return layout.clampedOrigin(
+            x:base.minX + Double(translation.width),
+            y:base.minY + Double(translation.height),
+            size:LiveChatOverlaySize(width:base.width,height:base.height)
+        )
+    }
+
+    private func panelDragGesture(baseFrame:LiveChatOverlayRect,layout:LiveChatOverlayLayout) -> some Gesture {
+        DragGesture(minimumDistance:4,coordinateSpace:.named(Self.coordinateSpace))
+            .updating($panelDrag) { value,state,_ in
+                state = value.translation
+            }
+            .onEnded { value in
+                let size = LiveChatOverlaySize(width:baseFrame.width,height:baseFrame.height)
+                let clamped = layout.clampedOrigin(
+                    x:baseFrame.minX + Double(value.translation.width),
+                    y:baseFrame.minY + Double(value.translation.height),
+                    size:size
+                )
+                panelPosition = layout.normalized(from:clamped,size:size)
+            }
+    }
+
+    private func buttonDragGesture(baseFrame:LiveChatOverlayRect,layout:LiveChatOverlayLayout) -> some Gesture {
+        DragGesture(minimumDistance:0,coordinateSpace:.named(Self.coordinateSpace))
+            .updating($buttonDrag) { value,state,_ in
+                state = value.translation
+            }
+            .onChanged { value in
+                if buttonDragStart != value.startLocation {
+                    buttonDragStart = value.startLocation
+                    buttonDragMoved = false
+                }
+                if hypot(value.translation.width,value.translation.height) >= Self.dragThreshold {
+                    buttonDragMoved = true
+                }
+            }
+            .onEnded { value in
+                let moved = buttonDragMoved || hypot(value.translation.width,value.translation.height) >= Self.dragThreshold
+                buttonDragStart = nil
+                buttonDragMoved = false
+                if moved {
+                    let size = LiveChatOverlaySize(width:baseFrame.width,height:baseFrame.height)
+                    let clamped = layout.clampedOrigin(
+                        x:baseFrame.minX + Double(value.translation.width),
+                        y:baseFrame.minY + Double(value.translation.height),
+                        size:size
+                    )
+                    buttonPosition = layout.normalized(from:clamped,size:size)
+                } else {
+                    setCollapsed(false)
+                }
+            }
+    }
+
+    private func panelView(baseFrame:LiveChatOverlayRect,layout:LiveChatOverlayLayout) -> some View {
+        let origin = displayedOrigin(base:baseFrame,translation:panelDrag,layout:layout)
+        let isDragging = panelDrag != nil
+        return VStack(spacing:0) {
             HStack(spacing:6) {
                 if !feed.ended && feed.problem == nil {
                     Circle().fill(.red).frame(width:7,height:7)
                 }
                 Text("Live chat").font(.caption.weight(.semibold)).foregroundStyle(.white)
                 Spacer(minLength:0)
-                Button(action:hide) {
+                Button {
+                    setCollapsed(true)
+                } label: {
                     Image(systemName:"xmark")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.white.opacity(0.9))
@@ -1479,11 +1819,21 @@ struct LiveChatOverlay: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Hide live chat")
+                .accessibilityLabel("Collapse live chat")
             }
             .padding(.horizontal,10)
-            .padding(.vertical,4)
+            .padding(.top,8)
+            .padding(.bottom,4)
+            .overlay(alignment:.top) {
+                Capsule()
+                    .fill(.white.opacity(isDragging ? 0.55 : 0.28))
+                    .frame(width:28,height:3)
+                    .padding(.top,4)
+                    .accessibilityHidden(true)
+            }
             .background(.black.opacity(0.28))
+            .contentShape(Rectangle())
+            .gesture(panelDragGesture(baseFrame:baseFrame,layout:layout))
 
             ScrollView {
                 // LiveChatState caps history at 250 lightweight text rows; a non-lazy stack
@@ -1569,19 +1919,88 @@ struct LiveChatOverlay: View {
                 }
             }
         }
-        .frame(width:panelWidth)
+        .frame(width:baseFrame.width,height:baseFrame.height)
         .background(.black.opacity(0.42))
         .clipShape(.rect(cornerRadius:14))
         .overlay {
-            RoundedRectangle(cornerRadius:14).strokeBorder(.white.opacity(0.14),lineWidth:0.5)
+            RoundedRectangle(cornerRadius:14)
+                .strokeBorder(.white.opacity(isDragging ? 0.3 : 0.14),lineWidth:isDragging ? 1 : 0.5)
         }
-        .padding(.top,max(54,controlInsets.top + 48))
-        .padding(.bottom,max(54,controlInsets.bottom + 48))
-        .padding(.trailing,max(10,controlInsets.trailing + 8))
+        .offset(x:origin.x,y:origin.y)
+    }
+
+    private func collapsedButton(baseFrame:LiveChatOverlayRect,layout:LiveChatOverlayLayout) -> some View {
+        let origin = displayedOrigin(base:baseFrame,translation:buttonDrag,layout:layout)
+        let isDragging = buttonDrag != nil && buttonDragMoved
+        let isPressed = buttonDrag != nil
+        return ZStack {
+            Circle()
+                .fill(.black.opacity(0.52))
+            Circle()
+                .strokeBorder(.white.opacity(isPressed ? 0.42 : 0.25),lineWidth:0.75)
+            Image(systemName:"bubble.left.and.text.bubble.right.fill")
+                .font(.system(size:16,weight:.semibold))
+                .foregroundStyle(.white)
+            if !feed.ended && feed.problem == nil {
+                Circle()
+                    .fill(.red)
+                    .frame(width:7,height:7)
+                    .overlay {
+                        Circle().strokeBorder(.black.opacity(0.6),lineWidth:1)
+                    }
+                    .offset(x:12,y:-12)
+            }
+        }
+        .frame(width:40,height:40)
+        .opacity(isPressed ? 0.94 : 0.65)
+        .scaleEffect(isDragging ? 1.06 : 1.0)
+        .animation(reduceMotion ? nil : .easeOut(duration:0.15),value:isPressed)
+        .animation(reduceMotion ? nil : .easeOut(duration:0.15),value:isDragging)
+        .frame(width:baseFrame.width,height:baseFrame.height)
+        .contentShape(Circle())
+        .gesture(buttonDragGesture(baseFrame:baseFrame,layout:layout))
+        .offset(x:origin.x,y:origin.y)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("Show live chat")
+        .accessibilityHint("Opens live chat. Drag to move.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            setCollapsed(false)
+        }
+    }
+
+    var body:some View {
+        let layout = LiveChatOverlayLayout(
+            container:LiveChatOverlaySize(width:max(0,Double(containerSize.width)),height:max(0,Double(containerSize.height))),
+            safeInsets:LiveChatOverlayInsets(
+                top:Double(controlInsets.top),
+                leading:Double(controlInsets.leading),
+                bottom:Double(controlInsets.bottom),
+                trailing:Double(controlInsets.trailing)
+            )
+        )
+        let basePanelFrame = layout.panelFrame(normalized:panelPosition)
+        let baseButtonFrame = layout.buttonFrame(normalized:buttonPosition,panelFrame:basePanelFrame)
+
+        ZStack(alignment:.topLeading) {
+            if collapsed {
+                collapsedButton(baseFrame:baseButtonFrame,layout:layout)
+                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale:0.75).combined(with:.opacity))
+            } else {
+                panelView(baseFrame:basePanelFrame,layout:layout)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width:containerSize.width,height:containerSize.height,alignment:.topLeading)
+        .coordinateSpace(.named(Self.coordinateSpace))
         .onAppear {
             feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
         }
         .onChange(of:scenePhase) { _,phase in
+            if phase != .active {
+                buttonDragStart = nil
+                buttonDragMoved = false
+            }
             feed.setActive(phase == .active,consumer:consumerID,clip:clip,source:source)
         }
         .onChange(of:clip.id) { _,_ in
@@ -1589,6 +2008,8 @@ struct LiveChatOverlay: View {
             feed.setActive(scenePhase == .active,consumer:consumerID,clip:clip,source:source)
         }
         .onDisappear {
+            buttonDragStart = nil
+            buttonDragMoved = false
             feed.setActive(false,consumer:consumerID,clip:clip,source:source)
         }
     }
@@ -1639,10 +2060,36 @@ private struct LiveChatRow: View {
     }
 
     var body:some View {
-        VStack(alignment:.leading,spacing:overlay ? 2 : 4) {
+        if overlay {
+            rowBody
+                .shadow(color:.black.opacity(0.85),radius:2,y:1)
+                .padding(.vertical,highlightColor == nil ? 1 : 5)
+                .padding(.horizontal,highlightColor == nil ? 0 : 7)
+                .background {
+                    if let highlightColor {
+                        RoundedRectangle(cornerRadius:8).fill(highlightColor)
+                    }
+                }
+        } else {
+            HStack(alignment:.top,spacing:10) {
+                CommentAvatar(name:message.author,size:28)
+                rowBody
+            }
+            .padding(.vertical,highlightColor == nil ? 0 : 8)
+            .padding(.horizontal,highlightColor == nil ? 0 : 10)
+            .background {
+                if let highlightColor {
+                    RoundedRectangle(cornerRadius:12).fill(highlightColor)
+                }
+            }
+        }
+    }
+
+    private var rowBody:some View {
+        VStack(alignment:.leading,spacing:overlay ? 2 : 3) {
             HStack(spacing:5) {
                 Text(message.author)
-                    .font((overlay ? Font.caption2 : Font.caption).bold())
+                    .font(overlay ? Font.caption2.bold() : Font.caption.weight(.semibold))
                     .foregroundStyle(authorColor)
                     .lineLimit(1)
                 ForEach(message.badges,id:\.self) { badge in
@@ -1675,17 +2122,10 @@ private struct LiveChatRow: View {
             }
             if !message.text.isEmpty {
                 Text(verbatim:message.text)
-                    .font(overlay ? .caption : .callout)
+                    .font(overlay ? .caption : .subheadline)
                     .foregroundStyle(overlay ? .white : .primary)
+                    .lineSpacing(overlay ? 0 : 2)
                     .textSelection(.enabled)
-            }
-        }
-        .shadow(color:overlay ? .black.opacity(0.85) : .clear,radius:overlay ? 2 : 0,y:overlay ? 1 : 0)
-        .padding(.vertical,highlightColor == nil ? (overlay ? 1 : 2) : (overlay ? 5 : 8))
-        .padding(.horizontal,highlightColor == nil ? 0 : (overlay ? 7 : 10))
-        .background {
-            if let highlightColor {
-                RoundedRectangle(cornerRadius:overlay ? 8 : 10).fill(highlightColor)
             }
         }
     }

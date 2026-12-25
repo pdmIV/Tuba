@@ -574,7 +574,7 @@ private struct CommentsPanelContent: View {
     }
 }
 
-private struct CommentAvatar: View {
+struct CommentAvatar: View {
     let name:String
     var size:CGFloat = 32
 

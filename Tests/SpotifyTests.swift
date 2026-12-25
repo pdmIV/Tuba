@@ -148,4 +148,73 @@ final class SpotifyTests: XCTestCase {
         XCTAssertTrue(genres.contains("jazz"))
         XCTAssertTrue(genres.count <= 3)
     }
+
+    func testAutoSyncSchedulingAndBackoff() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Never synced -> should sync immediately when connected and not paused/busy.
+        XCTAssertTrue(SpotifyAccount.shouldAutoSync(
+            connected: true, busy: false, privateMode: false, lastSync: nil, lastAttempt: nil, now: now
+        ))
+
+        // Disabled states never auto-sync.
+        XCTAssertFalse(SpotifyAccount.shouldAutoSync(
+            connected: false, busy: false, privateMode: false, lastSync: nil, lastAttempt: nil, now: now
+        ))
+        XCTAssertFalse(SpotifyAccount.shouldAutoSync(
+            connected: true, busy: true, privateMode: false, lastSync: nil, lastAttempt: nil, now: now
+        ))
+        XCTAssertFalse(SpotifyAccount.shouldAutoSync(
+            connected: true, busy: false, privateMode: true, lastSync: nil, lastAttempt: nil, now: now
+        ))
+
+        // Synced less than 24 hours ago -> wait.
+        XCTAssertFalse(SpotifyAccount.shouldAutoSync(
+            connected: true, busy: false, privateMode: false,
+            lastSync: now.addingTimeInterval(-(SpotifyAccount.autoSyncInterval - 1)),
+            lastAttempt: nil, now: now
+        ))
+
+        // Synced 24+ hours ago -> due for daily sync.
+        XCTAssertTrue(SpotifyAccount.shouldAutoSync(
+            connected: true, busy: false, privateMode: false,
+            lastSync: now.addingTimeInterval(-SpotifyAccount.autoSyncInterval),
+            lastAttempt: nil, now: now
+        ))
+
+        // Failed attempt within backoff window suppresses retries; after backoff retries.
+        XCTAssertFalse(SpotifyAccount.shouldAutoSync(
+            connected: true, busy: false, privateMode: false,
+            lastSync: now.addingTimeInterval(-SpotifyAccount.autoSyncInterval),
+            lastAttempt: now.addingTimeInterval(-(SpotifyAccount.retryBackoffInterval - 1)),
+            now: now
+        ))
+        XCTAssertTrue(SpotifyAccount.shouldAutoSync(
+            connected: true, busy: false, privateMode: false,
+            lastSync: now.addingTimeInterval(-SpotifyAccount.autoSyncInterval),
+            lastAttempt: now.addingTimeInterval(-SpotifyAccount.retryBackoffInterval),
+            now: now
+        ))
+    }
+
+    @MainActor
+    func testFlowEditMusicWorksWhenFlowNeuroIsDisabled() async throws {
+        let suiteName = "io.github.pdmiv.Tuba.SpotifyTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(false, forKey: "flowNeuro")
+
+        let engine = FlowEngine(ephemeral: false, storage: defaults)
+        XCTAssertFalse(engine.enabled)
+        XCTAssertTrue(engine.canEditMusic)
+
+        engine.editMusic { state in
+            if state.music == nil { state.music = FlowMusic() }
+            state.music?.mergeSpotifyArtists([(name: "Khruangbin", weight: 0.85, lastPlayed: Date())])
+        }
+        await engine.drain()
+
+        XCTAssertEqual(engine.state.music?.seedArtistNames(), ["Khruangbin"])
+        XCTAssertGreaterThan(engine.revision, 0)
+    }
 }
