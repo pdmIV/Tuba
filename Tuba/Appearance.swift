@@ -153,7 +153,7 @@ struct ColorSettings: View {
 
     private var defaultSurfacePreview: Int {
         if background >= 0 { return Palette.derivedSurfaceRGB(for: background) }
-        switch rowTheme {
+        return switch rowTheme {
         case "Light": 0xF2F2F7
         case "OLED Black": 0x141414
         default: 0x2C2C2E
