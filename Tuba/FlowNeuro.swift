@@ -936,7 +936,7 @@ final class FlowEngine {
     func drain() async { await work?.value }
 
     // Each operation starts with the previous committed snapshot, including impressions.
-    private func enqueue(musicOnly:Bool = false,_ change:@escaping @Sendable (inout FlowState,inout FlowSession?)->Void) {
+    private func enqueue(musicOnly:Bool = false,notifyCloud:Bool = false,_ change:@escaping @Sendable (inout FlowState,inout FlowSession?)->Void) {
         func allowed(_ engine:FlowEngine) -> Bool {
             musicOnly ? !engine.paused && !engine.storageError && engine.defaults != nil : engine.enabled
         }
@@ -955,17 +955,16 @@ final class FlowEngine {
             revision &+= 1
             session = result.1
             persist()
+            if notifyCloud { onCloudMutation?() }
         }
     }
     func edit(_ change:@escaping @Sendable (inout FlowState)->Void) {
         guard enabled else { return }
-        enqueue { state,_ in change(&state) }
-        onCloudMutation?()
+        enqueue(notifyCloud:true) { state,_ in change(&state) }
     }
     func editMusic(_ change:@escaping @Sendable (inout FlowState)->Void) {
         guard canEditMusic else { return }
-        enqueue(musicOnly:true) { state,_ in change(&state) }
-        onCloudMutation?()
+        enqueue(musicOnly:true,notifyCloud:true) { state,_ in change(&state) }
     }
     func record(_ event:FlowAction,clip:Clip,description:String = "",tags:[String] = []) {
         let now = Date(), lane = origins[clip.id]

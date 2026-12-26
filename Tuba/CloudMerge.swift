@@ -295,12 +295,11 @@ enum CloudMerge {
         mergeProfileMetadata(target: &mergedState.home, source: other.flowState.home)
         mergeProfileMetadata(target: &mergedState.shorts, source: other.flowState.shorts)
 
-        // Merge music profile safely (deduplicated play timestamps, seed tracks, blocks, related artists, impressions).
+        // Merge music profile safely (deduplicated play timestamps, imported Spotify history,
+        // seed tracks, artists, co-occurrence graph, rotation, blocks, related artists, impressions).
         if let otherMusic = other.flowState.music {
             if var targetMusic = mergedState.music {
-                mergeMusicMetadata(target: &targetMusic, source: otherMusic, replayedMusicEvents: unseenEvents.contains {
-                    $0.kind == .musicListen || $0.kind == .musicSkip
-                })
+                mergeMusicMetadata(target: &targetMusic, source: otherMusic)
                 mergedState.music = targetMusic
             } else {
                 mergedState.music = otherMusic
@@ -398,8 +397,7 @@ enum CloudMerge {
 
     private static func mergeMusicMetadata(
         target: inout FlowMusic,
-        source: FlowMusic,
-        replayedMusicEvents: Bool
+        source: FlowMusic
     ) {
         // Always union blocks & seen sets.
         target.blocked.formUnion(source.blocked)
@@ -462,21 +460,67 @@ enum CloudMerge {
             target.related = map
         }
 
-        // Merge artist records that don't exist yet on target, or update non-distorting fields.
-        if !replayedMusicEvents {
-            for (key, srcArtist) in source.artists {
-                if var dst = target.artists[key] {
-                    dst.plays = max(dst.plays, srcArtist.plays)
-                    dst.score = max(dst.score, srcArtist.score)
-                    dst.liked = dst.liked || srcArtist.liked
-                    dst.lastPlayed = max(dst.lastPlayed, srcArtist.lastPlayed)
-                    if dst.display.isEmpty { dst.display = srcArtist.display }
-                    target.artists[key] = dst
-                } else {
-                    target.artists[key] = srcArtist
-                }
+        // Always merge artist records with monotonic max/union so imported Spotify artists
+        // survive even when concurrent music listen/skip events were also replayed.
+        for blockedKey in source.blocked where target.artists[blockedKey] != nil {
+            target.artists[blockedKey]?.score = 0
+            target.artists[blockedKey]?.liked = false
+        }
+        for (key, srcArtist) in source.artists {
+            if target.blocked.contains(key) {
+                var blockedArtist = target.artists[key] ?? srcArtist
+                blockedArtist.score = 0
+                blockedArtist.liked = false
+                target.artists[key] = blockedArtist
+                continue
+            }
+            if var dst = target.artists[key] {
+                dst.plays = max(dst.plays, srcArtist.plays)
+                dst.score = max(dst.score, srcArtist.score)
+                dst.liked = dst.liked || srcArtist.liked
+                dst.lastPlayed = max(dst.lastPlayed, srcArtist.lastPlayed)
+                if dst.display.isEmpty { dst.display = srcArtist.display }
+                target.artists[key] = dst
+            } else {
+                target.artists[key] = srcArtist
             }
         }
+
+        // Merge co-occurrence graph and rotation weights built from listens and Spotify history.
+        for (edge, weight) in source.graph {
+            target.graph[edge] = max(target.graph[edge] ?? 0, weight)
+        }
+        for (key, weight) in source.rotation where !target.blocked.contains(key) {
+            target.rotation[key] = max(target.rotation[key] ?? 0, weight)
+        }
+        target.rotation = target.rotation.filter { !target.blocked.contains($0.key) }
+        target.plays = max(target.plays, source.plays)
+
+        // Merge Spotify Extended History import summary deterministically.
+        if let srcImport = source.spotifyImport {
+            if let dstImport = target.spotifyImport {
+                if srcImport.importedAt > dstImport.importedAt {
+                    target.spotifyImport = srcImport
+                } else if srcImport.importedAt == dstImport.importedAt {
+                    target.spotifyImport = FlowMusic.SpotifyImportSummary(
+                        plays: max(dstImport.plays, srcImport.plays),
+                        artists: max(dstImport.artists, srcImport.artists),
+                        tracks: max(dstImport.tracks, srcImport.tracks),
+                        importedAt: dstImport.importedAt
+                    )
+                }
+            } else {
+                target.spotifyImport = srcImport
+            }
+        }
+
+        // Respect FlowMusic's bounded storage caps after merging.
+        if target.artists.count > 600 {
+            target.artists = Dictionary(uniqueKeysWithValues: target.artists.sorted { $0.value.score > $1.value.score }.prefix(500).map { ($0.key, $0.value) })
+        }
+        if target.rotation.count > 400 { target.rotation = target.rotation.strongest(300) }
+        if target.graph.count > 2000 { target.graph = target.graph.strongest(1500) }
+        if target.seen.count > 3000 { target.seen = Set(target.seen.sorted().suffix(2500)) }
 
         // Merge impressions & skips by max.
         if let srcShown = source.shown {

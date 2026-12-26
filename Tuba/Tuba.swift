@@ -186,6 +186,10 @@ private final class AppCloudHost: CloudSyncHost {
         library.flow.applyCloudState(state)
     }
 
+    func awaitPendingFlow() async {
+        await library.flow.drain()
+    }
+
     func snapshotHomeQuality() -> HomeQualityState {
         library.homeQuality.state
     }

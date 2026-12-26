@@ -517,6 +517,67 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(merged.flowState.music?.blocked, Set(["blockedA", "blockedB"]))
     }
 
+    func testSpotifyExtendedHistoryMergePreservesImportedProfileWithConcurrentEvents() {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+
+        var imported = FlowMusic()
+        imported.mergeSpotifyPlays([
+            SpotifyPlayEvent(artist: "Fleetwood Mac", track: "Dreams", playedAt: t.addingTimeInterval(-300), msPlayed: 250_000),
+            SpotifyPlayEvent(artist: "Tame Impala", track: "Let It Happen", playedAt: t.addingTimeInterval(-60), msPlayed: 240_000),
+        ], now: t)
+        imported.spotifyImport = FlowMusic.SpotifyImportSummary(plays: 2, artists: 2, tracks: 2, importedAt: t)
+
+        var remoteMusic = FlowMusic()
+        let song = Clip(id: "musicclip01", title: "Track One", channel: "Other Artist - Topic", channelID: "UCother", category: "Music")
+        remoteMusic.listen(song, to: 0.9, now: t.addingTimeInterval(-120))
+
+        let localPayload = CloudFlowPayload(
+            revision: 1,
+            updatedAt: t,
+            deviceID: "devA",
+            flowState: FlowState(music: imported),
+            homeQuality: HomeQualityState()
+        )
+        let concurrentEvent = FlowCloudEvent(
+            id: "evt-music-listen",
+            kind: .musicListen,
+            clip: song,
+            fraction: 0.9,
+            deviceID: "devB",
+            timestamp: t
+        )
+        let remotePayload = CloudFlowPayload(
+            revision: 5,
+            updatedAt: t,
+            deviceID: "devB",
+            flowState: FlowState(music: remoteMusic),
+            homeQuality: HomeQualityState(),
+            recentEvents: [concurrentEvent],
+            appliedEventIDs: [concurrentEvent.id]
+        )
+
+        // Even with remote at a higher revision, merge preserves imported Spotify artists, seed tracks, graph, rotation, plays, and import summary.
+        let merged = CloudMerge.mergeFlow(local: localPayload, remote: remotePayload, lastSyncedRevision: 0)
+        XCTAssertNotNil(merged.flowState.music?.artists["fleetwood mac"])
+        XCTAssertNotNil(merged.flowState.music?.artists["tame impala"])
+        XCTAssertEqual(merged.flowState.music?.seedTracks?.count, 2)
+        XCTAssertEqual(merged.flowState.music?.graph[imported.pair("fleetwood mac", "tame impala")], 1)
+        XCTAssertEqual(merged.flowState.music?.plays, 2)
+        XCTAssertEqual(merged.flowState.music?.spotifyImport, imported.spotifyImport)
+        XCTAssertNotNil(merged.flowState.music?.artists["UCother"])
+
+        // Reverse direction when local has the concurrent .musicListen event and remote holds the Spotify import.
+        let mergedRev = CloudMerge.mergeFlow(local: remotePayload, remote: localPayload, lastSyncedRevision: 0)
+        XCTAssertNotNil(mergedRev.flowState.music?.artists["fleetwood mac"])
+        XCTAssertEqual(mergedRev.flowState.music?.spotifyImport, imported.spotifyImport)
+        XCTAssertEqual(mergedRev.flowState.music?.graph[imported.pair("fleetwood mac", "tame impala")], 1)
+
+        // Same import summary re-merged does not double-count.
+        let idempotent = CloudMerge.mergeFlow(local: merged, remote: localPayload, lastSyncedRevision: merged.revision)
+        XCTAssertEqual(idempotent.flowState.music?.plays, 2)
+        XCTAssertEqual(idempotent.flowState.music?.spotifyImport?.plays, 2)
+    }
+
     // MARK: End-to-End Sync, Fresh Reinstall Restoration & Account Isolation
 
     @MainActor

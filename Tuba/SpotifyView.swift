@@ -6,7 +6,9 @@ import UniformTypeIdentifiers
 struct SpotifyView: View {
     @AppStorage("flowDiscovery") private var discovery = false
     @Environment(Library.self) private var library
+    @Environment(YouTubeAccount.self) private var account
     @Environment(SpotifyAccount.self) private var spotify
+    @Environment(CloudSyncCoordinator.self) private var cloud
     @Environment(\.webAuthenticationSession) private var browser
     @State private var input = ""
     @State private var confirmDisconnect = false
@@ -80,13 +82,21 @@ struct SpotifyView: View {
                     if let importStatus {
                         Label(importStatus, systemImage: "checkmark.circle.fill")
                             .font(.footnote).foregroundStyle(.green)
+                    } else if let saved = library.flow.state.music?.spotifyImport {
+                        Label(
+                            "Last import \(saved.importedAt.formatted(date: .abbreviated, time: .shortened)): \(saved.plays.formatted()) plays across \(saved.artists.formatted()) artists and \(saved.tracks.formatted()) tracks.",
+                            systemImage: cloudSyncsSpotifyHistory ? "checkmark.icloud" : "checkmark.circle"
+                        )
+                        .font(.footnote).foregroundStyle(.secondary)
                     }
                     if let importError {
                         Text(importError).font(.footnote).foregroundStyle(.orange)
                     }
                     Link("Request your Spotify data", destination: URL(string: "https://www.spotify.com/account/privacy/")!)
                 } header: { Text("Extended streaming history") } footer: {
-                    Text("You can select multiple Streaming_History_Audio_*.json files at once (or StreamingHistory_music_*.json). Non-music entries and plays shorter than 30 seconds are ignored. Everything stays on this device.")
+                    Text(cloudSyncsSpotifyHistory
+                         ? "You can select multiple Streaming_History_Audio_*.json files at once (or StreamingHistory_music_*.json). Non-music entries and plays shorter than 30 seconds are ignored. The imported taste profile syncs encrypted with Tuba Cloud."
+                         : "You can select multiple Streaming_History_Audio_*.json files at once (or StreamingHistory_music_*.json). Non-music entries and plays shorter than 30 seconds are ignored. Everything stays on this device.")
                 }
 
                 Section {
@@ -112,6 +122,10 @@ struct SpotifyView: View {
         .sheet(isPresented: $importing) {
             SpotifyHistoryFilePicker(onPick: importFiles)
         }
+    }
+
+    private var cloudSyncsSpotifyHistory: Bool {
+        cloud.preferences.enabled && cloud.preferences.syncFlowNeuro && account.connected
     }
 
     private func authorize() {
@@ -178,16 +192,30 @@ struct SpotifyView: View {
                 return
             }
             let now = Date()
+            let importedArtists = parsed.artists
+            let importedTracks = parsed.tracks
             library.flow.editMusic { state in
                 if state.music == nil { state.music = FlowMusic() }
-                state.music?.mergeSpotifyPlays(events, now: now)
+                let summary = state.music?.mergeSpotifyPlays(events, now: now) ?? (0, 0, 0)
+                if summary.plays > 0 {
+                    state.music?.spotifyImport = FlowMusic.SpotifyImportSummary(
+                        plays: summary.plays,
+                        artists: importedArtists,
+                        tracks: importedTracks,
+                        importedAt: now
+                    )
+                }
             }
             await library.flow.drain()
             let base = "Imported \(events.count.formatted()) plays across \(parsed.artists.formatted()) artists and \(parsed.tracks.formatted()) tracks."
-            if parsed.skippedFiles > 0 {
-                importStatus = "\(base) Skipped \(parsed.skippedFiles.formatted()) file\(parsed.skippedFiles == 1 ? "" : "s") with no music plays over 30 seconds."
+            let skippedNote = parsed.skippedFiles > 0
+                ? " Skipped \(parsed.skippedFiles.formatted()) file\(parsed.skippedFiles == 1 ? "" : "s") with no music plays over 30 seconds."
+                : ""
+            if cloudSyncsSpotifyHistory && account.hasDriveScope && cloud.vaultUnlocked {
+                importStatus = "\(base)\(skippedNote) Syncing via Tuba Cloud."
+                Task { await cloud.syncNow(force: false) }
             } else {
-                importStatus = base
+                importStatus = base + skippedNote
             }
         }
     }

@@ -175,6 +175,49 @@ final class SpotifyTests: XCTestCase {
         XCTAssertEqual(FlowMusic.diversifyArtists(repeated, surface: .radio).map(\.id), ["a1", "a2", "b1", "a3"])
     }
 
+    func testAuthoritativePublisherAndEnhancedDeduplication() {
+        var model = FlowMusic()
+        model.mergeSpotifyArtists([(name: "Fleetwood Mac", weight: 0.9, lastPlayed: Date())])
+
+        let bareThirdParty = Clip(id: "tp_bare0001", title: "Dreams", channel: "7clouds", detail: "12M views · 2 years ago", category: "Music", verifiedChannel: true)
+        let swappedThirdParty = Clip(id: "tp_swap0002", title: "Dreams - Fleetwood Mac (Official Audio)", channel: "Unique Vibes", detail: "4M views · 1 year ago", category: "Music")
+        let vevo = Clip(id: "vevo0000003", title: "Fleetwood Mac - Dreams (Official Video)", channel: "FleetwoodMacVEVO", detail: "200M views · 10 years ago", category: "Music")
+        let remasterBare = Clip(id: "artist00004", title: "Dreams 2004 Remaster", channel: "Fleetwood Mac", detail: "50M views · 5 years ago", category: "Music", officialArtist: true, verifiedChannel: true)
+        let topic = Clip(id: "topic000005", title: "Dreams", channel: "Fleetwood Mac - Topic", detail: "80M views · 6 years ago", category: "Music")
+
+        // Swapped title, VEVO compacted artist name, non-bracketed remaster, and bare third-party upload all collapse cleanly.
+        let collapsed = model.deduplicateSongs([bareThirdParty, swappedThirdParty, vevo, remasterBare, topic])
+        XCTAssertEqual(collapsed.map(\.id), ["topic000005"])
+
+        // When Topic is absent, Official Artist Channel wins over VEVO and verified third-party lyric channels.
+        let withoutTopic = model.deduplicateSongs([bareThirdParty, swappedThirdParty, vevo, remasterBare])
+        XCTAssertEqual(withoutTopic.map(\.id), ["artist00004"])
+
+        // Feature credits before separator do not swallow the song title.
+        let featVideo = Clip(id: "feat_vid001", title: "Calvin Harris ft. Dua Lipa - One Kiss (Official Video)", channel: "Calvin Harris", category: "Music", officialArtist: true)
+        let featTopic = Clip(id: "feat_top002", title: "One Kiss", channel: "Calvin Harris - Topic", category: "Music")
+        XCTAssertEqual(featVideo.songFingerprint, featTopic.songFingerprint)
+        XCTAssertEqual(model.deduplicateSongs([featVideo, featTopic]).map(\.id), ["feat_top002"])
+
+        // Word-boundary lyric check does not penalize real publishers like Lyrical Lemonade.
+        let lyrical = Clip(id: "ll_00000001", title: "Artist - Song (Official Video)", channel: "Lyrical Lemonade", category: "Music", verifiedChannel: true)
+        XCTAssertFalse(lyrical.isThirdPartyMusicChannel)
+        XCTAssertTrue(bareThirdParty.isThirdPartyMusicChannel)
+
+        // Ranking favors authoritative publishers over third-party lyric uploads even without duplicates.
+        let ranked = model.mix([
+            Clip(id: "unrel_tp001", title: "Another Song (Lyrics)", channel: "7clouds", category: "Music", verifiedChannel: true),
+            Clip(id: "unrel_pub02", title: "Other Song (Official Video)", channel: "Warner Records", category: "Music", verifiedChannel: true),
+            Clip(id: "unrel_top03", title: "Third Song", channel: "Some Artist - Topic", category: "Music"),
+        ], surface: .discover, now: Date())
+        XCTAssertEqual(ranked.map(\.id), ["unrel_top03", "unrel_pub02", "unrel_tp001"])
+
+        // Detail-parsed view counts break ties between equally authoritative uploads.
+        let lowViews = Clip(id: "tie_low0001", title: "Tie Song", channel: "Some Artist - Topic", detail: "1.2K views · 1 year ago", category: "Music")
+        let highViews = Clip(id: "tie_hi00002", title: "Tie Song", channel: "Some Artist - Topic", detail: "4.5M views · 3 years ago", category: "Music")
+        XCTAssertEqual(model.deduplicateSongs([lowViews, highViews]).map(\.id), ["tie_hi00002"])
+    }
+
     func testMusicRelatedGraphSkipImpressionAndDynamicYear() {
         var rng2026 = FlowRandom(42)
         var rng2027 = FlowRandom(42)

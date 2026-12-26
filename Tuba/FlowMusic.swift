@@ -42,15 +42,29 @@ extension Clip {
     private static let songNoiseSuffixes = [
         "official music video","official lyric video","official lyrics video",
         "official audio","official video","official visualizer","official mv",
-        "lyric video","lyrics video","music video","full audio","full song",
-        "with lyrics","color coded","clip officiel","video oficial","audio oficial",
+        "official track","official lyric","official music","lyric video",
+        "lyrics video","music video","full audio","full song","full track",
+        "audio track","with lyrics","color coded lyrics","color coded",
+        "hd lyrics","single version","album version","radio version",
+        "lp version","video version","clean version","explicit version",
+        "original mix","clip officiel","video oficial","audio oficial",
         "sub esp","remastered","remaster","explicit","clean","visualizer",
-        "visualiser","lyrics","lyric","audio","official","letra","paroles",
-        "english","hd","hq","4k","mv","cc"
+        "visualiser","lyrics","lyric","audio","official","letra","letras",
+        "paroles","english","hd video","hq audio","4k video","4k remaster",
+        "hd","hq","4k","mv","cc"
     ]
-    private static let songSeparators = [" - "," – "," — "," | "]
+    private static let songSeparators = [" - "," – "," — "," | "," // "]
     private static let bracketRegex = try! NSRegularExpression(pattern:#"[\(\[\{][^\)\]\}]*[\)\]\}]"#)
     private static let featRegex = try! NSRegularExpression(pattern:#"\s+(?:feat\.?|ft\.?|featuring|prod\.?\s*by|prod\.?)\s+.*$"#,options:.caseInsensitive)
+    private static let remasterRegex = try! NSRegularExpression(pattern:#"(?:^|\s)(?:(?:19|20)\d{2}\s+)?(?:digital\s+)?remaster(?:ed)?(?:\s+(?:19|20)\d{2})?$"#,options:.caseInsensitive)
+    private static let thirdPartyChannelRegex = try! NSRegularExpression(
+        pattern:#"(?<![a-z0-9])(?:lyrics?|letras?|paroles|traducid[oa]s?|reuploads?|fan\s*channel|fan\s*page|fan\s*account|nightcore|karaoke|7clouds|unique\s*vibes|latin\s*hype|latinhype|sub\s*esp|audio\s*library|music\s*vault|music\s*hub|best\s*songs|top\s*hits|daily\s*music|chill\s*vibes|slowed|sped\s*up|speed\s*up)(?![a-z0-9])"#,
+        options:.caseInsensitive
+    )
+    private static let lyricTitleRegex = try! NSRegularExpression(
+        pattern:#"(?<![a-z0-9])(?:lyrics?|letras?|color\s*coded|sub\s*esp|traducid[oa]s?|paroles)(?![a-z0-9])"#,
+        options:.caseInsensitive
+    )
 
     private static func normalizedSongText(_ raw:String) -> String {
         let folded = raw.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX"))
@@ -62,11 +76,24 @@ extension Clip {
         return String(cleaned).split(whereSeparator:\.isWhitespace).joined(separator:" ")
     }
 
+    private static func stripFeatureCredit(_ raw:String) -> String {
+        let range = NSRange(raw.startIndex...,in:raw)
+        return featRegex.stringByReplacingMatches(in:raw,range:range,withTemplate:" ")
+    }
+
     private static func stripSongNoise(_ raw:String) -> String {
-        var value = normalizedSongText(raw)
+        var value = normalizedSongText(stripFeatureCredit(raw))
         var changed = true
         while changed && !value.isEmpty {
             changed = false
+            let range = NSRange(value.startIndex...,in:value)
+            let trimmed = remasterRegex.stringByReplacingMatches(in:value,range:range,withTemplate:"")
+                .trimmingCharacters(in:.whitespacesAndNewlines)
+            if trimmed != value {
+                value = trimmed
+                changed = true
+                continue
+            }
             for suffix in songNoiseSuffixes {
                 if value == suffix { return "" }
                 if value.hasSuffix(" " + suffix) {
@@ -78,29 +105,60 @@ extension Clip {
         return value
     }
 
+    private static func compactArtistKey(_ raw:String) -> String {
+        raw.replacingOccurrences(of:" ",with:"")
+    }
+
     private var normalizedMusicChannel:String {
         var value = channel.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX"))
             .lowercased()
             .trimmingCharacters(in:.whitespacesAndNewlines)
-        for suffix in [" - topic","vevo"," official"," music"] where value.hasSuffix(suffix) {
-            value = String(value.dropLast(suffix.count))
+        var changed = true
+        while changed {
+            changed = false
+            for suffix in [" - topic"," – topic","- topic","vevo"," official"," music"] where value.hasSuffix(suffix) {
+                value = String(value.dropLast(suffix.count)).trimmingCharacters(in:.whitespacesAndNewlines)
+                changed = true
+            }
         }
         return Self.normalizedSongText(value)
+    }
+
+    var isTopicChannel:Bool {
+        let lower = channel.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
+        return lower.hasSuffix(" - topic") || lower.hasSuffix(" – topic")
+    }
+
+    var isVEVOChannel:Bool {
+        channel.lowercased().trimmingCharacters(in:.whitespacesAndNewlines).hasSuffix("vevo")
+    }
+
+    var isThirdPartyMusicChannel:Bool {
+        if isTopicChannel || officialArtist == true || isVEVOChannel { return false }
+        let folded = channel.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX")).lowercased()
+        let range = NSRange(folded.startIndex...,in:folded)
+        return Self.thirdPartyChannelRegex.firstMatch(in:folded,range:range) != nil
+    }
+
+    var hasLyricTitle:Bool {
+        let folded = title.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX")).lowercased()
+        let range = NSRange(folded.startIndex...,in:folded)
+        return Self.lyricTitleRegex.firstMatch(in:folded,range:range) != nil
     }
 
     func matchesMusicArtist(_ name:String) -> Bool {
         let artist = Self.normalizedSongText(name)
         guard !artist.isEmpty else { return false }
+        let compactArtist = Self.compactArtistKey(artist)
         let channelName = normalizedMusicChannel
-        if !channelName.isEmpty && channelName.replacingOccurrences(of:" ",with:"") ==
-            artist.replacingOccurrences(of:" ",with:"") { return true }
+        if !channelName.isEmpty && Self.compactArtistKey(channelName) == compactArtist { return true }
         if Self.normalizedSongText(channel) == artist { return true }
         // Labels often credit the artist before a dash in the video title.
         let credit = parsedSongParts()
-        return credit.hadSeparator && credit.artist == artist
+        return credit.hadSeparator && Self.compactArtistKey(credit.artist) == compactArtist
     }
 
-    private func parsedSongParts() -> (artist:String,song:String,variants:Set<String>,hadSeparator:Bool) {
+    fileprivate func parsedSongParts() -> (artist:String,song:String,variants:Set<String>,hadSeparator:Bool) {
         let lowerTitle = title.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX")).lowercased()
         var variants = Set<String>()
         for (phrase,tag) in Self.songVariants {
@@ -110,17 +168,17 @@ extension Clip {
             }
         }
         let full = NSRange(lowerTitle.startIndex...,in:lowerTitle)
-        var stripped = Self.bracketRegex.stringByReplacingMatches(in:lowerTitle,range:full,withTemplate:" ")
-        let strippedRange = NSRange(stripped.startIndex...,in:stripped)
-        stripped = Self.featRegex.stringByReplacingMatches(in:stripped,range:strippedRange,withTemplate:" ")
+        let stripped = Self.bracketRegex.stringByReplacingMatches(in:lowerTitle,range:full,withTemplate:" ")
         let normChannel = normalizedMusicChannel
+        let compactChannel = Self.compactArtistKey(normChannel)
 
         for separator in Self.songSeparators where stripped.contains(separator) {
             let parts = stripped.components(separatedBy:separator).map(Self.stripSongNoise).filter { !$0.isEmpty }
             if parts.count >= 2 {
                 let left = parts[0]
                 let right = parts[1]
-                if !normChannel.isEmpty && right == normChannel && left != normChannel {
+                if !compactChannel.isEmpty && Self.compactArtistKey(right) == compactChannel &&
+                    Self.compactArtistKey(left) != compactChannel {
                     return (right,left,variants,true)
                 }
                 return (left,right,variants,true)
@@ -129,31 +187,70 @@ extension Clip {
         return (normChannel,Self.stripSongNoise(stripped),variants,false)
     }
 
+    fileprivate func songVariantSuffix(_ variants:Set<String>) -> String {
+        variants.isEmpty ? "" : "|" + variants.sorted().joined(separator:",")
+    }
+
     var songFingerprint:String {
         let parsed = parsedSongParts()
         guard !parsed.song.isEmpty else { return "id:\(id)" }
-        let variant = parsed.variants.isEmpty ? "" : "|" + parsed.variants.sorted().joined(separator:",")
-        return (parsed.artist.isEmpty ? "_\(parsed.song)" : "\(parsed.artist)|\(parsed.song)") + variant
+        let compactArtist = Self.compactArtistKey(parsed.artist)
+        let variant = songVariantSuffix(parsed.variants)
+        return (compactArtist.isEmpty ? "_\(parsed.song)" : "\(compactArtist)|\(parsed.song)") + variant
     }
 
-    func musicQualityScore(preferred:Set<String> = []) -> Int {
-        var score = 0
-        let ch = channel.lowercased()
-        let t = title.lowercased()
-        if preferred.contains(id) { score += 15 }
-        if ch.hasSuffix(" - topic") { score += 100 }
-        else if ch.contains("vevo") { score += 80 }
-        else {
-            let parsed = parsedSongParts()
-            if parsed.hadSeparator && !parsed.artist.isEmpty && parsed.artist == normalizedMusicChannel {
-                score += 70
-            }
+    fileprivate var swappedSongFingerprint:String? {
+        let parsed = parsedSongParts()
+        guard parsed.hadSeparator, !parsed.artist.isEmpty, !parsed.song.isEmpty else { return nil }
+        let compactArtist = Self.compactArtistKey(parsed.artist)
+        let compactSong = Self.compactArtistKey(parsed.song)
+        guard compactArtist != compactSong else { return nil }
+        return "\(compactSong)|\(parsed.artist)" + songVariantSuffix(parsed.variants)
+    }
+
+    fileprivate func isArtistChannelMatch(parsed:(artist:String,song:String,variants:Set<String>,hadSeparator:Bool),
+                                          knownArtists:Set<String>) -> Bool {
+        let compactChannel = Self.compactArtistKey(normalizedMusicChannel)
+        guard !compactChannel.isEmpty, !isThirdPartyMusicChannel else { return false }
+        let compactArtist = Self.compactArtistKey(parsed.artist)
+        if parsed.hadSeparator && !compactArtist.isEmpty && compactArtist == compactChannel {
+            return true
         }
-        if t.contains("official audio") { score += 35 }
-        else if t.contains("official music video") || t.contains("official video") { score += 25 }
+        if !parsed.hadSeparator && knownArtists.contains(compactChannel) {
+            return true
+        }
+        return false
+    }
+
+    func isAuthoritativeMusicPublisher(knownArtists:Set<String> = []) -> Bool {
+        if isTopicChannel || officialArtist == true || isVEVOChannel { return true }
+        let parsed = parsedSongParts()
+        return isArtistChannelMatch(parsed:parsed,knownArtists:knownArtists)
+    }
+
+    func musicQualityScore(preferred:Set<String> = [],knownArtists:Set<String> = []) -> Int {
+        var score = 0
+        let t = title.lowercased()
+        let parsed = parsedSongParts()
+        let thirdParty = isThirdPartyMusicChannel
+        let authoritative = isTopicChannel || officialArtist == true || isVEVOChannel ||
+            isArtistChannelMatch(parsed:parsed,knownArtists:knownArtists)
+        let trustedPublisher = authoritative || (verifiedChannel == true && !thirdParty)
+
+        if preferred.contains(id) { score += 15 }
+        if isTopicChannel { score += 125 }
+        else if officialArtist == true { score += 105 }
+        else if isVEVOChannel { score += 85 }
+        else if isArtistChannelMatch(parsed:parsed,knownArtists:knownArtists) { score += 75 }
+        else if verifiedChannel == true && !thirdParty { score += 35 }
+
+        if !thirdParty {
+            if t.contains("official audio") { score += trustedPublisher ? 25 : 10 }
+            else if t.contains("official music video") || t.contains("official video") { score += trustedPublisher ? 15 : 10 }
+        }
         if category?.lowercased() == "music" { score += 20 }
-        if t.contains("lyric") || t.contains("letra") || t.contains("color coded") || t.contains("sub esp") { score -= 30 }
-        if ch.contains("lyric") || ch.contains("reupload") || ch.contains("fan channel") { score -= 20 }
+        if hasLyricTitle && !isTopicChannel && officialArtist != true { score -= 45 }
+        if thirdParty { score -= 50 }
         return score
     }
 }
@@ -181,6 +278,12 @@ struct FlowMusic:Codable,Sendable {
         var artistKey:String { artist.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() }
         var query:String { artist.isEmpty ? title : "\(artist) - \(title)" }
     }
+    struct SpotifyImportSummary:Codable,Equatable,Sendable {
+        var plays:Int
+        var artists:Int
+        var tracks:Int
+        var importedAt:Date
+    }
     var artists:[String:Artist] = [:]
     var rotation:[String:Double] = [:]
     var genreAffinity:[String:Double] = [:]
@@ -189,6 +292,7 @@ struct FlowMusic:Codable,Sendable {
     var history:[String:[Date]] = [:]
     var tracks:[String:Clip] = [:]
     var seedTracks:[SeedTrack]?
+    var spotifyImport:SpotifyImportSummary?
     var graph:[String:Double] = [:]
     var related:[String:[String]]?
     var skips:[String:Int]?
@@ -496,25 +600,79 @@ struct FlowMusic:Codable,Sendable {
         }.prefix(limit))
     }
 
-    // Collapse duplicate uploads of the same song, keeping the highest-quality
-    // official upload at the earliest position so recommendation order stays intact.
+    private func knownArtistSet() -> Set<String> {
+        var known = Set<String>()
+        func add(_ raw:String) {
+            let lower = raw.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX"))
+                .lowercased()
+                .trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !lower.isEmpty else { return }
+            var stripped = lower
+            for suffix in [" - topic"," – topic","- topic","vevo"," official"," music"] where stripped.hasSuffix(suffix) {
+                stripped = String(stripped.dropLast(suffix.count)).trimmingCharacters(in:.whitespacesAndNewlines)
+            }
+            let compact = stripped.replacingOccurrences(of:"&",with:" and ")
+                .unicodeScalars
+                .filter { CharacterSet.alphanumerics.contains($0) }
+                .map(Character.init)
+            let key = String(compact)
+            if !key.isEmpty { known.insert(key) }
+        }
+        for (key,artist) in artists where !blocked.contains(key) {
+            if !artist.display.isEmpty { add(artist.display) }
+            else if !key.hasPrefix("UC") { add(key) }
+        }
+        for seed in seedTracks ?? [] {
+            add(seed.artist)
+        }
+        return known
+    }
+
+    // Collapse duplicate uploads of the same song (including swapped "Song - Artist"
+    // titles and bare-title third-party reuploads), keeping the most authoritative
+    // publisher at the earliest position so recommendation order stays intact.
     func deduplicateSongs(_ clips:[Clip]) -> [Clip] {
         let preferred = Set(history.keys).union(tracks.keys)
+        let knownArtists = knownArtistSet()
         var order = [String]()
-        var best = [String:(clip:Clip,score:Int)]()
+        var aliases = [String:String]()
+        var best = [String:(clip:Clip,score:Int,views:Double)]()
         for clip in clips {
-            let key = clip.songFingerprint
-            let score = clip.musicQualityScore(preferred:preferred)
+            let rawKey = clip.songFingerprint
+            let swapped = clip.swappedSongFingerprint
+            let key = best[rawKey] != nil ? rawKey
+                : aliases[rawKey]
+                ?? swapped.flatMap { best[$0] != nil ? $0 : aliases[$0] }
+                ?? rawKey
+            let score = clip.musicQualityScore(preferred:preferred,knownArtists:knownArtists)
+            let views = HomeVelocity.parsedViews(clip) ?? 0
             if let existing = best[key] {
                 let betterScore = score > existing.score
-                let betterViews = score == existing.score && (clip.views ?? 0) > (existing.clip.views ?? 0)
-                if betterScore || betterViews { best[key] = (clip,score) }
+                let betterViews = score == existing.score && views > existing.views
+                if betterScore || betterViews { best[key] = (clip,score,views) }
             } else {
                 order.append(key)
-                best[key] = (clip,score)
+                best[key] = (clip,score,views)
+            }
+            if let swapped, swapped != key, aliases[swapped] == nil {
+                aliases[swapped] = key
             }
         }
-        return order.compactMap { best[$0]?.clip }
+        let winners = order.compactMap { best[$0]?.clip }
+        var authoritativeSongs = Set<String>()
+        for clip in winners where clip.isAuthoritativeMusicPublisher(knownArtists:knownArtists) {
+            let parsed = clip.parsedSongParts()
+            if !parsed.song.isEmpty {
+                authoritativeSongs.insert(parsed.song + clip.songVariantSuffix(parsed.variants))
+            }
+        }
+        guard !authoritativeSongs.isEmpty else { return winners }
+        return winners.filter { clip in
+            guard clip.isThirdPartyMusicChannel else { return true }
+            let parsed = clip.parsedSongParts()
+            guard !parsed.hadSeparator, !parsed.song.isEmpty else { return true }
+            return !authoritativeSongs.contains(parsed.song + clip.songVariantSuffix(parsed.variants))
+        }
     }
 
     // Spread repeated artists across a feed without discarding tracks from small pools.
@@ -746,16 +904,28 @@ struct FlowMusic:Codable,Sendable {
         let total = bucket.values.reduce(0,+)
         func proximity(_ c:Clip) -> Double { min(1,max(0,genreAffinity[genres?[c.id] ?? "",default:0])) }
         func adjacent(_ c:Clip) -> Bool { affinity(c.artistKey) > 0 || proximity(c) > 0.1 }
+        let knownArtists = knownArtistSet()
+        func publisherBias(_ c:Clip) -> Double {
+            var bias = 0.0
+            if c.isThirdPartyMusicChannel { bias -= 0.35 }
+            else if c.isTopicChannel { bias += 0.14 }
+            else if c.officialArtist == true || c.isVEVOChannel { bias += 0.12 }
+            else if c.isAuthoritativeMusicPublisher(knownArtists:knownArtists) { bias += 0.10 }
+            else if c.verifiedChannel == true { bias += 0.05 }
+            if c.hasLyricTitle && !c.isTopicChannel && c.officialArtist != true { bias -= 0.18 }
+            return max(-0.40,bias)
+        }
         func score(_ c:Clip) -> Double {
             let key = c.artistKey
             let familiar = artists[key]?.score ?? 0
             let prox = proximity(c), context = bucket[genres?[c.id] ?? "",default:0]/(total+8)
             let a = activation(c.id,now), act = a/(1+a), rot = rotation[key,default:0], co = affinity(key)
             let novel = key.isEmpty || seen.contains(key) ? 0.0 : appetite
+            let pub = publisherBias(c)
             switch surface {
-            case .quick: return 0.50*familiar+0.35*act+0.25*rot+0.15*co+0.05*novel+0.10*prox+0.15*context
-            case .radio: return 0.35*familiar+0.20*act+0.20*rot+0.25*co+0.25*novel+0.15*prox+0.20*context+radio.bonus(c)
-            case .discover: return 0.15*familiar+0.05*act+0.10*rot+0.20*co+0.60*novel+0.20*prox+0.08*context
+            case .quick: return 0.50*familiar+0.35*act+0.25*rot+0.15*co+0.05*novel+0.10*prox+0.15*context+pub
+            case .radio: return 0.35*familiar+0.20*act+0.20*rot+0.25*co+0.25*novel+0.15*prox+0.20*context+radio.bonus(c)+pub
+            case .discover: return 0.15*familiar+0.05*act+0.10*rot+0.20*co+0.60*novel+0.20*prox+0.08*context+pub
             }
         }
         let ordered = input.filter { !blocked.contains($0.artistKey) }.map { ($0,score($0)) }.sorted { $0.1 > $1.1 }.map { $0.0 }

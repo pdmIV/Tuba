@@ -305,8 +305,7 @@ struct MusicFeed: View {
 
         let existing = pages[requested] ?? []
         var known = Set(existing.map(\.id))
-        var knownSongs = Set(existing.map(\.songFingerprint))
-        var added = [Clip]()
+        var rawAdded = [Clip]()
         var nextCursors = [ResultPage]()
         let currentModel = model
         var station = stations[requested] ?? .init()
@@ -321,31 +320,36 @@ struct MusicFeed: View {
                     nextCursors.append(page)
                 }
             }
-            added += musicClips(from: nextPages, model: currentModel, station: &station).filter {
-                known.insert($0.id).inserted && knownSongs.insert($0.songFingerprint).inserted
+            rawAdded += musicClips(from: nextPages, model: currentModel, station: &station).filter {
+                known.insert($0.id).inserted
             }
         }
 
+        var merged = currentModel.deduplicateSongs(existing + rawAdded)
+        var addedCount = max(0, merged.count - existing.count)
         var depth = pageDepth[requested] ?? 0
-        if added.count < 4, requested.hasSeeds, depth < maxSeedDepth {
+        if addedCount < 4, requested.hasSeeds, depth < maxSeedDepth {
             depth += 1
             let nextFeeds = requested.sources(model: currentModel, rotation: rotations[requested, default: 0], depth: depth)
             if !nextFeeds.isEmpty {
                 let extraPages = await fetchPages(nextFeeds)
                 guard !Task.isCancelled, id == requestID, requested == request else { return }
                 nextCursors += extraPages.filter { $0.token != nil }
-                added += musicClips(from: extraPages, model: currentModel, station: &station).filter {
-                    known.insert($0.id).inserted && knownSongs.insert($0.songFingerprint).inserted
+                rawAdded += musicClips(from: extraPages, model: currentModel, station: &station).filter {
+                    known.insert($0.id).inserted
                 }
+                merged = currentModel.deduplicateSongs(existing + rawAdded)
+                addedCount = max(0, merged.count - existing.count)
             }
             pageDepth[requested] = depth
         }
 
         if requested.surface == .radio { stations[requested] = station }
         continuations[requested] = nextCursors
-        if !added.isEmpty {
-            pages[requested] = existing + added
-        } else if nextCursors.isEmpty && (!requested.hasSeeds || depth >= maxSeedDepth) {
+        if merged.map(\.id) != existing.map(\.id) {
+            pages[requested] = merged
+        }
+        if addedCount == 0 && nextCursors.isEmpty && (!requested.hasSeeds || depth >= maxSeedDepth) {
             exhausted.insert(requested)
         }
     }

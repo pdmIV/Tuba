@@ -46,6 +46,8 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     var category:String?
     var views:Int?
     var likes:Int?
+    var officialArtist:Bool? = nil
+    var verifiedChannel:Bool? = nil
 
     var channels:[ChannelReference] {
         var list:[ChannelReference] = []
@@ -417,6 +419,47 @@ enum FeedParser {
         return nil
     }
 
+    private static func ownerVerification(ownerBadges: Any?, channelSources: [Any?]) -> (officialArtist: Bool, verified: Bool) {
+        var officialArtist = false
+        var verified = false
+
+        func inspectToken(_ raw: String?) {
+            guard let raw = raw?.lowercased(), !raw.isEmpty else { return }
+            if raw.contains("verified_artist") || raw.contains("official artist") ||
+                raw == "audio_badge" || raw == "music_filled" || raw == "music_note" {
+                officialArtist = true
+                verified = true
+            } else if raw.contains("verified") && !raw.contains("unverified") {
+                verified = true
+            } else if raw == "check_circle_filled" || raw == "check_circle_thick" || raw == "check_circle" {
+                verified = true
+            }
+        }
+
+        func walk(_ node: Any?) {
+            guard let node else { return }
+            var stack: [Any] = [node]
+            while let current = stack.popLast() {
+                if let list = current as? [Any] {
+                    stack.append(contentsOf: list.reversed())
+                } else if let map = current as? ObjectMap {
+                    for (key, value) in map where key != "navigationEndpoint" && key != "menu" {
+                        if ["style", "iconType", "imageName", "tooltip", "accessibilityText", "label"].contains(key),
+                           let str = value as? String {
+                            inspectToken(str)
+                        } else if value is ObjectMap || value is [Any] {
+                            stack.append(value)
+                        }
+                    }
+                }
+            }
+        }
+
+        walk(ownerBadges)
+        for source in channelSources { walk(source) }
+        return (officialArtist, verified)
+    }
+
     static func parse(_ data: Data, showcase:Bool = false) throws -> Page {
         let root = try JSONSerialization.jsonObject(with: data)
         var result = Page()
@@ -665,6 +708,11 @@ enum FeedParser {
                     let resolvedBrowse = (primary?.id.hasPrefix("UC") == true ? primary?.id : nil) ?? (browse.hasPrefix("UC") ? browse : "")
                     let creator = primary?.creator ?? defaultCreator
                     let collaborators = parsedChannels.count > 1 ? Array(parsedChannels.dropFirst()) : nil
+                    let channelRow: Any? = (owner.isEmpty || (lines.first?.contains(owner) == true)) ? rows.first : nil
+                    let verification = ownerVerification(
+                        ownerBadges: v["ownerBadges"],
+                        channelSources: [by, channelRow]
+                    )
                     let title = text(v["title"] ?? v["headline"] ?? meta?["title"] ?? first("primaryText", in: v))
                     guard !title.isEmpty else { continue outer }
                     let badge = (first("thumbnailBadgeViewModel", in: v) ?? first("thumbnailOverlayBadgeViewModel",in:v)) as? ObjectMap
@@ -685,7 +733,9 @@ enum FeedParser {
                     seen.insert(id)
                     result.clips.append(Clip(id: id, title: title, channel: channel,
                         channelID: resolvedBrowse, length:length,detail:detail,
-                        short:short && !live,creator:creator,collaborators:collaborators,live:live ? true : nil))
+                        short:short && !live,creator:creator,collaborators:collaborators,live:live ? true : nil,
+                        officialArtist:verification.officialArtist ? true : nil,
+                        verifiedChannel:verification.verified ? true : nil))
                     continue outer
                 }
                 let isComments = comments || (d["targetId"] as? String)?.contains("comment") == true

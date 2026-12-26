@@ -38,6 +38,7 @@ protocol CloudSyncHost: AnyObject, Sendable {
     func applyLibrary(_ data: LibraryData)
     func snapshotFlow() -> FlowState
     func applyFlow(_ state: FlowState)
+    func awaitPendingFlow() async
     func snapshotHomeQuality() -> HomeQualityState
     func applyHomeQuality(_ state: HomeQualityState)
     func readSpotifyClientID() -> String?
@@ -47,6 +48,10 @@ protocol CloudSyncHost: AnyObject, Sendable {
     func readAPIKeys() -> [String: String]
     func applyAPIKey(_ value: String?, for account: String)
     func refreshPreferencesObservers()
+}
+
+extension CloudSyncHost {
+    func awaitPendingFlow() async {}
 }
 
 // MARK: - Serialized Background Sync Worker
@@ -435,13 +440,17 @@ actor CloudSyncWorker {
                         merged.flowState.shorts.interactions > 0 ||
                         (merged.flowState.music?.plays ?? 0) > 0 ||
                         !(merged.flowState.music?.artists.isEmpty ?? true) ||
+                        !(merged.flowState.music?.seedTracks?.isEmpty ?? true) ||
+                        merged.flowState.music?.spotifyImport != nil ||
                         !merged.homeQuality.lanes.isEmpty ||
                         !merged.homeQuality.channels.isEmpty ||
                         merged.resetAt != nil
 
                     let needsUpload: Bool
                     if let remotePayload {
-                        needsUpload = journal.isDirty(group) || !pendingEvents.isEmpty || merged.revision > remotePayload.revision
+                        let localMusicChanged = (merged.flowState.music?.plays ?? 0) > (remotePayload.flowState.music?.plays ?? 0) ||
+                            merged.flowState.music?.spotifyImport != remotePayload.flowState.music?.spotifyImport
+                        needsUpload = journal.isDirty(group) || !pendingEvents.isEmpty || merged.revision > remotePayload.revision || localMusicChanged
                     } else {
                         needsUpload = hasFlowData
                     }
@@ -1364,6 +1373,7 @@ final class CloudSyncCoordinator {
 
         do {
             let token = try await host.driveAccessToken()
+            await host.awaitPendingFlow()
             guard sessionEpoch == epoch, activeAccountHash == accountHash else { return }
 
             let localSnapshot = captureLocalSnapshot(accountID: accountID)

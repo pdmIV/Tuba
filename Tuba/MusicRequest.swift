@@ -53,8 +53,25 @@ struct MusicRequest: Hashable {
                 && !model.blocked.contains(clip.artistKey) && allowed(clip)
                 && (model.dislikes[clip.artistKey].map { now.timeIntervalSince($0) >= 1_209_600 } ?? true)
         }
+        let preferred = Set(model.history.keys).union(model.tracks.keys)
+        let knownArtists = Set(artists.map {
+            $0.folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+                .lowercased()
+                .replacingOccurrences(of: "&", with: " and ")
+                .unicodeScalars
+                .filter { CharacterSet.alphanumerics.contains($0) }
+                .map(String.init)
+                .joined()
+        })
         let pools = names.map { name in
             let songs = candidates.filter { $0.matchesMusicArtist(name) }
+                .enumerated()
+                .sorted { a, b in
+                    let left = a.element.musicQualityScore(preferred: preferred, knownArtists: knownArtists)
+                    let right = b.element.musicQualityScore(preferred: preferred, knownArtists: knownArtists)
+                    return left == right ? a.offset < b.offset : left > right
+                }
+                .map(\.element)
             let start = rotation % max(1, songs.count)
             return Array(songs.dropFirst(start) + songs.prefix(start))
         }

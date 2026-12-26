@@ -70,7 +70,7 @@ enum CloudCategory: String, CaseIterable, Codable, Identifiable, Sendable {
         case .preferences: "Theme, colors, playback, feed, language, Transcript Insights and alert settings."
         case .library: "Watch Later, local likes, dislikes, follows, hidden videos and local playlists."
         case .history: "Encrypted local watch history, progress positions and recent searches (opt-in)."
-        case .flowNeuro: "Encrypted video, Shorts, Music and HomeQuality personalization profiles."
+        case .flowNeuro: "Encrypted video, Shorts, Music (including imported Spotify history) and HomeQuality personalization profiles."
         case .apiKeys: "Encrypted OpenAI, custom server keys and Spotify Client ID (opt-in)."
         case .oauthCredentials: "Encrypted Spotify refresh token only. Google tokens are never synced (opt-in)."
         }
