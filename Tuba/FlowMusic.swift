@@ -928,11 +928,13 @@ struct FlowMusic:Codable,Sendable {
             case .discover: return 0.15*familiar+0.05*act+0.10*rot+0.20*co+0.60*novel+0.20*prox+0.08*context+pub
             }
         }
-        let ordered = input.filter { !blocked.contains($0.artistKey) }
-            .enumerated()
-            .map { ($0.offset,$0.element,score($0.element)) }
-            .sorted { a,b in a.2 == b.2 ? a.0 < b.0 : a.2 > b.2 }
-            .map { $0.1 }
+        let allowed = input.filter { !blocked.contains($0.artistKey) }
+        let scored:[(offset:Int,clip:Clip,score:Double)] = allowed.enumerated().map { offset,clip in
+            (offset,clip,score(clip))
+        }
+        let ordered = scored.sorted { a,b in
+            a.score == b.score ? a.offset < b.offset : a.score > b.score
+        }.map(\.clip)
         let primary = ordered.filter { !cooled($0) }
         var familiar = primary.filter { seen.contains($0.artistKey) || $0.artistKey.isEmpty }
         var new = primary.filter { !seen.contains($0.artistKey) && !$0.artistKey.isEmpty }.sorted { adjacent($0) && !adjacent($1) }

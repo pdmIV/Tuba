@@ -344,11 +344,18 @@ private final class ScrubFrames {
     }
 
     private func nearestCached(to bucket:Int,within distance:Int = 8) -> CGImage? {
-        cacheOrder.reversed().lazy.compactMap { key -> (Int,CGImage)? in
+        var best:(gap:Int,image:CGImage)?
+        for key in cacheOrder.reversed() {
             let gap = abs(key - bucket)
-            guard gap <= distance,let img = cache[key] else { return nil }
-            return (gap,img)
-        }.min(by:{ $0.0 < $1.0 })?.1
+            guard gap <= distance,let img = cache[key] else { continue }
+            if let current = best {
+                if gap < current.gap { best = (gap,img) }
+            } else {
+                best = (gap,img)
+            }
+            if gap == 0 { break }
+        }
+        return best?.image
     }
 
     func show(_ bucket:Int,from asset:AVAsset,progressive:URL?,preferAlternate:Bool,
