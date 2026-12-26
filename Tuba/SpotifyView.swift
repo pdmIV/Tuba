@@ -196,8 +196,7 @@ struct SpotifyView: View {
             let importedTracks = parsed.tracks
             library.flow.editMusic { state in
                 if state.music == nil { state.music = FlowMusic() }
-                let summary = state.music?.mergeSpotifyPlays(events, now: now) ?? (0, 0, 0)
-                if summary.plays > 0 {
+                if let summary = state.music?.mergeSpotifyPlays(events, now: now), summary.plays > 0 {
                     state.music?.spotifyImport = FlowMusic.SpotifyImportSummary(
                         plays: summary.plays,
                         artists: importedArtists,
