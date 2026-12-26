@@ -47,6 +47,68 @@ final class SpotifyTests: XCTestCase {
         let parsedStandard = try SpotifyHistoryImport.parse(standard)
         XCTAssertEqual(parsedStandard.count, 1)
         XCTAssertEqual(parsedStandard[0].track, "Borderline")
+
+        // Modern Spotify extended export (ip_addr, audiobook_* fields, no username), plus UTF-8 BOM, malformed rows, float ms_played, and ReadMe timestamp format.
+        var modernWithBOM = Data([0xEF, 0xBB, 0xBF])
+        modernWithBOM.append(Data(#"""
+        [
+          {
+            "ts" : "2018-10-17T15:50:06Z",
+            "platform" : "Windows 10 (10.0.17134; x64; AppX)",
+            "ms_played" : 36050,
+            "conn_country" : "US",
+            "ip_addr" : "151.188.97.170",
+            "master_metadata_track_name" : "Dreams - 2004 Remaster",
+            "master_metadata_album_artist_name" : "Fleetwood Mac",
+            "master_metadata_album_album_name" : "Rumours",
+            "spotify_track_uri" : "spotify:track:0ofHAoxe9vBkTCp2UQIavz",
+            "episode_name" : null,
+            "episode_show_name" : null,
+            "spotify_episode_uri" : null,
+            "audiobook_title" : null,
+            "audiobook_uri" : null,
+            "audiobook_chapter_uri" : null,
+            "audiobook_chapter_title" : null,
+            "reason_start" : "playbtn",
+            "reason_end" : "endplay",
+            "shuffle" : false,
+            "skipped" : false,
+            "offline" : false,
+            "offline_timestamp" : null,
+            "incognito_mode" : false
+          },
+          null,
+          {"ts": 42, "ms_played": "bad"},
+          {"ts": "2018-10-17 15:56:31", "ms_played": 158180.0, "master_metadata_track_name": "Second Hand News - 2004 Remaster", "master_metadata_album_artist_name": "Fleetwood Mac"},
+          {"ts": "2018-10-17T15:50:28Z", "ms_played": 20930, "master_metadata_track_name": "Never Going Back Again - 2004 Remaster", "master_metadata_album_artist_name": "Fleetwood Mac"}
+        ]
+        """#.utf8))
+        let parsedModern = try SpotifyHistoryImport.parse(modernWithBOM)
+        XCTAssertEqual(parsedModern.map(\.track), ["Dreams - 2004 Remaster", "Second Hand News - 2004 Remaster"])
+        XCTAssertEqual(parsedModern[1].msPlayed, 158_180)
+
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "Streaming_History_Audio_2018_0.json")
+        try modernWithBOM.write(to: file)
+        XCTAssertEqual(try SpotifyHistoryImport.read(file).count, 2)
+
+        let videoOnly = Data(#"""
+        [{"ts":"2026-01-01T12:00:00Z","ms_played":180000,"master_metadata_track_name":null,"master_metadata_album_artist_name":null,"episode_name":"Show Episode"}]
+        """#.utf8)
+        XCTAssertThrowsError(try SpotifyHistoryImport.parse(videoOnly)) { error in
+            XCTAssertEqual(error as? SpotifyHistoryImportError, .empty)
+        }
+        XCTAssertThrowsError(try SpotifyHistoryImport.parse(Data("[]".utf8))) { error in
+            XCTAssertEqual(error as? SpotifyHistoryImportError, .empty)
+        }
+        XCTAssertThrowsError(try SpotifyHistoryImport.parse(Data(#"[{"foo":"bar"}]"#.utf8))) { error in
+            XCTAssertEqual(error as? SpotifyHistoryImportError, .format)
+        }
+        XCTAssertThrowsError(try SpotifyHistoryImport.parse(Data("{}".utf8))) { error in
+            XCTAssertEqual(error as? SpotifyHistoryImportError, .format)
+        }
     }
 
     func testFlowMusicMergesSpotifyAndTopicChannel() throws {

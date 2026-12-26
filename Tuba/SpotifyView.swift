@@ -73,6 +73,8 @@ struct SpotifyView: View {
 
                 Section {
                     Button("Import Streaming_History_Audio JSON", systemImage: "square.and.arrow.down") {
+                        importError = nil
+                        importStatus = nil
                         importing = true
                     }.disabled(importBusy || library.privateMode)
                     if let importStatus {
@@ -84,7 +86,7 @@ struct SpotifyView: View {
                     }
                     Link("Request your Spotify data", destination: URL(string: "https://www.spotify.com/account/privacy/")!)
                 } header: { Text("Extended streaming history") } footer: {
-                    Text("You can select multiple Streaming_History_Audio_*.json files at once (or StreamingHistory_music_*.json). Skips shorter than 30 seconds are ignored. Everything stays on this device.")
+                    Text("You can select multiple Streaming_History_Audio_*.json files at once (or StreamingHistory_music_*.json). Non-music entries and plays shorter than 30 seconds are ignored. Everything stays on this device.")
                 }
 
                 Section {
@@ -107,12 +109,8 @@ struct SpotifyView: View {
         } message: {
             Text("Removes the local token. Existing artists and songs already learned stay in your Music profile until you reset it.")
         }
-        .fileImporter(
-            isPresented: $importing,
-            allowedContentTypes: [.json],
-            allowsMultipleSelection: true
-        ) { result in
-            importFiles(result)
+        .sheet(isPresented: $importing) {
+            SpotifyHistoryFilePicker(onPick: importFiles)
         }
     }
 
@@ -124,35 +122,49 @@ struct SpotifyView: View {
         }
     }
 
-    private func importFiles(_ result: Result<[URL], Error>) {
+    private func importFiles(_ urls: [URL]) {
         importError = nil
         importStatus = nil
-        guard case .success(let urls) = result, !urls.isEmpty else {
-            if case .failure = result { importError = "Couldn’t open the selected file." }
+        guard !urls.isEmpty else {
+            importError = "Files didn’t return any selected files. Try selecting your JSON files again."
             return
         }
         guard !library.privateMode else {
+            for url in urls { try? FileManager.default.removeItem(at: url) }
             importError = SpotifyError.paused.errorDescription
             return
         }
         importBusy = true
         Task {
             defer { importBusy = false }
-            let parsed = await Task.detached(priority: .userInitiated) { () -> (events: [SpotifyPlayEvent], error: String?) in
+            let parsed = await Task.detached(priority: .userInitiated) { () -> (events: [SpotifyPlayEvent], artists: Int, tracks: Int, skippedFiles: Int, error: String?) in
+                defer {
+                    for url in urls { try? FileManager.default.removeItem(at: url) }
+                }
                 var all = [SpotifyPlayEvent]()
+                var skippedFiles = 0
                 for url in urls {
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    do {
-                        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                        all += try SpotifyHistoryImport.parse(data)
-                    } catch let error as SpotifyHistoryImportError {
-                        return ([], error.errorDescription)
-                    } catch {
-                        return ([], "Couldn’t read \(url.lastPathComponent).")
+                    let outcome: Result<[SpotifyPlayEvent], Error> = autoreleasepool {
+                        do { return .success(try SpotifyHistoryImport.read(url)) }
+                        catch { return .failure(error) }
+                    }
+                    switch outcome {
+                    case .success(let events):
+                        all += events
+                    case .failure(SpotifyHistoryImportError.empty):
+                        skippedFiles += 1
+                    case .failure(let error as SpotifyHistoryImportError):
+                        return ([], 0, 0, skippedFiles, "\(url.lastPathComponent): \(error.errorDescription ?? "Couldn’t import this file.")")
+                    case .failure:
+                        return ([], 0, 0, skippedFiles, "Couldn’t read \(url.lastPathComponent).")
                     }
                 }
-                return (all, nil)
+                guard !all.isEmpty else {
+                    return ([], 0, 0, skippedFiles, SpotifyHistoryImportError.empty.errorDescription)
+                }
+                let artists = Set(all.map { $0.artist.lowercased() }).count
+                let tracks = Set(all.map { "\($0.artist.lowercased())\t\($0.track.lowercased())" }).count
+                return (all, artists, tracks, skippedFiles, nil)
             }.value
             if let error = parsed.error {
                 importError = error
@@ -166,14 +178,50 @@ struct SpotifyView: View {
                 return
             }
             let now = Date()
-            let artists = Set(events.map { $0.artist.lowercased() }).count
-            let tracks = Set(events.map { "\($0.artist.lowercased())\t\($0.track.lowercased())" }).count
             library.flow.editMusic { state in
                 if state.music == nil { state.music = FlowMusic() }
                 state.music?.mergeSpotifyPlays(events, now: now)
             }
             await library.flow.drain()
-            importStatus = "Imported \(events.count.formatted()) plays across \(artists.formatted()) artists and \(tracks.formatted()) tracks."
+            let base = "Imported \(events.count.formatted()) plays across \(parsed.artists.formatted()) artists and \(parsed.tracks.formatted()) tracks."
+            if parsed.skippedFiles > 0 {
+                importStatus = "\(base) Skipped \(parsed.skippedFiles.formatted()) file\(parsed.skippedFiles == 1 ? "" : "s") with no music plays over 30 seconds."
+            } else {
+                importStatus = base
+            }
+        }
+    }
+}
+
+private struct SpotifyHistoryFilePicker: UIViewControllerRepresentable {
+    @Environment(\.dismiss) private var dismiss
+    let onPick: ([URL]) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        // Open-in-place selection can stall on sideloaded iPhones.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    @MainActor
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let parent: SpotifyHistoryFilePicker
+
+        init(_ parent: SpotifyHistoryFilePicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            parent.onPick(urls)
+            parent.dismiss()
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.dismiss()
         }
     }
 }

@@ -402,6 +402,17 @@ struct FlowMusic:Codable,Sendable {
         }.sorted { $0.playedAt < $1.playedAt }
         guard !valid.isEmpty else { return (0,0,0) }
 
+        var displayIndex = [String:String]()
+        displayIndex.reserveCapacity(artists.count)
+        for (key,artist) in artists {
+            var display = artist.display.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            if display.hasSuffix(" - topic") {
+                display = String(display.dropLast(8)).trimmingCharacters(in:.whitespacesAndNewlines)
+            }
+            if !display.isEmpty && displayIndex[display] == nil {
+                displayIndex[display] = key
+            }
+        }
         var aggregated = Dictionary(uniqueKeysWithValues:(seedTracks ?? []).map { item in
             ("\(item.artistKey)\t\(item.title.lowercased())",item)
         })
@@ -413,7 +424,8 @@ struct FlowMusic:Codable,Sendable {
         for event in valid {
             let artistName = event.artist.trimmingCharacters(in:.whitespacesAndNewlines)
             let trackName = event.track.trimmingCharacters(in:.whitespacesAndNewlines)
-            let key = resolvedArtistKey(for:artistName)
+            let lower = artistName.lowercased()
+            let key = artists[lower] != nil ? lower : (displayIndex[lower] ?? lower)
             guard !key.isEmpty,!blocked.contains(key) else { continue }
             var artist = artists[key,default:Artist()]
             if artist.display.isEmpty { artist.display = artistName }
