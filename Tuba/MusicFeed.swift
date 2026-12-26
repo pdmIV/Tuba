@@ -24,6 +24,8 @@ struct MusicFeed: View {
     @State private var pendingImpressions = Set<String>()
     @State private var stations: [Request:FlowMusic.RadioConsensus] = [:]
     @State private var pages: [Request:[Clip]] = [:]
+    @State private var displayed: [Request:[Clip]] = [:]
+    @State private var frozenNow: [Request:Date] = [:]
     @State private var continuations: [Request:[ResultPage]] = [:]
     @State private var pageDepth: [Request:Int] = [:]
     @State private var exhausted: Set<Request> = []
@@ -53,37 +55,22 @@ struct MusicFeed: View {
 
     var body: some View {
         let activeRequest = request
-        var current = model
-        if let shown = priorShown[activeRequest] { current.shown = shown }
+        let current = model
         let seedArtists = current.seedArtistNames(limit: 12)
         let hasSeeds = !seedArtists.isEmpty || !(current.seedTracks ?? []).isEmpty
         let disliked = library.data.disliked ?? []
-        var seen = Set<String>()
-        let history = library.privateMode ? [] : library.data.liked + library.data.saved + library.data.history
-        let now = Date()
-        let catalog = pages[activeRequest] ?? []
-        let local = current.tracks.values.sorted { $0.id < $1.id } + history.filter(\.musicTrack)
-        let candidates: [Clip] = switch surface {
-        case .quick: current.heavy(now: now) + catalog + local
-        case .radio:
-            if activeRequest.seed.isEmpty {
-                catalog + current.daily(now: now).flatMap { $0 } + local
-            } else {
-                catalog + local.filter { $0.matchesMusicArtist(activeRequest.seed) }
-            }
-        case .discover: catalog + local
+        let hidden = library.data.hidden
+        let membersOnly = library.membersOnly
+        let ratings = account.ratings
+        let snapshot = displayed[activeRequest]
+        let isInitialLoading = snapshot == nil && failed != activeRequest
+        let previewLocal: [Clip] = snapshot == nil ? localPreview(current: current, request: activeRequest) : []
+        let visibleSource = snapshot ?? previewLocal
+        let tracks = visibleSource.filter {
+            !membersOnly.contains($0.id) && !hidden.contains($0.id) &&
+                !disliked.contains($0.id) && ratings[$0.id] != .dislike
         }
-        let items = current.deduplicateSongs(candidates.filter {
-            !library.membersOnly.contains($0.id) && !library.data.hidden.contains($0.id) &&
-                !disliked.contains($0.id) && account.ratings[$0.id] != .dislike &&
-                seen.insert($0.id).inserted
-        })
-        let unheard = items.filter { current.history[$0.id]?.isEmpty != false }
-        let ranked = current.mix(surface == .discover && unheard.count >= 6 ? unheard : items, surface: surface, now: now,
-                                 radio: stations[activeRequest] ?? .init())
-        let diversified = FlowMusic.diversifyArtists(ranked, surface: surface)
-        let tracks = current.demoteShownAndSkipped(diversified, surface: surface, now: now)
-        let moreAvailable = canLoadMore(activeRequest)
+        let moreAvailable = snapshot != nil && canLoadMore(activeRequest)
 
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
@@ -129,12 +116,20 @@ struct MusicFeed: View {
                     }.buttonStyle(.plain)
                 }
 
-                if catalog.isEmpty && failed != activeRequest {
-                    ProgressView("Finding \(surface.rawValue.lowercased())…").frame(maxWidth: .infinity)
-                } else {
+                if isInitialLoading {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Finding \(surface.rawValue.lowercased())…")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, tracks.isEmpty ? 20 : 2)
+                }
+
+                if !tracks.isEmpty {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { index, clip in
                         VideoCard(clip: clip, compact: true)
-                            .modifier(FeedImpression(enabled: !library.privateMode && !TubaApp.testing) {
+                            .modifier(FeedImpression(enabled: !library.privateMode && !TubaApp.testing && snapshot != nil) {
                                 if !library.privateMode { pendingImpressions.insert(clip.id) }
                             })
                             .onAppear {
@@ -146,7 +141,7 @@ struct MusicFeed: View {
                     }
                     if loadingMore {
                         ProgressView().frame(maxWidth: .infinity)
-                    } else if moreAvailable && !tracks.isEmpty && loading == nil {
+                    } else if moreAvailable && loading == nil {
                         Button("Load more") {
                             Task { await loadMore(for: activeRequest) }
                         }.buttonStyle(.glass).frame(maxWidth: .infinity)
@@ -164,7 +159,7 @@ struct MusicFeed: View {
         .oledCanvas()
         .task(id: pendingImpressions.isEmpty) {
             guard !pendingImpressions.isEmpty else { return }
-            do { try await Task.sleep(for: .milliseconds(100)) }
+            do { try await Task.sleep(for: .milliseconds(500)) }
             catch { return }
             flushImpressions()
         }
@@ -175,6 +170,65 @@ struct MusicFeed: View {
             rotations[activeRequest, default: 0] += 1
             await refresh(activeRequest, force: true)
         }
+    }
+
+    private func localPreview(current: FlowMusic, request activeRequest: Request) -> [Clip] {
+        let history = library.privateMode ? [] : library.data.liked + library.data.saved + library.data.history
+        let local = current.tracks.values.sorted { $0.id < $1.id } + history.filter(\.musicTrack)
+        let pool: [Clip] = switch activeRequest.surface {
+        case .quick: current.heavy(now: Date()) + local
+        case .radio:
+            activeRequest.seed.isEmpty
+                ? current.daily(now: Date()).flatMap { $0 } + local
+                : local.filter { $0.matchesMusicArtist(activeRequest.seed) }
+        case .discover: local
+        }
+        var seen = Set<String>()
+        return Array(pool.filter { !library.data.hidden.contains($0.id) && seen.insert($0.id).inserted }.prefix(12))
+    }
+
+    private func rankSnapshot(
+        model snapshotModel: FlowMusic,
+        catalog: [Clip],
+        history: [Clip],
+        request requested: Request,
+        shown: [String:Date],
+        station: FlowMusic.RadioConsensus,
+        now: Date,
+        excludingIDs: Set<String> = []
+    ) async -> [Clip] {
+        let current: FlowMusic = {
+            var copy = snapshotModel
+            copy.shown = shown
+            return copy
+        }()
+        let surface = requested.surface
+        let seed = requested.seed
+        return await Task.detached(priority: .userInitiated) { [current, catalog, history, excludingIDs, surface, seed, station, now] in
+            var seen = excludingIDs
+            let local = current.tracks.values.sorted { $0.id < $1.id } + history.filter(\.musicTrack)
+            let candidates: [Clip] = switch surface {
+            case .quick:
+                excludingIDs.isEmpty ? current.heavy(now: now) + catalog + local : catalog
+            case .radio:
+                if !excludingIDs.isEmpty { catalog }
+                else if seed.isEmpty { catalog + current.daily(now: now).flatMap { $0 } + local }
+                else { catalog + local.filter { $0.matchesMusicArtist(seed) } }
+            case .discover:
+                excludingIDs.isEmpty ? catalog + local : catalog
+            }
+            let filtered = candidates.filter { seen.insert($0.id).inserted }
+            let items = current.deduplicateSongs(filtered)
+            let unheard = items.filter { current.history[$0.id]?.isEmpty != false }
+            let ranked = current.mix(
+                surface == .discover && unheard.count >= 6 ? unheard : items,
+                surface: surface,
+                now: now,
+                radio: station
+            )
+            let diversified = FlowMusic.diversifyArtists(ranked, surface: surface)
+            return current.demoteShownAndSkipped(diversified, surface: surface, now: now)
+        }.value
     }
 
     private func flushImpressions() {
@@ -252,48 +306,132 @@ struct MusicFeed: View {
     }
 
     private func refresh(_ requested: Request, force: Bool = false) async {
-        guard requested == request, force || pages[requested] == nil else { return }
+        guard requested == request, force || displayed[requested] == nil else { return }
         if TubaApp.testing {
-            pages[requested] = [Clip(id: "fixture-\(requested.surface)", title: "\(requested.surface.rawValue) fixture", category: "Music")]
+            let fixture = [Clip(id: "fixture-\(requested.surface)", title: "\(requested.surface.rawValue) fixture", category: "Music")]
+            pages[requested] = fixture
+            displayed[requested] = fixture
             return
         }
         let rotation = rotations[requested, default: 0]
-        let targets = requested.sources(model: model, rotation: rotation)
+        let currentModel = model
+        let history = library.privateMode ? [] : library.data.liked + library.data.saved + library.data.history
+        let targets = requested.sources(model: currentModel, rotation: rotation)
+        let allowedFilter: (Clip) -> Bool = { clip in
+            !library.membersOnly.contains(clip.id) && !library.data.hidden.contains(clip.id) &&
+                library.data.disliked?.contains(clip.id) != true && account.ratings[clip.id] != .dislike
+        }
         let id = UUID()
+        let loadTime = Date()
+        let shownSnapshot = currentModel.shown ?? [:]
         requestID = id
         loading = requested
         loadingMore = false
         failed = nil
         exhausted.remove(requested)
         defer { if id == requestID { loading = nil } }
+
+        // For Radio, start related fetches for already-known local seeds in parallel
+        // with search queries so we don't pay two sequential network round-trips.
+        let eagerSeeds: [Clip] = requested.surface == .radio && requested.hasSeeds
+            ? requested.radioSeeds(model: currentModel, matches: [], rotation: rotation, allowed: allowedFilter)
+            : []
+        let eagerRelatedTask: Task<[ResultPage], Never>? = !eagerSeeds.isEmpty
+            ? Task { await fetchPages(eagerSeeds.map { Request.Source(feed: .related($0.id)) }) }
+            : nil
+        defer { eagerRelatedTask?.cancel() }
+
         var fetched = await fetchPages(targets)
         guard !Task.isCancelled, id == requestID, requested == request else { return }
         var station = FlowMusic.RadioConsensus()
-        var clips = musicClips(from: fetched, model: model, station: &station)
-        if requested.surface == .radio, requested.hasSeeds {
-            let seeds = requested.radioSeeds(model: model, matches: clips, rotation: rotation) { clip in
-                !library.membersOnly.contains(clip.id) && !library.data.hidden.contains(clip.id) &&
-                    library.data.disliked?.contains(clip.id) != true && account.ratings[clip.id] != .dislike
-            }
-            let related = await fetchPages(seeds.map { Request.Source(feed: .related($0.id)) })
+        let initialClips = musicClips(from: fetched, model: currentModel, station: &station)
+
+        // Commit Stage 1 immediately so songs appear right away.
+        var committedDisplayed: [Clip] = []
+        var committedIDs = Set<String>()
+        if !initialClips.isEmpty {
+            let ordered = await rankSnapshot(
+                model: currentModel,
+                catalog: initialClips,
+                history: history,
+                request: requested,
+                shown: shownSnapshot,
+                station: station,
+                now: loadTime
+            )
             guard !Task.isCancelled, id == requestID, requested == request else { return }
-            for result in related {
-                if !library.privateMode, let seed = seeds.first(where: { $0.id == result.relatedID }) {
-                    library.flow.recordRelatedMusic(seed, related: result.page.clips)
-                }
-            }
-            let neighbors = musicClips(from: related, model: model, station: &station)
-            clips = model.deduplicateSongs(clips + neighbors)
-            fetched += related
-        }
-        if clips.isEmpty {
-            failed = requested
-        } else {
-            priorShown[requested] = model.shown ?? [:]
-            pages[requested] = clips
+            priorShown[requested] = shownSnapshot
+            frozenNow[requested] = loadTime
+            pages[requested] = initialClips
+            displayed[requested] = ordered
             pageDepth[requested] = 0
             continuations[requested] = fetched.filter { $0.token != nil }
             if requested.surface == .radio { stations[requested] = station }
+            committedDisplayed = ordered
+            committedIDs = Set(ordered.map(\.id))
+        }
+
+        var combinedClips = initialClips
+        if requested.surface == .radio, requested.hasSeeds {
+            let related: [ResultPage]
+            let seedsUsed: [Clip]
+            if let eagerRelatedTask {
+                related = await eagerRelatedTask.value
+                seedsUsed = eagerSeeds
+            } else {
+                seedsUsed = requested.radioSeeds(model: currentModel, matches: initialClips, rotation: rotation, allowed: allowedFilter)
+                related = seedsUsed.isEmpty ? [] : await fetchPages(seedsUsed.map { Request.Source(feed: .related($0.id)) })
+            }
+            guard !Task.isCancelled, id == requestID, requested == request else { return }
+            for result in related {
+                if !library.privateMode, let seed = seedsUsed.first(where: { $0.id == result.relatedID }) {
+                    library.flow.recordRelatedMusic(seed, related: result.page.clips)
+                }
+            }
+            let neighbors = musicClips(from: related, model: currentModel, station: &station)
+            fetched += related
+            if !neighbors.isEmpty {
+                combinedClips = currentModel.deduplicateSongs(initialClips + neighbors)
+                let committedSongs = Set(committedDisplayed.map(\.songFingerprint))
+                let newNeighbors = neighbors.filter { !committedIDs.contains($0.id) && !committedSongs.contains($0.songFingerprint) }
+                if committedDisplayed.isEmpty {
+                    let ordered = await rankSnapshot(
+                        model: currentModel,
+                        catalog: combinedClips,
+                        history: history,
+                        request: requested,
+                        shown: shownSnapshot,
+                        station: station,
+                        now: loadTime
+                    )
+                    guard !Task.isCancelled, id == requestID, requested == request else { return }
+                    priorShown[requested] = shownSnapshot
+                    frozenNow[requested] = loadTime
+                    displayed[requested] = ordered
+                } else if !newNeighbors.isEmpty {
+                    // Append newly arrived related tracks without reordering already-visible rows.
+                    let appended = await rankSnapshot(
+                        model: currentModel,
+                        catalog: newNeighbors,
+                        history: [],
+                        request: requested,
+                        shown: shownSnapshot,
+                        station: station,
+                        now: loadTime,
+                        excludingIDs: committedIDs
+                    )
+                    guard !Task.isCancelled, id == requestID, requested == request else { return }
+                    displayed[requested] = committedDisplayed + appended
+                }
+                pages[requested] = combinedClips
+                pageDepth[requested] = 0
+                continuations[requested] = fetched.filter { $0.token != nil }
+                stations[requested] = station
+            }
+        }
+
+        if combinedClips.isEmpty && committedDisplayed.isEmpty {
+            failed = requested
         }
     }
 
@@ -304,11 +442,14 @@ struct MusicFeed: View {
         defer { if id == requestID { loadingMore = false } }
 
         let existing = pages[requested] ?? []
-        var known = Set(existing.map(\.id))
+        let currentDisplayed = displayed[requested] ?? []
+        var known = Set(existing.map(\.id)).union(currentDisplayed.map(\.id))
         var rawAdded = [Clip]()
         var nextCursors = [ResultPage]()
         let currentModel = model
         var station = stations[requested] ?? .init()
+        let shownSnapshot = priorShown[requested] ?? (currentModel.shown ?? [:])
+        let loadTime = frozenNow[requested] ?? Date()
 
         let cursors = continuations[requested] ?? []
         if !cursors.isEmpty {
@@ -325,10 +466,8 @@ struct MusicFeed: View {
             }
         }
 
-        var merged = currentModel.deduplicateSongs(existing + rawAdded)
-        var addedCount = max(0, merged.count - existing.count)
         var depth = pageDepth[requested] ?? 0
-        if addedCount < 4, requested.hasSeeds, depth < maxSeedDepth {
+        if rawAdded.count < 4, requested.hasSeeds, depth < maxSeedDepth {
             depth += 1
             let nextFeeds = requested.sources(model: currentModel, rotation: rotations[requested, default: 0], depth: depth)
             if !nextFeeds.isEmpty {
@@ -338,18 +477,35 @@ struct MusicFeed: View {
                 rawAdded += musicClips(from: extraPages, model: currentModel, station: &station).filter {
                     known.insert($0.id).inserted
                 }
-                merged = currentModel.deduplicateSongs(existing + rawAdded)
-                addedCount = max(0, merged.count - existing.count)
             }
             pageDepth[requested] = depth
         }
 
         if requested.surface == .radio { stations[requested] = station }
         continuations[requested] = nextCursors
-        if merged.map(\.id) != existing.map(\.id) {
-            pages[requested] = merged
-        }
-        if addedCount == 0 && nextCursors.isEmpty && (!requested.hasSeeds || depth >= maxSeedDepth) {
+        if !rawAdded.isEmpty {
+            // Rank only the new batch and append so visible rows never jump or reorder.
+            let appended = await rankSnapshot(
+                model: currentModel,
+                catalog: rawAdded,
+                history: [],
+                request: requested,
+                shown: shownSnapshot,
+                station: station,
+                now: loadTime,
+                excludingIDs: Set(currentDisplayed.map(\.id))
+            )
+            guard !Task.isCancelled, id == requestID, requested == request else { return }
+            let existingIDs = Set(currentDisplayed.map(\.id))
+            let existingSongs = Set(currentDisplayed.map(\.songFingerprint))
+            let uniqueAppended = appended.filter { !existingIDs.contains($0.id) && !existingSongs.contains($0.songFingerprint) }
+            pages[requested] = existing + rawAdded
+            if !uniqueAppended.isEmpty {
+                displayed[requested] = currentDisplayed + uniqueAppended
+            } else if nextCursors.isEmpty && (!requested.hasSeeds || depth >= maxSeedDepth) {
+                exhausted.insert(requested)
+            }
+        } else if nextCursors.isEmpty && (!requested.hasSeeds || depth >= maxSeedDepth) {
             exhausted.insert(requested)
         }
     }

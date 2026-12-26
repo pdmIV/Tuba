@@ -26,7 +26,28 @@ final class ShortCache {
             page = lookup
             source = Task(priority:priority) {
                 try Task.checkCancellation()
-                return try await MediaSource.resolve(clip,audio:false,alternate:false,page:lookup)
+                if speculative {
+                    return try await MediaSource.resolve(clip,audio:false,alternate:false,page:lookup)
+                }
+                // For the active Short, race the single watch-page HTML response
+                // against YouTubeKit so playback starts after one round-trip.
+                return try await withThrowingTaskGroup(of:MediaSource?.self) { group in
+                    group.addTask {
+                        guard let media = await lookup.value?.media,
+                              media.id == clip.id, media.status == "OK" else { return nil }
+                        return try? media.source(audioOnly:false)
+                    }
+                    group.addTask {
+                        try await MediaSource.resolve(clip,audio:false,alternate:false,page:lookup)
+                    }
+                    while let result = try await group.next() {
+                        if let source = result {
+                            group.cancelAll()
+                            return source
+                        }
+                    }
+                    throw PlaybackError.unsupported
+                }
             }
             if speculative && warmPlayerItem {
                 preparePlayerItemIfNeeded()

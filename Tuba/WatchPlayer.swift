@@ -167,6 +167,7 @@ private struct TimelineControl: View {
     @AppStorage("progressRGB") private var color = Palette.red
     @Binding var seeking: Bool
     @State private var preview: Double?
+    @State private var frames = ScrubFrames()
 
     var body: some View {
         let duration = max(0,p.duration)
@@ -176,10 +177,23 @@ private struct TimelineControl: View {
                     .foregroundStyle(.red).accessibilityLabel("Go live")
                 Spacer(minLength:0)
             } else if duration > 0 {
-                let time = min(max(0,preview ?? p.seekTarget ?? p.elapsed),duration)
-                Text(WatchTime.label(time))
-                track(time:time,duration:duration)
-                Text("−" + WatchTime.label(duration - time))
+                TimelineView(.animation(paused:!p.playing || p.seekTarget != nil || seeking)) { _ in
+                    let liveTime:Double = {
+                        if let preview { return preview }
+                        if let target = p.seekTarget { return target }
+                        if p.playing,p.player.currentItem?.status == .readyToPlay {
+                            let t = p.player.currentTime().seconds
+                            if t.isFinite { return t }
+                        }
+                        return p.elapsed
+                    }()
+                    let time = min(max(0,liveTime),duration)
+                    HStack(spacing:10) {
+                        Text(WatchTime.label(time))
+                        track(time:time,duration:duration)
+                        Text("−" + WatchTime.label(duration - time))
+                    }
+                }
             } else {
                 Text(WatchTime.label(p.elapsed))
                 Spacer()
@@ -187,8 +201,18 @@ private struct TimelineControl: View {
         }
         .font(.caption.monospacedDigit().weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.large)
-        .onChange(of:p.current?.id) { _,_ in preview = nil; seeking = false }
-        .onDisappear { seeking = false }
+        .onChange(of:p.current?.id) { _,_ in
+            preview = nil
+            seeking = false
+            frames.stop()
+        }
+        .onChange(of:preview) { _,value in
+            if value == nil { frames.cancelPending() }
+        }
+        .onDisappear {
+            seeking = false
+            frames.stop()
+        }
     }
 
     private func track(time:Double,duration:Double) -> some View {
@@ -221,8 +245,13 @@ private struct TimelineControl: View {
                 if let preview,let item = p.player.currentItem,let id = p.current?.id {
                     let cardWidth = min(144,max(88,width))
                     let center = min(max(x,cardWidth/2),max(cardWidth/2,width-cardWidth/2))
-                    ScrubFrame(asset:item.asset,progressive:p.adaptive || p.audioOnly ? p.previewVideo : nil,
-                               time:min(preview,max(0,duration-0.05)),label:WatchTime.label(preview),width:cardWidth) {
+                    ScrubFrame(frames:frames,
+                               asset:item.asset,
+                               progressive:p.adaptive || p.audioOnly ? p.previewVideo : nil,
+                               preferAlternate:p.adaptive || p.audioOnly,
+                               time:min(preview,max(0,duration-0.05)),
+                               label:WatchTime.label(preview),
+                               width:cardWidth) {
                         await p.scrubVideoSource(for:id)
                     }
                         .position(x:center,y:-cardWidth*9/32-14)
@@ -249,13 +278,14 @@ private struct TimelineControl: View {
 }
 
 private struct ScrubFrame: View {
+    let frames:ScrubFrames
     let asset:AVAsset
     let progressive:URL?
+    let preferAlternate:Bool
     let time:Double
     let label:String
     let width:CGFloat
     let alternateSource:@MainActor () async -> URL?
-    @State private var frames = ScrubFrames()
 
     var body:some View {
         let bucket = Int((time*2).rounded(.down))
@@ -273,13 +303,11 @@ private struct ScrubFrame: View {
         .overlay { RoundedRectangle(cornerRadius:8).strokeBorder(.white.opacity(0.26)) }
         .allowsHitTesting(false).accessibilityHidden(true)
         .onChange(of:bucket,initial:true) { _,value in
-            frames.show(value,from:asset,progressive:progressive,alternateSource:alternateSource)
+            frames.show(value,from:asset,progressive:progressive,preferAlternate:preferAlternate,alternateSource:alternateSource)
         }
         .onChange(of:progressive) { _,url in
-            frames.stop()
-            frames.show(bucket,from:asset,progressive:url,alternateSource:alternateSource)
+            frames.show(bucket,from:asset,progressive:url,preferAlternate:preferAlternate,alternateSource:alternateSource)
         }
-        .onDisappear { frames.stop() }
     }
 }
 
@@ -287,69 +315,150 @@ private struct ScrubFrame: View {
 private final class ScrubFrames {
     private(set) var image:CGImage?
     @ObservationIgnored private var cache:[Int:CGImage] = [:]
+    @ObservationIgnored private var cacheOrder:[Int] = []
+    @ObservationIgnored private let maxCacheEntries = 64
     @ObservationIgnored private var target:Int?
-    @ObservationIgnored private var generator:AVAssetImageGenerator?
+    @ObservationIgnored private var cachedAsset:AVAsset?
+    @ObservationIgnored private var cachedProgressive:URL?
+    @ObservationIgnored private var originalGenerator:AVAssetImageGenerator?
+    @ObservationIgnored private var alternateGenerator:AVAssetImageGenerator?
+    @ObservationIgnored private var activeGenerator:AVAssetImageGenerator?
+    @ObservationIgnored private var lookedUpAlternate = false
     @ObservationIgnored private var pending:Task<Void,Never>?
 
-    func show(_ bucket:Int,from asset:AVAsset,progressive:URL?,alternateSource:@escaping @MainActor () async -> URL?) {
+    private func touch(_ bucket:Int) {
+        if let index = cacheOrder.firstIndex(of:bucket) {
+            cacheOrder.remove(at:index)
+        }
+        cacheOrder.append(bucket)
+    }
+
+    private func store(_ frame:CGImage,for bucket:Int) {
+        if cache[bucket] == nil && cacheOrder.count >= maxCacheEntries,
+           let oldest = cacheOrder.first {
+            cacheOrder.removeFirst()
+            cache.removeValue(forKey:oldest)
+        }
+        cache[bucket] = frame
+        touch(bucket)
+    }
+
+    private func nearestCached(to bucket:Int,within distance:Int = 8) -> CGImage? {
+        cacheOrder.reversed().lazy.compactMap { key -> (Int,CGImage)? in
+            let gap = abs(key - bucket)
+            guard gap <= distance,let img = cache[key] else { return nil }
+            return (gap,img)
+        }.min(by:{ $0.0 < $1.0 })?.1
+    }
+
+    func show(_ bucket:Int,from asset:AVAsset,progressive:URL?,preferAlternate:Bool,
+              alternateSource:@escaping @MainActor () async -> URL?) {
+        if cachedAsset !== asset {
+            stop()
+            cachedAsset = asset
+            originalGenerator = makeGenerator(asset)
+        }
+        if let progressive,cachedProgressive != progressive {
+            alternateGenerator?.cancelAllCGImageGeneration()
+            cachedProgressive = progressive
+            alternateGenerator = makeGenerator(AVURLAsset(url:progressive))
+            lookedUpAlternate = true
+        }
         target = bucket
-        if let cached = cache[bucket] { image = cached; return }
+        if let cached = cache[bucket] {
+            touch(bucket)
+            image = cached
+            return
+        }
+        if image == nil,let nearby = nearestCached(to:bucket) {
+            image = nearby
+        }
         guard pending == nil else { return }
         pending = Task { [weak self] in
             guard let self else { return }
-            // One decoder at a time. When the finger moves faster than we can
-            // decode, the next request uses its latest position.
-            let original = self.makeGenerator(asset)
-            var alternate = progressive.map { self.makeGenerator(AVURLAsset(url:$0)) }
-            var lookedUpAlternate = alternate != nil
+            // Keep one decoder and reuse generators across drags so the MP4 index
+            // and connection stay warm. Prefer progressive MP4 for HLS/audio-only
+            // streams instead of stalling on an HLS image-generation failure first.
             var last:Int?
             while let target = self.target,target != last,!Task.isCancelled {
                 last = target
-                if let cached = self.cache[target] { self.image = cached; continue }
+                if let cached = self.cache[target] {
+                    self.touch(target)
+                    self.image = cached
+                    continue
+                }
+                if preferAlternate && self.alternateGenerator == nil && !self.lookedUpAlternate {
+                    self.lookedUpAlternate = true
+                    if let url = await alternateSource(),!Task.isCancelled {
+                        self.cachedProgressive = url
+                        self.alternateGenerator = self.makeGenerator(AVURLAsset(url:url))
+                    }
+                }
+                guard !Task.isCancelled else { return }
                 let time = CMTime(seconds:Double(target)/2,preferredTimescale:600)
-                let primary = alternate ?? original
-                self.generator = primary
+                guard let primary = self.alternateGenerator ?? self.originalGenerator else { break }
+                self.activeGenerator = primary
                 var frame = try? await primary.image(at:time).image
                 if frame == nil && !Task.isCancelled {
-                    if !lookedUpAlternate {
-                        lookedUpAlternate = true
+                    if !self.lookedUpAlternate {
+                        self.lookedUpAlternate = true
                         if let url = await alternateSource(),!Task.isCancelled {
-                            alternate = self.makeGenerator(AVURLAsset(url:url))
-                            self.generator = alternate
-                            frame = try? await alternate?.image(at:time).image
+                            self.cachedProgressive = url
+                            let alt = self.makeGenerator(AVURLAsset(url:url))
+                            self.alternateGenerator = alt
+                            self.activeGenerator = alt
+                            frame = try? await alt.image(at:time).image
                         }
-                    } else if primary !== original {
-                        self.generator = original
+                    } else if let original = self.originalGenerator,primary !== original {
+                        self.activeGenerator = original
                         frame = try? await original.image(at:time).image
                     }
                 }
                 guard !Task.isCancelled else { return }
                 if let frame {
-                    if self.cache.count >= 20 { self.cache.removeAll(keepingCapacity:true) }
-                    self.cache[target] = frame
+                    self.store(frame,for:target)
                 }
-                if self.target == target { self.image = frame }
-                else if let frame,self.target.flatMap({ self.cache[$0] }) == nil { self.image = frame }
+                if self.target == target {
+                    if let frame { self.image = frame }
+                } else if let frame,self.target.flatMap({ self.cache[$0] }) == nil {
+                    self.image = frame
+                }
             }
-            if !Task.isCancelled { self.pending = nil; self.generator = nil }
+            if !Task.isCancelled {
+                self.pending = nil
+                self.activeGenerator = nil
+            }
         }
     }
 
-    func stop() {
+    func cancelPending() {
         pending?.cancel()
-        generator?.cancelAllCGImageGeneration()
+        activeGenerator?.cancelAllCGImageGeneration()
         pending = nil
-        generator = nil
+        activeGenerator = nil
         target = nil
         image = nil
+    }
+
+    func stop() {
+        cancelPending()
+        originalGenerator?.cancelAllCGImageGeneration()
+        alternateGenerator?.cancelAllCGImageGeneration()
+        originalGenerator = nil
+        alternateGenerator = nil
+        cachedAsset = nil
+        cachedProgressive = nil
+        lookedUpAlternate = false
+        image = nil
         cache.removeAll()
+        cacheOrder.removeAll()
     }
 
     private func makeGenerator(_ asset:AVAsset) -> AVAssetImageGenerator {
         let generator = AVAssetImageGenerator(asset:asset)
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width:288,height:162)
-        let tolerance = CMTime(seconds:0.5,preferredTimescale:600)
+        generator.maximumSize = CGSize(width:240,height:135)
+        let tolerance = CMTime(seconds:2,preferredTimescale:600)
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
         return generator

@@ -271,13 +271,20 @@ struct CommentsView: View {
     var body: some View {
         NavigationStack {
             CommentsPanelContent(clip:clip,source:source,initial:initial,focusID:focusID,
-                                 inline:false,posting:$posting,onTimestampSeek:{ dismiss() })
+                                 inline:false,translucent:true,posting:$posting,onTimestampSeek:{ dismiss() })
                 .navigationTitle("Comments").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() }.disabled(posting) }
+                .toolbarBackground(.hidden,for:.navigationBar)
         }
         .interactiveDismissDisabled(posting)
         .presentationDetents([.medium,.large])
         .presentationBackgroundInteraction(.enabled(upThrough:.medium))
+        .presentationBackground {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Color(.systemBackground).opacity(0.24)
+            }
+        }
     }
 }
 
@@ -328,6 +335,7 @@ private struct CommentsPanelContent: View {
     var initial:DiscussionStart?
     var focusID:String?
     var inline:Bool
+    var translucent:Bool = false
     @Binding var posting:Bool
     var onTimestampSeek:(() -> Void)? = nil
     var onCountChange:((Int) -> Void)? = nil
@@ -385,7 +393,8 @@ private struct CommentsPanelContent: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .oledCanvas()
+            .scrollContentBackground(translucent ? .hidden : .automatic)
+            .modifier(CommentsCanvasModifier(translucent:translucent))
             .onChange(of:state.rows.count) { _,count in
                 onCountChange?(count)
                 if !scrolledToFocus,count > 0,sort == .relevance,let focusID {
@@ -408,7 +417,7 @@ private struct CommentsPanelContent: View {
                     }
                     .padding(.horizontal,16)
                     .padding(.vertical,10)
-                    .background(.bar)
+                    .modifier(CommentsChromeBackground(translucent:translucent))
                     .overlay(alignment:.top) { Divider() }
                 }
             }
@@ -548,7 +557,7 @@ private struct CommentsPanelContent: View {
         .disabled(posting)
         .padding(.horizontal,12)
         .padding(.vertical,10)
-        .background(.bar)
+        .modifier(CommentsChromeBackground(translucent:translucent))
         .overlay(alignment:.top) { Divider() }
     }
 
@@ -616,6 +625,28 @@ private struct CommentsPanelContent: View {
         started = true
         page = start.page
         usePublic = start.usePublic
+    }
+}
+
+private struct CommentsCanvasModifier: ViewModifier {
+    let translucent:Bool
+    func body(content:Content) -> some View {
+        if translucent {
+            content.background(.clear)
+        } else {
+            content.oledCanvas()
+        }
+    }
+}
+
+private struct CommentsChromeBackground: ViewModifier {
+    let translucent:Bool
+    func body(content:Content) -> some View {
+        if translucent {
+            content.background(.ultraThinMaterial)
+        } else {
+            content.background(.bar)
+        }
     }
 }
 

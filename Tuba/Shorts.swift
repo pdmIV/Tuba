@@ -38,7 +38,6 @@ struct ShortsPlayer: View {
     @State private var retry = false
     @State private var index: Int
     @State private var discussion: Clip?
-    @State private var transcriptClip: Clip?
     @State private var webClip: Clip?
     @State private var channelClip: Clip?
     @State private var started = false
@@ -48,13 +47,16 @@ struct ShortsPlayer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static var topSafeArea:CGFloat {
+    private static var keyWindowInsets:UIEdgeInsets {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .first(where:\.isKeyWindow)?
-            .safeAreaInsets.top ?? 0
+            .safeAreaInsets ?? .zero
     }
+
+    private static var topSafeArea:CGFloat { keyWindowInsets.top }
+    private static var bottomSafeArea:CGFloat { keyWindowInsets.bottom }
 
     init(session:ShortSession,openGallery:@escaping () -> Void) {
         self.session = session
@@ -102,10 +104,10 @@ struct ShortsPlayer: View {
                         Button("Web player") { p.pause(); webClip = clip }
                     }.padding(32).buttonStyle(.glass)
                 }
-                VStack(spacing:5) {
+                VStack(spacing:4) {
                     Spacer(minLength:0)
                     HStack(alignment:.bottom,spacing:10) {
-                        VStack(alignment:.leading,spacing:7) {
+                        VStack(alignment:.leading,spacing:6) {
                             let current = p.current?.id == clip.id ? (p.current ?? clip) : clip
                             let channels = current.channels
                             if channels.count > 1 {
@@ -146,7 +148,7 @@ struct ShortsPlayer: View {
                                 .accessibilityIdentifier("short-title")
                         }.shadow(radius:4)
                         Spacer(minLength:0)
-                        VStack(spacing:2) {
+                        VStack(spacing:0) {
                             RatingButton(clip:clip) { liked in
                                 Label(liked ? "Unlike" : "Like",systemImage:liked ? "hand.thumbsup.fill" : "hand.thumbsup")
                             }.id(clip.id)
@@ -158,55 +160,61 @@ struct ShortsPlayer: View {
                                    systemImage:isLive ? "bubble.left.and.text.bubble.right" : "bubble.left") { discussion = clip }
                             SaveButton(clip:clip)
                             ShareLink(item:clip.link)
-                            if Clip.valid(clip.id) && library.transcriptInsights.provider != .off {
-                                Button("Transcript insights",systemImage:"text.bubble") { transcriptClip = clip }
-                            }
                         }.labelStyle(.iconOnly).buttonStyle(ShortActionStyle())
-                    }.padding(.leading,14).padding(.trailing,6)
+                    }.padding(.leading,14).padding(.trailing,4)
                     if index == clips.count-1 && retry {
                         Button("Try loading more") { Task { await loadMore() } }.buttonStyle(.glass)
                     }
                     ShortProgress().padding(.horizontal,14)
-                    HStack {
+                    HStack(spacing:10) {
                         Button { dismiss() } label: {
                             Label("Home",systemImage:"house.fill").font(.subheadline.weight(.semibold))
-                                .frame(minWidth:78,minHeight:30)
+                                .frame(minWidth:76,minHeight:26)
                         }.accessibilityIdentifier("shorts-home")
                         Button(immersive ? "Fit video" : "Fill screen",
                                systemImage:immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                             immersive.toggle()
-                        }.labelStyle(.iconOnly).frame(minWidth:44,minHeight:44)
+                        }.labelStyle(.iconOnly).frame(minWidth:36,minHeight:36)
                     }.buttonStyle(.glass)
                 }
+                .padding(.bottom,immersive ? max(10,Self.bottomSafeArea - 16) : 4)
+                .ignoresSafeArea(edges:immersive ? .bottom : [])
             }
         }
-        .overlay(alignment:.topLeading) {
-            Button {
-                openGallery()
-                dismiss()
-            } label: {
-                Image(systemName:"chevron.left").font(.caption.weight(.semibold))
-                    .padding(7).background(.black.opacity(0.38),in:Circle())
-                    .frame(width:44,height:44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Shorts gallery")
-        }
-        .overlay(alignment:.topTrailing) {
-            if immersive {
-                let topInset = Self.topSafeArea
-                let topPadding:CGFloat = topInset >= 54 ? 18 : (topInset >= 44 ? 11 : max(6,topInset + 4))
-                let trailingPadding:CGFloat = topInset >= 44 ? 22 : 12
-                TimelineView(.everyMinute) { tick in
-                    Text(tick.date,format:.dateTime.hour().minute())
-                        .font(.system(size:13,weight:.semibold)).monospacedDigit()
-                        .padding(.horizontal,8).padding(.vertical,3)
-                        .background(.black.opacity(0.45),in:Capsule())
-                        .accessibilityIdentifier("shorts-clock")
+        .overlay(alignment:.top) {
+            let topInset = Self.topSafeArea
+            let topPadding:CGFloat = topInset >= 54 ? 18 : (topInset >= 44 ? 11 : max(6,topInset + 4))
+            let sidePadding:CGFloat = topInset >= 44 ? 22 : 12
+            HStack(alignment:.center) {
+                Button {
+                    openGallery()
+                    dismiss()
+                } label: {
+                    Image(systemName:"chevron.left")
+                        .font(.system(size:16,weight:.semibold))
+                        .frame(width:34,height:34)
+                        .background(.black.opacity(0.45),in:Circle())
+                        .frame(width:44,height:44)
+                        .contentShape(Rectangle())
                 }
-                .padding(.top,topPadding)
-                .padding(.trailing,trailingPadding)
-                .ignoresSafeArea(edges:.top)
-                .allowsHitTesting(false)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Shorts gallery")
+                Spacer(minLength:0)
+                if immersive {
+                    TimelineView(.everyMinute) { tick in
+                        Text(tick.date,format:.dateTime.hour().minute())
+                            .font(.system(size:13,weight:.semibold)).monospacedDigit()
+                            .padding(.horizontal,8).padding(.vertical,3)
+                            .background(.black.opacity(0.45),in:Capsule())
+                            .accessibilityIdentifier("shorts-clock")
+                    }
+                    .allowsHitTesting(false)
+                }
             }
+            .padding(.leading,immersive ? max(0,sidePadding - 5) : 6)
+            .padding(.trailing,sidePadding)
+            .padding(.top,immersive ? max(0,topPadding - 11) : 0)
+            .ignoresSafeArea(edges:immersive ? .top : [])
         }
         .foregroundStyle(.white).preferredColorScheme(.dark).statusBarHidden(immersive)
         .onAppear {
@@ -232,13 +240,6 @@ struct ShortsPlayer: View {
             } else {
                 CommentsView(clip:item,source:p.related)
             }
-        }
-        .sheet(item:$transcriptClip) { item in
-            NavigationStack {
-                List { TranscriptInsightSection(clip:item).tubaRowBackground() }.oledList()
-                    .navigationTitle("Transcript Insights").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("Done") { transcriptClip = nil } }
-            }.presentationDetents([.medium,.large])
         }
         .sheet(item:$channelClip) { owner in
             NavigationStack {
@@ -297,15 +298,38 @@ private struct ShortProgress:View {
     @Environment(Playback.self) private var p
     @AppStorage("progressRGB") private var progressRGB = Palette.red
     var body:some View {
-        ProgressView(value:p.duration > 0 ? min(1,max(0,p.elapsed/p.duration)) : 0)
-            .tint(Palette.color(progressRGB)).opacity(p.duration > 0 ? 1 : 0)
+        let duration = max(0,p.duration)
+        TimelineView(.animation(paused:!p.playing || p.seekTarget != nil || duration <= 0)) { _ in
+            let current:Double = {
+                guard duration > 0 else { return 0 }
+                if let target = p.seekTarget { return min(duration,max(0,target)) }
+                if p.playing,p.player.currentItem?.status == .readyToPlay {
+                    let t = p.player.currentTime().seconds
+                    if t.isFinite { return min(duration,max(0,t)) }
+                }
+                return min(duration,max(0,p.elapsed))
+            }()
+            let fraction = duration > 0 ? CGFloat(current / duration) : 0
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                ZStack(alignment:.leading) {
+                    Capsule().fill(.white.opacity(0.26)).frame(width:width,height:3)
+                    Capsule().fill(Palette.color(progressRGB)).frame(width:width * fraction,height:3)
+                }
+                .frame(maxHeight:.infinity,alignment:.center)
+            }
+        }
+        .frame(height:6)
+        .opacity(duration > 0 ? 1 : 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
 private struct ShortActionStyle:ButtonStyle {
     func makeBody(configuration:Configuration) -> some View {
         configuration.label.font(.system(size:21,weight:.semibold))
-            .frame(width:46,height:44).contentShape(Rectangle())
+            .frame(width:46,height:40).contentShape(Rectangle())
             .foregroundStyle(.white).shadow(color:.black.opacity(0.8),radius:3,y:1)
             .scaleEffect(configuration.isPressed ? 0.89 : 1)
     }

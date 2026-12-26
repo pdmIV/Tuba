@@ -319,7 +319,10 @@ struct Browsing: View {
                 } else if feed == .shorts {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 16) {
                         ForEach(rows) { clip in
-                            Button { p.shortSession = shortSession(rows,initial:clip.id) } label: {
+                            Button {
+                                p.prepareShorts(rows,initial:clip.id)
+                                p.shortSession = shortSession(rows,initial:clip.id)
+                            } label: {
                                 Poster(clip: clip).aspectRatio(9/16, contentMode: .fit)
                                     .overlay { LinearGradient(colors:[.clear,.black.opacity(0.86)], startPoint:.center, endPoint:.bottom) }
                                     .overlay(alignment:.bottomLeading) {
@@ -444,6 +447,7 @@ struct Browsing: View {
         guard autoPlayShorts, !launched, p.shortSession == nil, !p.inShorts,
               let first = visible.first else { return }
         launched = true
+        p.prepareShorts(visible,initial:first.id)
         p.shortSession = shortSession(visible,initial:first.id)
     }
 
@@ -587,7 +591,7 @@ struct Browsing: View {
             window = FeedWindow(page:Page(clips:library.data.home))
             loadedKey = requested
         }
-        if personal { await account.historyRestore?.value }
+        if personal && !(request == .shorts && autoPlayShorts && !more) { await account.historyRestore?.value }
         guard !Task.isCancelled,id == requestID,requested == key else { return }
         let previousRows = visible
         let previousIDs = Set(previousRows.prefix(30).map(\.id))
@@ -752,12 +756,17 @@ struct Browsing: View {
                 let hidden = library.data.hidden
                 let fresh = clips.filter { !known.contains($0.id) && !hidden.contains($0.id) && !watched.seen($0.id) }
                 let dated = notice == nil && !library.privateMode ? await account.dates(fresh,includeRelative:request == .shorts) : fresh
-                batch += request == .shorts ? await Catalog.shared.recentShorts(dated) : dated
+                batch += request == .shorts ? await Catalog.shared.recentShorts(
+                    dated,
+                    maxCheck:!more && autoPlayShorts ? 8 : 16,
+                    timeout:!more && autoPlayShorts ? .seconds(2) : .seconds(3),
+                    targetCount:!more && autoPlayShorts ? 4 : (!more ? 8 : nil)
+                ) : dated
                 if pagingHome {
                     if FlowPagination(cards:batch.count,attempt:attempt,failed:false).step != .retry { break }
                 } else if !more && request == .home && refreshSeed != 0 {
                     if batch.filter({ !previousIDs.contains($0.id) }).count >= 6 { break }
-                } else if request == .shorts ? batch.count >= 8 : !batch.isEmpty { break }
+                } else if request == .shorts ? batch.count >= (!more && autoPlayShorts ? 2 : 8) : !batch.isEmpty { break }
             }
             try Task.checkCancellation()
             let ordered = PersonalFeed.rank(batch,watched:history,hidden:library.data.hidden)
@@ -830,7 +839,14 @@ struct Browsing: View {
         if account.connected && !library.privateMode && notice == nil {
             result.clips = await account.dates(result.clips,includeRelative:request == .shorts)
         }
-        if request == .shorts { result.clips = await Catalog.shared.recentShorts(result.clips) }
+        if request == .shorts {
+            result.clips = await Catalog.shared.recentShorts(
+                result.clips,
+                maxCheck:!more && autoPlayShorts ? 8 : 16,
+                timeout:!more && autoPlayShorts ? .seconds(2) : .seconds(3),
+                targetCount:!more && autoPlayShorts ? 4 : (!more ? 8 : nil)
+            )
+        }
         try Task.checkCancellation()
         let recommendation = await ranked(result.clips,more:more)
         result.clips = recommendation.page.clips

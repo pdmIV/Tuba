@@ -226,8 +226,14 @@ final class Playback {
         observe()
         commands()
     }
+    func prepareShorts(_ clips:[Clip],initial:String) {
+        guard shortsCache.enabled,let index = clips.firstIndex(where:{ $0.id == initial }) else { return }
+        shortsCache.move(clips,at:index)
+        _ = shortsCache.current(clips[index])
+    }
     func play(_ clip: Clip, at offset: Double? = nil, show: Bool = true, retry: Bool = false) {
         if show && clip.short && !expanded && !inShorts {
+            prepareShorts([clip],initial:clip.id)
             shortSession = ShortSession(clips:[clip],initial:clip.id,start:offset ?? 0)
             return
         }

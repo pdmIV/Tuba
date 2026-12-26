@@ -1060,8 +1060,12 @@ struct Catalog: Sendable {
         return page
     }
 
-    func recentShorts(_ clips:[Clip],now:Date = Date()) async -> [Clip] {
-        let missing = Array(clips.filter { $0.short && $0.uploadAge(at:now) == Double(Int.max) }.prefix(16))
+    func recentShorts(_ clips:[Clip],now:Date = Date(),maxCheck:Int = 16,timeout:Duration = .seconds(4),targetCount:Int? = nil) async -> [Clip] {
+        var confirmed = clips.filter { $0.isRecentShort(at:now) }.count
+        if let targetCount, confirmed >= targetCount {
+            return clips.filter { $0.isRecentShort(at:now) }
+        }
+        let missing = Array(clips.filter { $0.short && $0.uploadAge(at:now) == Double(Int.max) }.prefix(maxCheck))
         // Refill individual slots as they finish. One slow watch page should
         // neither stall a whole batch nor hold up the next swipe indefinitely.
         let dates = await withTaskGroup(of:(String,Date?)?.self,returning:[String:Date].self) { group in
@@ -1069,19 +1073,25 @@ struct Catalog: Sendable {
             var found = [String:Date]()
             var pending = missing.makeIterator()
             group.addTask {
-                try? await Task.sleep(for:.seconds(4))
+                try? await Task.sleep(for:timeout)
                 return nil
             }
-            for _ in 0..<4 {
+            for _ in 0..<6 {
                 guard let clip = pending.next() else { break }
                 group.addTask { (clip.id,try? await page(.related(clip.id)).media?.published) }
             }
             var finished = 0
             for await result in group {
                 guard let (id,date) = result,!Task.isCancelled else { break }
-                found[id] = date
+                if let date {
+                    found[id] = date
+                    if (-86400...31 * 86400).contains(now.timeIntervalSince(date)) {
+                        confirmed += 1
+                    }
+                }
                 finished += 1
                 if finished == missing.count { break }
+                if let targetCount, confirmed >= targetCount { break }
                 if let clip = pending.next() {
                     group.addTask { (clip.id,try? await page(.related(clip.id)).media?.published) }
                 }
