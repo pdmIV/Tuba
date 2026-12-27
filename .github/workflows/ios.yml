@@ -158,3 +158,116 @@ jobs:
             build/*.log
             build/*.xcresult
           retention-days: 1
+
+  publish:
+    name: Publish nightly source
+    needs: [build, unit-tests]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: publish-nightly
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Download built IPA artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-artifact
+          gh run download "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "Tuba-iOS-${GITHUB_RUN_NUMBER}" \
+            --dir dist-artifact
+          ls -lh dist-artifact
+      - name: Generate apps.json and update nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: nightly
+          KEEP: "3"
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ipas=(dist-artifact/*.ipa)
+          if [[ "${#ipas[@]}" -ne 1 ]]; then
+            echo "Expected exactly 1 .ipa in dist-artifact, found ${#ipas[@]}" >&2
+            exit 1
+          fi
+          ipa="${ipas[0]}"
+          ipa_name="$(basename "$ipa")"
+          sha_file="dist-artifact/SHA256.txt"
+          commit_msg="$(git log -1 --pretty=%B)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          release_exists=false
+          existing_args=()
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release_exists=true
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "apps.json"; then
+              gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "apps.json" --output existing-apps.json --clobber
+              existing_args=(--existing existing-apps.json)
+            fi
+          fi
+
+          python3 scripts/generate_source.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG" \
+            --ipa "$ipa" \
+            --sha256-file "$sha_file" \
+            "${existing_args[@]}" \
+            --output apps.json \
+            --keep-assets-out keep-assets.txt \
+            --should-upload-out should-upload.txt \
+            --run-number "$GITHUB_RUN_NUMBER" \
+            --sha "$GITHUB_SHA" \
+            --commit-message="$commit_msg" \
+            --run-url "$run_url" \
+            --keep "$KEEP"
+
+          if [[ "$(cat should-upload.txt)" != "true" ]]; then
+            echo "Build #${GITHUB_RUN_NUMBER} is older than the ${KEEP} published nightly builds; skipping release update."
+            exit 0
+          fi
+
+          latest_asset="$(head -n 1 keep-assets.txt)"
+          {
+            echo "Rolling unsigned nightly builds of Tuba from \`main\`, gated on **Build device IPA** and **Unit tests** passing."
+            echo ""
+            echo "Add this source URL in LiveContainer (or LC-Source-Browser):"
+            echo "\`https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/apps.json\`"
+            echo ""
+            echo "Latest build: \`${latest_asset}\` (run #${GITHUB_RUN_NUMBER})"
+          } > release-notes.txt
+
+          if [[ "$release_exists" == "false" ]]; then
+            gh release create "$TAG" "$ipa" "$sha_file" apps.json \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "Tuba Nightly" \
+              --notes-file release-notes.txt
+          else
+            # Upload IPA before apps.json so clients never see a dangling downloadURL.
+            gh release upload "$TAG" "$ipa" --repo "$GITHUB_REPOSITORY" --clobber
+            if [[ "$latest_asset" == "$ipa_name" ]]; then
+              gh release upload "$TAG" "$sha_file" --repo "$GITHUB_REPOSITORY" --clobber
+            fi
+            gh release upload "$TAG" apps.json --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Tuba Nightly" --notes-file release-notes.txt
+
+            if [[ -s keep-assets.txt ]]; then
+              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > release-assets.txt
+              while IFS= read -r asset; do
+                if [[ "$asset" == *.ipa ]] && ! grep -Fxq -- "$asset" keep-assets.txt; then
+                  gh release delete-asset "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --yes
+                  echo "Pruned old asset: $asset"
+                fi
+              done < release-assets.txt
+            fi
+          fi
