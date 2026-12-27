@@ -2,6 +2,8 @@
 
 ![Tuba — YouTube you control](docs/tuba-banner.png)
 
+[![License GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
+
 **[Documentation](https://peter-mora-iv.gitbook.io/tuba/)**
 
 A SwiftUI video client for iOS 26 and later. The player runs signed out. Tuba keeps its library on the device and uses one native player across the watch screen and mini-player.
@@ -157,6 +159,18 @@ The official [YouTube API policies](https://developers.google.com/youtube/terms/
 The app connects directly to YouTube and its media hosts using an unofficial integration. The [YouTubeKit dependency](https://github.com/alexeichhorn/YouTubeKit) is pinned and configured for local operation. There is no Tuba server, analytics SDK or shared API key. The Apple test stream contacts Apple. Optional Spotify sync connects directly to Spotify using your own Client ID and keeps tokens in the device-only Keychain. On-device recommendation signals (including Home quality, lane satisfaction and session mood) stay local and clear with history. When enabled, SponsorBlock sends the first four hexadecimal characters of a video ID hash to sponsor.ajay.app. Pausing history also turns off SponsorBlock lookups. Exports contain local viewing history, saved videos and searches.
 
 YouTube [says that blocking ads violates its terms](https://support.google.com/youtube/answer/14129599?hl=en) and can restrict playback. The in-app web player opens the mobile YouTube site using temporary WebKit storage. Public feeds, stream availability and format support can change independently of the app. Tuba cannot guarantee ad-free playback or feature parity with the first-party app.
+
+## License
+
+Copyright (c) 2026 Peter D. Mora IV and Tuba contributors.
+
+Tuba is free software. You may redistribute and modify it under the [GNU General Public License version 3 only](LICENSE) (`GPL-3.0-only`). Tuba comes without warranty. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the Flow Android Client, YouTubeKit and Snowball credits and license terms. The app includes offline license texts under **Settings → Diagnostics → Open source licenses**.
+
+### Source for a build
+
+Use the link for your IPA filename in the [nightly release](https://github.com/pdmIV/Tuba/releases/tag/nightly) or the corresponding stable release. The rolling nightly tag can point to a different build. Each new IPA artifact includes `SOURCE.md` with the full commit, source archive, build instructions and pinned dependency. CI builds also link to their revision in Settings.
+
+Push a `v*` tag to start a stable build. Once the device build and unit tests pass, CI prepares a draft release. Review the draft and publish it manually. When distributing an IPA separately, include its `SOURCE.md` and keep the matching source available to recipients.
 
 ## Build and test
 

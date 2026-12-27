@@ -175,6 +175,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          # Resolve the abbreviated commit IDs in older nightly entries.
+          fetch-depth: 0
       - name: Download built IPA artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -221,6 +223,7 @@ jobs:
             --ipa "$ipa" \
             --sha256-file "$sha_file" \
             "${existing_args[@]}" \
+            --source-links-out source-links.md \
             --output apps.json \
             --keep-assets-out keep-assets.txt \
             --should-upload-out should-upload.txt \
@@ -242,7 +245,11 @@ jobs:
             echo "Add this source URL in LiveContainer (or LC-Source-Browser):"
             echo "\`https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/apps.json\`"
             echo ""
-            echo "Latest build: \`${latest_asset}\` (run #${GITHUB_RUN_NUMBER})"
+            echo "Latest build: \`${latest_asset}\`"
+            echo ""
+            echo "## Corresponding source"
+            echo ""
+            cat source-links.md
           } > release-notes.txt
 
           if [[ "$release_exists" == "false" ]]; then
@@ -271,3 +278,28 @@ jobs:
               done < release-assets.txt
             fi
           fi
+
+  stable-draft:
+    name: Prepare stable release with matching source
+    needs: [build, unit-tests]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Attach the validated build and its source links to a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "Tuba-iOS-${GITHUB_RUN_NUMBER}" --dir dist
+          cd dist
+          sha256sum --check SHA256.txt
+          test -s SOURCE.md
+          # Never overwrite an existing release or publish without review.
+          gh release create "$GITHUB_REF_NAME" ./*.ipa SHA256.txt SOURCE.md \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Tuba $GITHUB_REF_NAME" --notes-file SOURCE.md

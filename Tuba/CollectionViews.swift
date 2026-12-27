@@ -418,14 +418,7 @@ struct Preferences: View {
                             dismiss()
                             Task { try? await Task.sleep(for:.milliseconds(450)); player.play(.sample) }
                         }
-                        NavigationLink("Open source licenses") {
-                            ScrollView {
-                                if let url = Bundle.main.url(forResource:"YouTubeKit-License",withExtension:"txt"),
-                                   let notice = try? String(contentsOf:url,encoding:.utf8) {
-                                    Text(notice).font(.footnote).padding()
-                                }
-                            }.navigationTitle("YouTubeKit")
-                        }
+                        NavigationLink("Open source licenses") { LicensesView() }
                         LabeledContent("Tuba",value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                         LabeledContent("Developer",value:"Peter D. Mora IV")
                         Link("GitHub repository",destination:URL(string:"https://github.com/pdmIV/Tuba")!)

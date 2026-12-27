@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import plistlib
 import re
+import subprocess
 import sys
 from urllib.parse import quote
 import zipfile
@@ -113,6 +114,36 @@ def asset_name_from_url(url: str) -> str:
     return url.rsplit("/", 1)[-1].split("?", 1)[0]
 
 
+def source_links(repo: str, sha: str, asset: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("A full source commit is required")
+    root = f"https://github.com/{repo}"
+    return (
+        f"- `{asset}` · [Source at `{sha}`]({root}/tree/{sha}) "
+        f"· [Download ZIP]({root}/archive/{sha}.zip)"
+    )
+
+
+def add_revision(repo: str, version: dict) -> None:
+    # Older feed entries included only a short commit in the first line.
+    description = version.get("localizedDescription", "")
+    sha = version.get("sourceRevision")
+    if not sha:
+        match = re.match(r"^Nightly build #\d+ \(([a-f0-9]{7,40})\)", description)
+        if not match:
+            raise ValueError("Missing source revision for retained nightly")
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "--verify", match[1] + "^{commit}"], text=True
+        ).strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("Invalid source revision in nightly feed")
+    version["sourceRevision"] = sha
+    url = f"https://github.com/{repo}/tree/{sha}"
+    version["sourceURL"] = url
+    if url not in description:
+        version["localizedDescription"] = f"{description}\n\nSource code: {url}"
+
+
 def format_release_notes(
     run_number: str,
     sha: str,
@@ -166,6 +197,7 @@ def build_source(
             run_url=run_url,
         ),
         "downloadURL": download_url,
+        "sourceRevision": sha,
         "size": ipa_path.stat().st_size,
         "sha256": sha256_hex,
     }
@@ -196,6 +228,8 @@ def build_source(
     merged.append(new_version)
     merged.sort(key=version_sort_key, reverse=True)
     kept_versions = merged[:keep]
+    for entry in kept_versions:
+        add_revision(repo, entry)
 
     should_upload_ipa = any(
         (
@@ -269,7 +303,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional file receiving 'true' or 'false' for whether to upload this IPA",
     )
     parser.add_argument("--run-number", required=True)
-    parser.add_argument("--sha", default="")
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--source-links-out", type=Path)
     parser.add_argument("--commit-message", default="")
     parser.add_argument("--run-url", default="")
     parser.add_argument("--keep", type=int, default=3)
@@ -317,6 +352,13 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(source, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
+    if args.source_links_out:
+        versions = source["apps"][0]["versions"]
+        rows = [
+            source_links(args.repo, v["sourceRevision"], asset_name_from_url(v["downloadURL"]))
+            for v in versions
+        ]
+        args.source_links_out.write_text("\n".join(rows) + "\n", encoding="utf-8")
     if args.keep_assets_out:
         args.keep_assets_out.write_text(
             "\n".join(kept_assets) + ("\n" if kept_assets else ""),
