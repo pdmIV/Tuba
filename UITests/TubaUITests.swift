@@ -419,8 +419,16 @@ final class TubaUITests: XCTestCase {
         settings.tap()
         XCTAssertTrue(toggle.waitForExistence(timeout:6))
         app.buttons["Colors"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Reset colors"].firstMatch.waitForExistence(timeout:5))
-        app.navigationBars.buttons.firstMatch.tap()
+        let colors = app.navigationBars["Colors"]
+        XCTAssertTrue(colors.waitForExistence(timeout:5))
+        let reset = app.buttons["reset-all-colors"].firstMatch
+        for _ in 0..<4 {
+            if reset.exists && reset.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(reset.wait(for:\.isHittable,toEqual:true,timeout:5),
+                      "Reset all colors should be reachable in the Colors form")
+        colors.buttons.firstMatch.tap()
         let account = app.buttons["youtube-account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout:6))
         account.tap()

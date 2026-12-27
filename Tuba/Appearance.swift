@@ -292,6 +292,7 @@ struct ColorSettings: View {
                         surface = Palette.unset
                         chatOverlay = Palette.unset
                     }
+                    .accessibilityIdentifier("reset-all-colors")
                 }
             }.tubaRowBackground()
         }
