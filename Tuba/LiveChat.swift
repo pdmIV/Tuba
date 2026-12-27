@@ -1291,18 +1291,22 @@ struct LiveChatView: View {
     let clip:Clip
     let source:Page
     private let sharedFeed:LiveChatFeed?
+    private let detents:Set<PresentationDetent>
     @State private var ownedFeed = LiveChatFeed()
     @State private var consumerID = UUID()
 
-    init(clip:Clip,source:Page,feed:LiveChatFeed? = nil) {
+    init(clip:Clip,source:Page,feed:LiveChatFeed? = nil,detents:Set<PresentationDetent> = [.medium,.large]) {
         self.clip = clip
         self.source = source
         sharedFeed = feed
+        self.detents = detents
     }
 
     private var feed:LiveChatFeed { sharedFeed ?? ownedFeed }
 
     var body:some View {
+        let singleDetent = detents.count == 1
+        let interactionDetent:PresentationDetent = singleDetent ? (detents.first ?? .medium) : .medium
         NavigationStack {
             LiveChatPanelContent(clip:clip,source:source,feed:feed)
                 .navigationTitle("Live chat")
@@ -1332,8 +1336,10 @@ struct LiveChatView: View {
         .onDisappear {
             feed.setActive(false,consumer:consumerID,clip:clip,source:source)
         }
-        .presentationDetents([.medium,.large])
-        .presentationBackgroundInteraction(.enabled(upThrough:.medium))
+        .presentationDetents(detents)
+        .presentationBackgroundInteraction(.enabled(upThrough:interactionDetent))
+        .presentationContentInteraction(singleDetent ? .scrolls : .automatic)
+        .presentationDragIndicator(singleDetent ? .visible : .automatic)
     }
 }
 

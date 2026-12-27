@@ -265,10 +265,13 @@ struct CommentsView: View {
     let source:Page
     var initial:DiscussionStart?
     var focusID:String?
+    var detents:Set<PresentationDetent> = [.medium,.large]
     @Environment(\.dismiss) private var dismiss
     @State private var posting = false
 
     var body: some View {
+        let singleDetent = detents.count == 1
+        let interactionDetent:PresentationDetent = singleDetent ? (detents.first ?? .medium) : .medium
         NavigationStack {
             CommentsPanelContent(clip:clip,source:source,initial:initial,focusID:focusID,
                                  inline:false,translucent:true,posting:$posting,onTimestampSeek:{ dismiss() })
@@ -277,8 +280,10 @@ struct CommentsView: View {
                 .toolbarBackground(.hidden,for:.navigationBar)
         }
         .interactiveDismissDisabled(posting)
-        .presentationDetents([.medium,.large])
-        .presentationBackgroundInteraction(.enabled(upThrough:.medium))
+        .presentationDetents(detents)
+        .presentationBackgroundInteraction(.enabled(upThrough:interactionDetent))
+        .presentationContentInteraction(singleDetent ? .scrolls : .automatic)
+        .presentationDragIndicator(singleDetent ? .visible : .automatic)
         .presentationBackground {
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
