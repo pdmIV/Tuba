@@ -18,17 +18,19 @@ struct MusicFeed: View {
     @AppStorage("flowDiscovery") private var discovery = false
     @State private var surface = FlowMusic.Surface.quick
     @State private var radioSeed = ""
-    @State private var rotations: [Request:Int] = [:]
-    // Freeze prior impressions so this load cannot demote its own results.
-    @State private var priorShown: [Request:[String:Date]] = [:]
+    private struct Mix {
+        var rotation = 0
+        var priorShown: [String:Date]?
+        var station: FlowMusic.RadioConsensus?
+        var pages: [Clip] = []
+        var displayed: [Clip]?
+        var frozenNow: Date?
+        var continuations: [ResultPage] = []
+        var pageDepth = 0
+        var exhausted = false
+    }
+    @State private var mixes = MusicRequestCache<Mix>()
     @State private var pendingImpressions = Set<String>()
-    @State private var stations: [Request:FlowMusic.RadioConsensus] = [:]
-    @State private var pages: [Request:[Clip]] = [:]
-    @State private var displayed: [Request:[Clip]] = [:]
-    @State private var frozenNow: [Request:Date] = [:]
-    @State private var continuations: [Request:[ResultPage]] = [:]
-    @State private var pageDepth: [Request:Int] = [:]
-    @State private var exhausted: Set<Request> = []
     @State private var loading: Request?
     @State private var loadingMore = false
     @State private var failed: Request?
@@ -43,13 +45,13 @@ struct MusicFeed: View {
     private var personalActive: Bool { discovery && !library.privateMode }
 
     private var request: Request {
-        Request(surface: surface, personal: personalActive, seed: radioSeed, model: model)
+        Request(surface: surface, personal: personalActive, seed: radioSeed, model: model, privateMode: library.privateMode)
     }
 
     private func canLoadMore(_ requested: Request) -> Bool {
-        guard !exhausted.contains(requested), !TubaApp.testing else { return false }
-        let hasCursors = !(continuations[requested] ?? []).isEmpty
-        let canRotate = requested.hasSeeds && (pageDepth[requested] ?? 0) < maxSeedDepth
+        guard mixes[requested]?.exhausted != true, !TubaApp.testing else { return false }
+        let hasCursors = !(mixes[requested]?.continuations ?? []).isEmpty
+        let canRotate = requested.hasSeeds && (mixes[requested]?.pageDepth ?? 0) < maxSeedDepth
         return hasCursors || canRotate
     }
 
@@ -62,7 +64,7 @@ struct MusicFeed: View {
         let hidden = library.data.hidden
         let membersOnly = library.membersOnly
         let ratings = account.ratings
-        let snapshot = displayed[activeRequest]
+        let snapshot = mixes[activeRequest]?.displayed
         let isInitialLoading = snapshot == nil && failed != activeRequest
         let previewLocal: [Clip] = snapshot == nil ? localPreview(current: current, request: activeRequest) : []
         let visibleSource = snapshot ?? previewLocal
@@ -167,7 +169,6 @@ struct MusicFeed: View {
         .onChange(of: library.privateMode) { _, _ in pendingImpressions.removeAll() }
         .task(id: activeRequest) { await refresh(activeRequest) }
         .refreshable {
-            rotations[activeRequest, default: 0] += 1
             await refresh(activeRequest, force: true)
         }
     }
@@ -306,20 +307,28 @@ struct MusicFeed: View {
     }
 
     private func refresh(_ requested: Request, force: Bool = false) async {
-        guard requested == request, force || displayed[requested] == nil else { return }
+        guard !Task.isCancelled, requested == request else { return }
+        mixes.activate(requested, initial: Mix())
+        if force { mixes[requested]?.rotation += 1 }
+        guard force || mixes[requested]?.displayed == nil else { return }
         if TubaApp.testing {
             let fixture = [Clip(id: "fixture-\(requested.surface)", title: "\(requested.surface.rawValue) fixture", category: "Music")]
-            pages[requested] = fixture
-            displayed[requested] = fixture
+            mixes[requested]?.pages = fixture
+            mixes[requested]?.displayed = fixture
             return
         }
-        let rotation = rotations[requested, default: 0]
+        let rotation = mixes[requested]?.rotation ?? 0
         let currentModel = model
         let history = library.privateMode ? [] : library.data.liked + library.data.saved + library.data.history
         let targets = requested.sources(model: currentModel, rotation: rotation)
-        let allowedFilter: (Clip) -> Bool = { clip in
-            !library.membersOnly.contains(clip.id) && !library.data.hidden.contains(clip.id) &&
-                library.data.disliked?.contains(clip.id) != true && account.ratings[clip.id] != .dislike
+        let blocked = library.membersOnly.union(library.excluded).union(library.disliked)
+        let ratings = account.ratings
+        @Sendable func chooseSeeds(_ matches:[Clip]) async -> [Clip] {
+            await Task.detached(priority:.userInitiated) {
+                requested.radioSeeds(model:currentModel, matches:matches, rotation:rotation) {
+                    !blocked.contains($0.id) && ratings[$0.id] != .dislike
+                }
+            }.value
         }
         let id = UUID()
         let loadTime = Date()
@@ -328,20 +337,22 @@ struct MusicFeed: View {
         loading = requested
         loadingMore = false
         failed = nil
-        exhausted.remove(requested)
+        mixes[requested]?.exhausted = false
         defer { if id == requestID { loading = nil } }
 
         // For Radio, start related fetches for already-known local seeds in parallel
         // with search queries so we don't pay two sequential network round-trips.
+        async let search = fetchPages(targets)
         let eagerSeeds: [Clip] = requested.surface == .radio && requested.hasSeeds
-            ? requested.radioSeeds(model: currentModel, matches: [], rotation: rotation, allowed: allowedFilter)
+            ? await chooseSeeds([])
             : []
+        guard !Task.isCancelled, id == requestID, requested == request else { return }
         let eagerRelatedTask: Task<[ResultPage], Never>? = !eagerSeeds.isEmpty
             ? Task { await fetchPages(eagerSeeds.map { Request.Source(feed: .related($0.id)) }) }
             : nil
         defer { eagerRelatedTask?.cancel() }
 
-        var fetched = await fetchPages(targets)
+        var fetched = await search
         guard !Task.isCancelled, id == requestID, requested == request else { return }
         var station = FlowMusic.RadioConsensus()
         let initialClips = musicClips(from: fetched, model: currentModel, station: &station)
@@ -360,13 +371,13 @@ struct MusicFeed: View {
                 now: loadTime
             )
             guard !Task.isCancelled, id == requestID, requested == request else { return }
-            priorShown[requested] = shownSnapshot
-            frozenNow[requested] = loadTime
-            pages[requested] = initialClips
-            displayed[requested] = ordered
-            pageDepth[requested] = 0
-            continuations[requested] = fetched.filter { $0.token != nil }
-            if requested.surface == .radio { stations[requested] = station }
+            mixes[requested]?.priorShown = shownSnapshot
+            mixes[requested]?.frozenNow = loadTime
+            mixes[requested]?.pages = initialClips
+            mixes[requested]?.displayed = ordered
+            mixes[requested]?.pageDepth = 0
+            mixes[requested]?.continuations = fetched.filter { $0.token != nil }
+            if requested.surface == .radio { mixes[requested]?.station = station }
             committedDisplayed = ordered
             committedIDs = Set(ordered.map(\.id))
         }
@@ -379,7 +390,8 @@ struct MusicFeed: View {
                 related = await eagerRelatedTask.value
                 seedsUsed = eagerSeeds
             } else {
-                seedsUsed = requested.radioSeeds(model: currentModel, matches: initialClips, rotation: rotation, allowed: allowedFilter)
+                seedsUsed = await chooseSeeds(initialClips)
+                guard !Task.isCancelled, id == requestID, requested == request else { return }
                 related = seedsUsed.isEmpty ? [] : await fetchPages(seedsUsed.map { Request.Source(feed: .related($0.id)) })
             }
             guard !Task.isCancelled, id == requestID, requested == request else { return }
@@ -405,9 +417,9 @@ struct MusicFeed: View {
                         now: loadTime
                     )
                     guard !Task.isCancelled, id == requestID, requested == request else { return }
-                    priorShown[requested] = shownSnapshot
-                    frozenNow[requested] = loadTime
-                    displayed[requested] = ordered
+                    mixes[requested]?.priorShown = shownSnapshot
+                    mixes[requested]?.frozenNow = loadTime
+                    mixes[requested]?.displayed = ordered
                 } else if !newNeighbors.isEmpty {
                     // Append newly arrived related tracks without reordering already-visible rows.
                     let appended = await rankSnapshot(
@@ -421,12 +433,12 @@ struct MusicFeed: View {
                         excludingIDs: committedIDs
                     )
                     guard !Task.isCancelled, id == requestID, requested == request else { return }
-                    displayed[requested] = committedDisplayed + appended
+                    mixes[requested]?.displayed = committedDisplayed + appended
                 }
-                pages[requested] = combinedClips
-                pageDepth[requested] = 0
-                continuations[requested] = fetched.filter { $0.token != nil }
-                stations[requested] = station
+                mixes[requested]?.pages = combinedClips
+                mixes[requested]?.pageDepth = 0
+                mixes[requested]?.continuations = fetched.filter { $0.token != nil }
+                mixes[requested]?.station = station
             }
         }
 
@@ -436,22 +448,22 @@ struct MusicFeed: View {
     }
 
     private func loadMore(for requested: Request) async {
-        guard !loadingMore, loading == nil, requested == request, !exhausted.contains(requested), !TubaApp.testing else { return }
+        guard !loadingMore, loading == nil, requested == request, mixes[requested]?.exhausted != true, !TubaApp.testing else { return }
         let id = requestID
         loadingMore = true
         defer { if id == requestID { loadingMore = false } }
 
-        let existing = pages[requested] ?? []
-        let currentDisplayed = displayed[requested] ?? []
+        let existing = mixes[requested]?.pages ?? []
+        let currentDisplayed = mixes[requested]?.displayed ?? []
         var known = Set(existing.map(\.id)).union(currentDisplayed.map(\.id))
         var rawAdded = [Clip]()
         var nextCursors = [ResultPage]()
         let currentModel = model
-        var station = stations[requested] ?? .init()
-        let shownSnapshot = priorShown[requested] ?? (currentModel.shown ?? [:])
-        let loadTime = frozenNow[requested] ?? Date()
+        var station = mixes[requested]?.station ?? .init()
+        let shownSnapshot = mixes[requested]?.priorShown ?? (currentModel.shown ?? [:])
+        let loadTime = mixes[requested]?.frozenNow ?? Date()
 
-        let cursors = continuations[requested] ?? []
+        let cursors = mixes[requested]?.continuations ?? []
         if !cursors.isEmpty {
             let nextPages = await fetchPages(cursors.map(\.source), after: cursors)
             guard !Task.isCancelled, id == requestID, requested == request else { return }
@@ -466,10 +478,10 @@ struct MusicFeed: View {
             }
         }
 
-        var depth = pageDepth[requested] ?? 0
+        var depth = mixes[requested]?.pageDepth ?? 0
         if rawAdded.count < 4, requested.hasSeeds, depth < maxSeedDepth {
             depth += 1
-            let nextFeeds = requested.sources(model: currentModel, rotation: rotations[requested, default: 0], depth: depth)
+            let nextFeeds = requested.sources(model: currentModel, rotation: mixes[requested]?.rotation ?? 0, depth: depth)
             if !nextFeeds.isEmpty {
                 let extraPages = await fetchPages(nextFeeds)
                 guard !Task.isCancelled, id == requestID, requested == request else { return }
@@ -478,11 +490,11 @@ struct MusicFeed: View {
                     known.insert($0.id).inserted
                 }
             }
-            pageDepth[requested] = depth
+            mixes[requested]?.pageDepth = depth
         }
 
-        if requested.surface == .radio { stations[requested] = station }
-        continuations[requested] = nextCursors
+        if requested.surface == .radio { mixes[requested]?.station = station }
+        mixes[requested]?.continuations = nextCursors
         if !rawAdded.isEmpty {
             // Rank only the new batch and append so visible rows never jump or reorder.
             let appended = await rankSnapshot(
@@ -499,14 +511,14 @@ struct MusicFeed: View {
             let existingIDs = Set(currentDisplayed.map(\.id))
             let existingSongs = Set(currentDisplayed.map(\.songFingerprint))
             let uniqueAppended = appended.filter { !existingIDs.contains($0.id) && !existingSongs.contains($0.songFingerprint) }
-            pages[requested] = existing + rawAdded
+            mixes[requested]?.pages = existing + rawAdded
             if !uniqueAppended.isEmpty {
-                displayed[requested] = currentDisplayed + uniqueAppended
+                mixes[requested]?.displayed = currentDisplayed + uniqueAppended
             } else if nextCursors.isEmpty && (!requested.hasSeeds || depth >= maxSeedDepth) {
-                exhausted.insert(requested)
+                mixes[requested]?.exhausted = true
             }
         } else if nextCursors.isEmpty && (!requested.hasSeeds || depth >= maxSeedDepth) {
-            exhausted.insert(requested)
+            mixes[requested]?.exhausted = true
         }
     }
 }

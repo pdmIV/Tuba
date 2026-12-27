@@ -85,4 +85,50 @@ final class MusicRequestTests: XCTestCase {
         XCTAssertEqual(model.mix([solo,shared],surface:.radio,now:now,radio:votes).first,shared)
         XCTAssertEqual(model.mix([solo,shared],surface:.quick,now:now,radio:votes).first,solo)
     }
+
+    func testPrivateModeIsolatesAndClearsCache() {
+        let model = imported()
+        let publicNormal = MusicRequest(surface: .quick, personal: false, seed: "", model: model, privateMode: false)
+        let publicPrivate = MusicRequest(surface: .quick, personal: false, seed: "", model: model, privateMode: true)
+        XCTAssertNotEqual(publicNormal, publicPrivate)
+
+        let personalNormal = MusicRequest(surface: .radio, personal: true, seed: "Tame Impala", model: model, privateMode: false)
+        let personalPrivate = MusicRequest(surface: .radio, personal: true, seed: "Tame Impala", model: model, privateMode: true)
+        XCTAssertFalse(personalPrivate.personal)
+        XCTAssertFalse(personalPrivate.hasSeeds)
+        XCTAssertEqual(personalPrivate.seed, "")
+
+        var cache = MusicRequestCache<String>(capacity: 4)
+        cache.activate(publicNormal, initial: "normal")
+        cache.activate(personalNormal, initial: "personal")
+        XCTAssertEqual(cache[publicNormal], "normal")
+        XCTAssertEqual(cache[personalNormal], "personal")
+
+        cache.activate(publicPrivate, initial: "private")
+        XCTAssertNil(cache[publicNormal])
+        XCTAssertNil(cache[personalNormal])
+        XCTAssertEqual(cache[publicPrivate], "private")
+
+        cache.activate(publicNormal, initial: "reloaded")
+        XCTAssertNil(cache[publicPrivate])
+        XCTAssertEqual(cache[publicNormal], "reloaded")
+    }
+
+    func testMusicRequestCacheBoundsMemoryWithLRU() {
+        let model = imported()
+        let first = MusicRequest(surface: .quick, personal: false, seed: "", model: model)
+        let second = MusicRequest(surface: .radio, personal: false, seed: "", model: model)
+        let third = MusicRequest(surface: .discover, personal: false, seed: "", model: model)
+
+        var cache = MusicRequestCache<Int>(capacity: 2)
+        cache.activate(first, initial: 1)
+        cache.activate(second, initial: 2)
+        cache.activate(first, initial: 99) // Refreshes recency without overwriting value.
+        XCTAssertEqual(cache[first], 1)
+
+        cache.activate(third, initial: 3)
+        XCTAssertEqual(cache[first], 1)
+        XCTAssertNil(cache[second])
+        XCTAssertEqual(cache[third], 3)
+    }
 }

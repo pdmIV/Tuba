@@ -126,7 +126,7 @@ struct InnerTubeHome {
         let context = root["responseContext"] as? ObjectMap
         let web = context?["mainAppWebResponseContext"] as? ObjectMap
         if web?["loggedOut"] as? Bool == true { throw CatalogError.restricted }
-        var page = try FeedParser.parse(data)
+        var page = try FeedParser.parse(root: root)
         switch surface {
         case .home: page.clips.removeAll { $0.short || $0.musicTrack }
         case .shorts, .shortShelves:

@@ -196,7 +196,9 @@ final class YouTubeHomeSession {
             try Task.checkCancellation()
             guard identifier == profile else { throw CancellationError() }
             let browser: HomeBrowser
-            if attempt == 0, token != nil, let reader = readers[surface], reader.id == profile, reader.isReusable {
+            let reused = attempt == 0 && (token != nil || surface == .shorts || surface == .shortShelves)
+                && (readers[surface].map { $0.id == profile && $0.isReusable } ?? false)
+            if reused, let reader = readers[surface] {
                 browser = reader
             } else {
                 readers[surface]?.stop()
@@ -218,7 +220,8 @@ final class YouTubeHomeSession {
                     browser.stop()
                     readers[surface] = nil
                 }
-                guard surface != .shorts, attempt == 0, InnerTubeHome.shouldRetry(error) else { throw error }
+                let canRetry = (surface != .shorts || reused) && attempt == 0 && InnerTubeHome.shouldRetry(error)
+                guard canRetry else { throw error }
                 try await Task.sleep(for: .milliseconds(350))
             }
         }
@@ -475,13 +478,17 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         const auth = await makeAuth(location.origin);
         if (auth) headers['Authorization'] = auth;
         const apiKey = cfg.get('INNERTUBE_API_KEY');
+        const shortsDeadline = Date.now() + 12000;
+        const remainingMs = () => shorts ? (shortsDeadline - Date.now()) : 10000;
         const request = async (route, fields) => {
+            const budget = remainingMs();
+            if (shorts && budget <= 500) throw 'timeout';
             const path = '/youtubei/v1/' + route + '?prettyPrint=false'
                 + (apiKey ? '&key=' + encodeURIComponent(String(apiKey)) : '');
             const response = await fetch(path, {
                 method: 'POST', credentials: 'same-origin', redirect: 'error',
                 headers, body: JSON.stringify({context, ...fields}),
-                signal: AbortSignal.timeout(10000)
+                signal: AbortSignal.timeout(Math.max(1000, Math.min(10000, budget)))
             });
             if (response.status === 401 || response.status === 403) throw 'signed-out';
             if (response.status === 429 || response.status >= 500) throw 'retryable';
@@ -503,25 +510,44 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                         ownerText: details?.author || '', badges: overlay?.badges
                     }});
                 };
-                let sequenceParams = cursor;
-                if (!cursor) {
+                const entryKey = channel || '';
+                const fetchEntry = async () => {
                     const guide = await request('guide', {});
                     const queue = [guide];
-                    let entry;
-                    while (queue.length && !entry) {
+                    while (queue.length) {
                         const node = queue.pop();
                         if (!node || typeof node !== 'object') continue;
                         const reel = node.reelWatchEndpoint;
-                        if (reel && !reel.videoId && reel.params) entry = reel;
-                        else for (const child of Object.values(node)) {
+                        if (reel && !reel.videoId && reel.params) {
+                            const found = {params: reel.params, inputType: reel.inputType || 'REEL_WATCH_INPUT_TYPE_SEEDLESS'};
+                            window.__tubaShortsEntry = {key: entryKey, value: found};
+                            return found;
+                        }
+                        for (const child of Object.values(node)) {
                             if (child && typeof child === 'object') queue.push(child);
                         }
                     }
-                    if (!entry) throw 'unavailable';
-                    const first = await request('reel/reel_item_watch', {
-                        playerRequest: {videoId: ''}, params: entry.params,
-                        inputType: entry.inputType || 'REEL_WATCH_INPUT_TYPE_SEEDLESS'
-                    });
+                    throw 'unavailable';
+                };
+                let sequenceParams = cursor;
+                if (!cursor) {
+                    const cached = window.__tubaShortsEntry?.key === entryKey ? window.__tubaShortsEntry.value : null;
+                    let entry = cached || await fetchEntry();
+                    let first;
+                    try {
+                        first = await request('reel/reel_item_watch', {
+                            playerRequest: {videoId: ''}, params: entry.params,
+                            inputType: entry.inputType
+                        });
+                    } catch (err) {
+                        if (err === 'signed-out' || !cached) throw err;
+                        delete window.__tubaShortsEntry;
+                        entry = await fetchEntry();
+                        first = await request('reel/reel_item_watch', {
+                            playerRequest: {videoId: ''}, params: entry.params,
+                            inputType: entry.inputType
+                        });
+                    }
                     const player = first.playerResponse;
                     if (player?.playabilityStatus?.status === 'OK') {
                         add(player.videoDetails?.videoId, player.videoDetails);
@@ -529,16 +555,22 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                     sequenceParams = first.sequenceContinuation;
                 }
                 if (sequenceParams) {
-                    const sequence = await request('reel/reel_watch_sequence', {sequenceParams});
-                    for (const item of sequence.entries || []) {
-                        const reel = item.command?.reelWatchEndpoint;
-                        if (!reel || item.adSlotRenderer || item.isAd) continue;
-                        add(reel.videoId, reel.unserializedPrefetchData?.videoDetails,
-                            reel.overlay?.reelPlayerOverlayRenderer);
-                    }
-                    const token = sequence.continuationEndpoint?.continuationCommand?.token;
-                    if (typeof token === 'string' && token) {
-                        items.push({continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token}}}});
+                    try {
+                        const sequence = await request('reel/reel_watch_sequence', {sequenceParams});
+                        for (const item of sequence.entries || []) {
+                            const reel = item.command?.reelWatchEndpoint;
+                            if (!reel || item.adSlotRenderer || item.isAd) continue;
+                            add(reel.videoId, reel.unserializedPrefetchData?.videoDetails,
+                                reel.overlay?.reelPlayerOverlayRenderer);
+                        }
+                        const token = sequence.continuationEndpoint?.continuationCommand?.token;
+                        if (typeof token === 'string' && token) {
+                            items.push({continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token}}}});
+                        }
+                    } catch (seqError) {
+                        if (seqError === 'signed-out' || !items.length) throw seqError;
+                        // Keep the eligible initial Short playable and defer the sequence.
+                        items.push({continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token: sequenceParams}}}});
                     }
                 }
                 data = {contents:items};
@@ -546,7 +578,10 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                 data = await request('browse', cursor ? {continuation:cursor} : {browseId:browseId || 'FEwhat_to_watch'});
             }
         } catch (error) {
-            if (error === 'signed-out') return error;
+            if (error === 'signed-out') {
+                delete window.__tubaShortsEntry;
+                return error;
+            }
             return error === 'unavailable' || shorts ? 'unavailable' : 'retryable';
         }
         if (!hasFeed(data)) return 'unavailable';

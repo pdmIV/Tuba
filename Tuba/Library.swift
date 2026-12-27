@@ -160,7 +160,7 @@ final class Library {
             onLibraryChanged?()
         }
         if !privateMode && (oldValue.history != data.history || oldValue.watchedIDs != data.watchedIDs ||
-            oldValue.recent != data.recent) {
+            oldValue.recent != data.recent || oldValue.position != data.position || oldValue.progress != data.progress) {
             onHistoryChanged?()
         }
     } }

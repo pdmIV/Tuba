@@ -925,6 +925,38 @@ actor CloudSyncWorker {
 
 // MARK: - MainActor Coordinator
 
+private actor CloudCacheStore {
+    private var latestGenerations: [String: UInt64] = [:]
+
+    func read(at url: URL) -> CloudLocalCache {
+        Self.readSync(at: url)
+    }
+
+    static func readSync(at url: URL) -> CloudLocalCache {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? CloudJSON.makeDecoder().decode(CloudLocalCache.self, from: data) else {
+            return CloudLocalCache()
+        }
+        return decoded
+    }
+
+    func write(_ cache: CloudLocalCache, accountHash: String, generation: UInt64, to url: URL) {
+        if let latest = latestGenerations[accountHash], generation <= latest { return }
+        latestGenerations[accountHash] = generation
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try CloudJSON.makeEncoder().encode(cache)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            var target = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try target.setResourceValues(values)
+        } catch {
+            // Non-fatal: cache is rebuilt from remote + local on next sync.
+        }
+    }
+}
+
 @MainActor @Observable
 final class CloudSyncCoordinator {
     static let preferenceDebounce: Duration = .seconds(5)
@@ -953,6 +985,8 @@ final class CloudSyncCoordinator {
     @ObservationIgnored private let deviceID: String
     @ObservationIgnored private var loadedCache: CloudLocalCache?
     @ObservationIgnored private var cacheRead: Task<CloudLocalCache,Never>?
+    @ObservationIgnored private let cacheStore = CloudCacheStore()
+    @ObservationIgnored private var cacheWriteGenerations: [String: UInt64] = [:]
 
     // Sync awaits the background read. A synchronous edit (for example a
     // history reset during launch) must also start with the real merge base.
@@ -960,7 +994,7 @@ final class CloudSyncCoordinator {
         get {
             if let loadedCache { return loadedCache }
             guard let hash = activeAccountHash, !ephemeral else { return CloudLocalCache() }
-            let value = Self.readCache(at: cacheFileURL(for:hash))
+            let value = CloudCacheStore.readSync(at: cacheFileURL(for: hash))
             self.cache = value
             return value
         }
@@ -1051,8 +1085,9 @@ final class CloudSyncCoordinator {
         cacheRead?.cancel()
         loadedCache = nil
         if !ephemeral {
-            let url = cacheFileURL(for:nextHash)
-            let read = Task.detached(priority:.utility) { Self.readCache(at:url) }
+            let url = cacheFileURL(for: nextHash)
+            let store = cacheStore
+            let read = Task.detached(priority: .utility) { await store.read(at: url) }
             cacheRead = read
             let epoch = sessionEpoch
             Task { [weak self] in
@@ -1862,27 +1897,14 @@ final class CloudSyncCoordinator {
             .appending(path: "\(hash).json")
     }
 
-    private nonisolated static func readCache(at url: URL) -> CloudLocalCache {
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? CloudJSON.makeDecoder().decode(CloudLocalCache.self, from: data) else {
-            return CloudLocalCache()
-        }
-        return decoded
-    }
-
     private func saveCache(_ cache: CloudLocalCache, for hash: String) {
         guard !ephemeral else { return }
         let url = cacheFileURL(for: hash)
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try CloudJSON.makeEncoder().encode(cache)
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
-            var target = url
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try target.setResourceValues(values)
-        } catch {
-            // Non-fatal: cache is rebuilt from remote + local on next sync.
+        let generation = (cacheWriteGenerations[hash] ?? 0) &+ 1
+        cacheWriteGenerations[hash] = generation
+        let store = cacheStore
+        Task.detached(priority: .utility) {
+            await store.write(cache, accountHash: hash, generation: generation, to: url)
         }
     }
 }

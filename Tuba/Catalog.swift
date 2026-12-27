@@ -461,7 +461,10 @@ enum FeedParser {
     }
 
     static func parse(_ data: Data, showcase:Bool = false) throws -> Page {
-        let root = try JSONSerialization.jsonObject(with: data)
+        try parse(root: JSONSerialization.jsonObject(with: data), showcase: showcase)
+    }
+
+    static func parse(root: Any, showcase:Bool = false) throws -> Page {
         var result = Page()
         if let watch = root as? ObjectMap,let panels = watch["engagementPanels"] {
             let current = watch["currentVideoEndpoint"] as? ObjectMap

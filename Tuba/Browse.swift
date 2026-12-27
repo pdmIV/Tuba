@@ -261,6 +261,7 @@ struct Browsing: View {
     @State private var requestID = UUID()
     @State private var refreshSeed:UInt64 = 0
     @State private var discoveryTask:Task<[(FlowLane,[Clip])],Never>?
+    @State private var shortMetadataTask:Task<Void,Never>?
     private var suggestedTopics:[String] {
         guard flowNeuro,discovery,!library.privateMode,library.flow.enabled else { return [] }
         var seen = Set(ExploreCategory.allCases.map(\.rawValue) + ["Explore"])
@@ -434,11 +435,12 @@ struct Browsing: View {
                 ZStack { Color.black.ignoresSafeArea(); ProgressView().tint(.white) }
             }
         }
-        .onChange(of:key) { _,_ in discoveryTask?.cancel() }
+        .onChange(of:key) { _,_ in discoveryTask?.cancel(); shortMetadataTask?.cancel() }
         .onChange(of:feed) { _,_ in if channelHeader != nil { position.scrollTo(edge:.top) } }
         .modifier(PreviewSelection(rows:rows,visibility:visibility,preview:preview,enabled:allowPreviews && !busy))
         .onDisappear {
             discoveryTask?.cancel()
+            shortMetadataTask?.cancel()
             preview.stop()
         }
         .task(id:key) {
@@ -591,6 +593,7 @@ struct Browsing: View {
         let stage = more ? "next page" : (loadedKey == requested ? "refresh" : "initial")
         #endif
         discoveryTask?.cancel()
+        if !more { shortMetadataTask?.cancel() }
         requestID = id
         message = nil
         busy = true
@@ -610,13 +613,37 @@ struct Browsing: View {
         guard !Task.isCancelled,id == requestID,requested == key else { return }
         let previousRows = visible
         let previousIDs = Set(previousRows.prefix(30).map(\.id))
+        var relatedTask:Task<(clips:[Clip],hits:[String:HomeConsensusHit]),Never>?
+        defer { relatedTask?.cancel() }
+        if request == .home && !more && !library.privateMode && !TubaApp.testing
+            && !(requested.homeMode == .youtube && requested.homeProfile != nil) {
+            let liked = account.connected ? account.likedVideos + library.data.liked : library.data.liked
+            let seeds = HomeGraph.selectSeeds(
+                saved:library.data.saved,
+                liked:liked,
+                history:library.data.history,
+                disliked:library.data.disliked ?? [],
+                hidden:library.data.hidden,
+                limit:3
+            )
+            if !seeds.isEmpty {
+                let refresh = refreshSeed != 0
+                relatedTask = Task {
+                    await HomeGraph.fetchRelated(seeds:seeds) { seedID in
+                        (try? await Catalog.shared.relatedCards(seedID,refresh:refresh)) ?? []
+                    }
+                }
+            }
+        }
         do {
             var result = try await fetch(request,personal:personal,more:more,previousIDs:previousIDs)
             guard !Task.isCancelled,id == requestID,requested == key else { return }
             let preserveOrder = result.youtubeHome && requested.homeMode == .youtube
             if request == .home,!preserveOrder,!library.privateMode,!TubaApp.testing {
-                try await applyHomeQuality(&result.page,more:more,personal:personal)
+                try await applyHomeQuality(&result.page,more:more,personal:personal,prefetchedRelated:relatedTask)
                 guard !Task.isCancelled,id == requestID,requested == key else { return }
+            } else {
+                relatedTask?.cancel()
             }
             // A video may have started playing while the network request was in flight.
             let watched = history
@@ -648,6 +675,9 @@ struct Browsing: View {
             if flowActive,let recommendation = result.recommendation { library.flow.commit(recommendation) }
             if !more { homeImpressions.removeAll() }
             loadedKey = requested
+            if request == .shorts && !more && result.youtubeHome {
+                enrichLinkedShortsIfNeeded(result.page.clips,requested:requested)
+            }
             if !more { onChannelPage?(result.page) }
             #if DEBUG
             if request == .home && !result.page.clips.isEmpty && !library.privateMode {
@@ -712,9 +742,11 @@ struct Browsing: View {
                             result = try await linkedPage(.shortShelves,after:nil)
                         }
                         guard key == requested else { throw CancellationError() }
-                        result.clips = await account.describeShorts(result.clips)
-                        try Task.checkCancellation()
-                        guard key == requested else { throw CancellationError() }
+                        if more {
+                            result.clips = await account.describeShorts(result.clips)
+                            try Task.checkCancellation()
+                            guard key == requested else { throw CancellationError() }
+                        }
                         return FeedWindow(page:result,notice:shelves ? "Showing Shorts from your YouTube Home." : nil,
                                           youtubeHome:true,youtubeShortShelves:shelves)
                     }
@@ -908,25 +940,63 @@ struct Browsing: View {
         return FeedWindow(page:result,channels:remainingShortChannels,notice:notice,recommendation:recommendation)
     }
 
-    private func applyHomeQuality(_ target:inout Page,more:Bool,personal:Bool) async throws {
+    private func enrichLinkedShortsIfNeeded(_ clips:[Clip],requested:FeedKey) {
+        let needsMetadata = clips.contains { $0.channel.isEmpty || $0.title == "YouTube Short" }
+        guard needsMetadata,!TubaApp.testing else { return }
+        shortMetadataTask?.cancel()
+        shortMetadataTask = Task {
+            let enriched = await account.describeShorts(clips)
+            guard !Task.isCancelled,loadedKey == requested,key == requested else { return }
+            var byID = [String:Clip]()
+            for clip in enriched where !clip.channel.isEmpty || clip.title != "YouTube Short" {
+                byID[clip.id] = clip
+            }
+            guard !byID.isEmpty else { return }
+            var updated = window.page.clips
+            var changed = false
+            for index in updated.indices {
+                guard let replacement = byID[updated[index].id],
+                      updated[index].channel.isEmpty || updated[index].title == "YouTube Short" else { continue }
+                updated[index] = replacement
+                changed = true
+            }
+            if changed { window.page.clips = updated }
+        }
+    }
+
+    private func applyHomeQuality(
+        _ target:inout Page,
+        more:Bool,
+        personal:Bool,
+        prefetchedRelated:Task<(clips:[Clip],hits:[String:HomeConsensusHit]),Never>? = nil
+    ) async throws {
         let qualityState = library.homeQuality.state
         var origins = library.flow.laneOrigins
         var consensusHits = [String:HomeConsensusHit]()
         if !more {
-            let liked = account.connected ? account.likedVideos + library.data.liked : library.data.liked
-            let seeds = HomeGraph.selectSeeds(
-                saved:library.data.saved,
-                liked:liked,
-                history:library.data.history,
-                disliked:library.data.disliked ?? [],
-                hidden:library.data.hidden,
-                limit:3
-            )
-            if !seeds.isEmpty {
-                let refresh = refreshSeed != 0
-                let related = await HomeGraph.fetchRelated(seeds:seeds) { seedID in
-                    (try? await Catalog.shared.relatedCards(seedID,refresh:refresh)) ?? []
+            let related:(clips:[Clip],hits:[String:HomeConsensusHit])?
+            if let prefetchedRelated {
+                related = await prefetchedRelated.value
+            } else {
+                let liked = account.connected ? account.likedVideos + library.data.liked : library.data.liked
+                let seeds = HomeGraph.selectSeeds(
+                    saved:library.data.saved,
+                    liked:liked,
+                    history:library.data.history,
+                    disliked:library.data.disliked ?? [],
+                    hidden:library.data.hidden,
+                    limit:3
+                )
+                if !seeds.isEmpty {
+                    let refresh = refreshSeed != 0
+                    related = await HomeGraph.fetchRelated(seeds:seeds) { seedID in
+                        (try? await Catalog.shared.relatedCards(seedID,refresh:refresh)) ?? []
+                    }
+                } else {
+                    related = nil
                 }
+            }
+            if let related {
                 try Task.checkCancellation()
                 consensusHits = related.hits
                 let watched = history, hidden = library.data.hidden.union(library.membersOnly)

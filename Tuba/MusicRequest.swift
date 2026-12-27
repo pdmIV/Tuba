@@ -2,14 +2,17 @@ import Foundation
 
 // Only search inputs belong in the task identity. Recording impressions and
 // learning related artists both update Flow's revision during a successful load.
-struct MusicRequest: Hashable {
+struct MusicRequest: Hashable, Sendable {
+    let privateMode: Bool
     let surface: FlowMusic.Surface
     let personal: Bool
     let seed: String
     let artists: [String]
     let tracks: [FlowMusic.SeedTrack]
 
-    init(surface: FlowMusic.Surface, personal: Bool, seed: String, model: FlowMusic) {
+    init(surface: FlowMusic.Surface, personal: Bool, seed: String, model: FlowMusic, privateMode: Bool = false) {
+        self.privateMode = privateMode
+        let personal = personal && !privateMode
         self.surface = surface
         self.personal = personal
         let names = personal ? model.seedArtistNames(limit: 24) : []
@@ -63,15 +66,17 @@ struct MusicRequest: Hashable {
                 .map(String.init)
                 .joined()
         })
-        let pools = names.map { name in
-            let songs = candidates.filter { $0.matchesMusicArtist(name) }
-                .enumerated()
-                .sorted { a, b in
-                    let left = a.element.musicQualityScore(preferred: preferred, knownArtists: knownArtists)
-                    let right = b.element.musicQualityScore(preferred: preferred, knownArtists: knownArtists)
-                    return left == right ? a.offset < b.offset : left > right
-                }
-                .map(\.element)
+        // One score per matching candidate, even if it matches multiple artists.
+        var groups = Array(repeating: [(clip:Clip, score:Int)](), count:names.count)
+        for clip in candidates {
+            let matched = names.indices.filter { clip.matchesMusicArtist(names[$0]) }
+            guard !matched.isEmpty else { continue }
+            let score = clip.musicQualityScore(preferred:preferred,knownArtists:knownArtists)
+            for index in matched { groups[index].append((clip,score)) }
+        }
+        let pools = groups.map { group in
+            // Swift's stable sort preserves candidate order for ties.
+            let songs = group.sorted { $0.score > $1.score }.map(\.clip)
             let start = rotation % max(1, songs.count)
             return Array(songs.dropFirst(start) + songs.prefix(start))
         }
@@ -147,5 +152,34 @@ struct MusicRequest: Hashable {
             }
         }
         return results
+    }
+}
+
+// All data for one mix is evicted together. Only activation changes recency,
+// so SwiftUI body reads never mutate the cache.
+struct MusicRequestCache<Value> {
+    private var order: [MusicRequest] = []
+    private var entries: [MusicRequest:Value] = [:]
+    private let capacity: Int
+
+    init(capacity:Int = 6) { self.capacity = max(1,capacity) }
+
+    mutating func activate(_ key:MusicRequest, initial:@autoclosure () -> Value) {
+        if order.last?.privateMode != key.privateMode {
+            entries.removeAll()
+            order.removeAll()
+        }
+        order.removeAll { $0 == key }
+        order.append(key)
+        if order.count > capacity { entries.removeValue(forKey:order.removeFirst()) }
+        if entries[key] == nil { entries[key] = initial() }
+    }
+
+    subscript(_ key:MusicRequest) -> Value? {
+        get { entries[key] }
+        set {
+            guard entries[key] != nil else { return }
+            entries[key] = newValue
+        }
     }
 }

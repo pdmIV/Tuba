@@ -773,4 +773,30 @@ final class CloudSyncTests: XCTestCase {
         ])
         XCTAssertTrue(bad.containsDisallowedProviderKeys())
     }
+
+    @MainActor
+    func testLibraryPositionAndProgressMarkHistoryDirty() {
+        let library = Library(ephemeral: true)
+        let previousPrivate = library.privateMode
+        defer { library.privateMode = previousPrivate }
+        library.privateMode = false
+        var notifications = 0
+        library.onHistoryChanged = { notifications += 1 }
+
+        var positionOnly = library.data
+        positionOnly.position["vid1"] = 42
+        library.data = positionOnly
+        XCTAssertEqual(notifications, 1)
+
+        var progressOnly = library.data
+        progressOnly.progress["vid1"] = 0.5
+        library.data = progressOnly
+        XCTAssertEqual(notifications, 2)
+
+        library.privateMode = true
+        var privateUpdate = library.data
+        privateUpdate.position["vid1"] = 99
+        library.data = privateUpdate
+        XCTAssertEqual(notifications, 2)
+    }
 }

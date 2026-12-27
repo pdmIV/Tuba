@@ -891,6 +891,8 @@ final class FlowEngine {
     private let defaults:UserDefaults?
     @ObservationIgnored private var persistence:Task<Void,Never>?
     @ObservationIgnored private var work:Task<Void,Never>?
+    @ObservationIgnored private var pendingExposures:[(id:String,lane:FlowLane?,date:Date)] = []
+    @ObservationIgnored private var exposureTask:Task<Void,Never>?
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var origins:[String:FlowLane] = [:]
     func origin(for id:String) -> FlowLane? { origins[id] }
@@ -930,13 +932,20 @@ final class FlowEngine {
     }
     func pause(_ value:Bool) {
         paused = value
-        if value { recentFeedback = nil }
+        if value {
+            recentFeedback = nil
+            exposureTask?.cancel(); exposureTask = nil; pendingExposures.removeAll()
+        }
         if value { epoch += 1; work?.cancel(); work = nil; session = nil; origins = [:] }
     }
-    func drain() async { await work?.value }
+    func drain() async {
+        flushExposures()
+        await work?.value
+    }
 
     // Each operation starts with the previous committed snapshot, including impressions.
     private func enqueue(musicOnly:Bool = false,notifyCloud:Bool = false,_ change:@escaping @Sendable (inout FlowState,inout FlowSession?)->Void) {
+        flushExposures()
         func allowed(_ engine:FlowEngine) -> Bool {
             musicOnly ? !engine.paused && !engine.storageError && engine.defaults != nil : engine.enabled
         }
@@ -1093,18 +1102,42 @@ final class FlowEngine {
         }
     }
     func expose(_ id:String) {
+        guard enabled else { return }
         let now = Date(), lane = origins[id]
         if state.home.impressions[id]?.countsAgain(at:now) == false { return }
-        edit { state in
-            let last = state.home.impressions[id]
-            if last?.countsAgain(at:now) == false { return }
-            if let lane {
-                if state.home.corpus == nil { state.home.corpus = FlowCorpus() }
-                state.home.corpus?.lanes.show(lane)
+        pendingExposures.append((id:id,lane:lane,date:now))
+        if pendingExposures.count >= 16 {
+            flushExposures()
+            return
+        }
+        guard exposureTask == nil else { return }
+        exposureTask = Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(150)) } catch { return }
+            self?.flushExposures()
+        }
+    }
+    private func flushExposures() {
+        exposureTask?.cancel()
+        exposureTask = nil
+        guard !pendingExposures.isEmpty else { return }
+        let batch = pendingExposures
+        pendingExposures.removeAll()
+        enqueue(notifyCloud:true) { state,_ in
+            var changed = false
+            for entry in batch {
+                let last = state.home.impressions[entry.id]
+                if last?.countsAgain(at:entry.date) == false { continue }
+                if let lane = entry.lane {
+                    if state.home.corpus == nil { state.home.corpus = FlowCorpus() }
+                    state.home.corpus?.lanes.show(lane)
+                }
+                state.home.impressions[entry.id] = FlowImpression(date:entry.date,count:(last?.count ?? 0) + 1)
+                changed = true
             }
-            state.home.impressions[id] = FlowImpression(date:now,count:(last?.count ?? 0) + 1)
-            if state.home.impressions.count > 3000 { state.home.impressions = state.home.impressions
-                .sorted { $0.value.date > $1.value.date }.prefix(2500).reduce(into:[:]) { $0[$1.key] = $1.value } }
+            if changed && state.home.impressions.count > 3000 {
+                state.home.impressions = state.home.impressions
+                    .sorted { $0.value.date > $1.value.date }.prefix(2500).reduce(into:[:]) { $0[$1.key] = $1.value }
+            }
         }
     }
     private func persist() {
@@ -1128,6 +1161,7 @@ final class FlowEngine {
     }
     func applyCloudState(_ incoming: FlowState) {
         guard !paused else { return }
+        exposureTask?.cancel(); exposureTask = nil; pendingExposures.removeAll()
         epoch += 1
         work?.cancel(); work = nil
         state = incoming
@@ -1164,6 +1198,7 @@ final class FlowEngine {
     }
     func reset() {
         recentFeedback = nil
+        exposureTask?.cancel(); exposureTask = nil; pendingExposures.removeAll()
         epoch += 1
         work?.cancel(); work = nil; persistence?.cancel()
         state = FlowState(); session = nil; origins = [:]; revision &+= 1
