@@ -510,44 +510,25 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                         ownerText: details?.author || '', badges: overlay?.badges
                     }});
                 };
-                const entryKey = channel || '';
-                const fetchEntry = async () => {
+                let sequenceParams = cursor;
+                if (!cursor) {
                     const guide = await request('guide', {});
                     const queue = [guide];
-                    while (queue.length) {
+                    let entry;
+                    while (queue.length && !entry) {
                         const node = queue.pop();
                         if (!node || typeof node !== 'object') continue;
                         const reel = node.reelWatchEndpoint;
-                        if (reel && !reel.videoId && reel.params) {
-                            const found = {params: reel.params, inputType: reel.inputType || 'REEL_WATCH_INPUT_TYPE_SEEDLESS'};
-                            window.__tubaShortsEntry = {key: entryKey, value: found};
-                            return found;
-                        }
-                        for (const child of Object.values(node)) {
+                        if (reel && !reel.videoId && reel.params) entry = reel;
+                        else for (const child of Object.values(node)) {
                             if (child && typeof child === 'object') queue.push(child);
                         }
                     }
-                    throw 'unavailable';
-                };
-                let sequenceParams = cursor;
-                if (!cursor) {
-                    const cached = window.__tubaShortsEntry?.key === entryKey ? window.__tubaShortsEntry.value : null;
-                    let entry = cached || await fetchEntry();
-                    let first;
-                    try {
-                        first = await request('reel/reel_item_watch', {
-                            playerRequest: {videoId: ''}, params: entry.params,
-                            inputType: entry.inputType
-                        });
-                    } catch (err) {
-                        if (err === 'signed-out' || !cached) throw err;
-                        delete window.__tubaShortsEntry;
-                        entry = await fetchEntry();
-                        first = await request('reel/reel_item_watch', {
-                            playerRequest: {videoId: ''}, params: entry.params,
-                            inputType: entry.inputType
-                        });
-                    }
+                    if (!entry) throw 'unavailable';
+                    const first = await request('reel/reel_item_watch', {
+                        playerRequest: {videoId: ''}, params: entry.params,
+                        inputType: entry.inputType || 'REEL_WATCH_INPUT_TYPE_SEEDLESS'
+                    });
                     const player = first.playerResponse;
                     if (player?.playabilityStatus?.status === 'OK') {
                         add(player.videoDetails?.videoId, player.videoDetails);
@@ -578,10 +559,7 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                 data = await request('browse', cursor ? {continuation:cursor} : {browseId:browseId || 'FEwhat_to_watch'});
             }
         } catch (error) {
-            if (error === 'signed-out') {
-                delete window.__tubaShortsEntry;
-                return error;
-            }
+            if (error === 'signed-out') return error;
             return error === 'unavailable' || shorts ? 'unavailable' : 'retryable';
         }
         if (!hasFeed(data)) return 'unavailable';
