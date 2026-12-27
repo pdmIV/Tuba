@@ -3,6 +3,30 @@ import FoundationModels
 @testable import Tuba
 
 final class TranscriptInsightsTests:XCTestCase {
+    func testAppleSectionsPreserveOrderAndLabelSampling() throws {
+        let text = "Opening. " + String(repeating:"Music 🎵 and 世界. ",count:28) + "Conclusion."
+        let transcript = try XCTUnwrap(VideoTranscript(cues:[.init(tStartMs:0,dDurationMs:6_000,segs:[.init(utf8:text)])]))
+        let full = transcript.appleSections(byteLimit:80)
+        XCTAssertFalse(full.sampled)
+        XCTAssertGreaterThan(full.parts.count,1)
+        XCTAssertEqual(full.parts.joined(),text)
+        XCTAssertTrue(full.parts.allSatisfy { $0.utf8.count <= 80 })
+        let sampled = transcript.appleSections(byteLimit:40,maxSections:3)
+        XCTAssertTrue(sampled.sampled)
+        XCTAssertEqual(sampled.parts.count,3)
+        XCTAssertTrue(sampled.parts[0].hasPrefix("Opening."))
+        XCTAssertTrue(text.hasSuffix(sampled.parts[2]))
+        let unbroken = String(repeating:"🎵",count:21)
+        let unicode = try XCTUnwrap(VideoTranscript(cues:[.init(tStartMs:0,dDurationMs:nil,segs:[.init(utf8:unbroken)])]))
+        XCTAssertEqual(unicode.appleSections(byteLimit:15).parts.joined(),unbroken)
+    }
+
+    func testAppleNotesRejectUnmarkedOrEmptyOutput() throws {
+        XCTAssertEqual(try TranscriptInsights.appleNote(" NOTE: A concise note. "),"A concise note.")
+        XCTAssertThrowsError(try TranscriptInsights.appleNote("I can't help with this."))
+        XCTAssertThrowsError(try TranscriptInsights.appleNote("NOTE:  "))
+    }
+
     func testWatchPanelFallback() async throws {
         let id = "abcdefghijk"
         let html = #"""

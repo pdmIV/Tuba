@@ -317,7 +317,7 @@ struct TranscriptInsightSection: View {
                 Label(saved.sampled ? "Based on excerpts from across the transcript" : "Based on the available transcript",
                       systemImage:"text.alignleft").font(.caption).foregroundStyle(.secondary)
             } else if insights.runningVideo == clip.id {
-                ProgressView("Analyzing with \(insights.provider.rawValue)…")
+                ProgressView(insights.sectionProgress ?? "Analyzing with \(insights.provider.rawValue)…")
             } else {
                 if let message = insights.problem(for:clip.id) {
                     Text(message).font(.footnote).foregroundStyle(.secondary)

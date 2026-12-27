@@ -160,6 +160,9 @@ final class TubaUITests: XCTestCase {
         let title = app.staticTexts["short-title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout:10))
         XCTAssertEqual(title.label,"First Short")
+        let home = app.buttons["shorts-home"].firstMatch
+        XCTAssertLessThan(title.frame.maxY,home.frame.minY)
+        XCTAssertLessThan(title.frame.maxY,app.buttons["Fit video"].frame.minY)
         XCTAssertEqual(app.staticTexts.matching(identifier:"short-title").count,1)
         app.swipeUp()
         let changed = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == 'Second Short'"),object:title)
@@ -168,6 +171,7 @@ final class TubaUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Close Shorts"].exists)
         app.buttons["Fit video"].tap()
         XCTAssertTrue(app.buttons["Fill screen"].exists)
+        XCTAssertLessThan(title.frame.maxY,home.frame.minY)
         app.swipeDown()
         let back = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == 'First Short'"),object:title)
         XCTAssertEqual(XCTWaiter.wait(for:[back],timeout:8),.completed)

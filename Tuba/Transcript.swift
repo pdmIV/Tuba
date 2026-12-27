@@ -228,6 +228,32 @@ struct VideoTranscript: Sendable {
         text = lines.joined(separator:" ")
     }
 
+    // Keep contiguous sections whenever possible, including the conclusion.
+    // For very long recordings, limit on-device work and disclose sampling.
+    func appleSections(byteLimit:Int,maxSections:Int = 16) -> (parts:[String],sampled:Bool) {
+        precondition(byteLimit >= 8 && maxSections >= 2)
+        let bytes = Array(text.utf8)
+        var ranges:[Range<Int>] = []
+        var start = 0
+        while start < bytes.count {
+            var end = min(start + byteLimit,bytes.count)
+            if end < bytes.count {
+                // Prefer a sentence break, then a word break. Preserve every byte.
+                let tail = bytes[(end - byteLimit/5)..<end]
+                if let boundary = tail.lastIndex(where:{ $0 == 46 || $0 == 33 || $0 == 63 })
+                    ?? tail.lastIndex(of:32) {
+                    end = boundary + 1
+                }
+                while bytes[end] & 0xc0 == 0x80 { end -= 1 }
+            }
+            ranges.append(start..<end)
+            start = end
+        }
+        let sampled = ranges.count > maxSections
+        let selected = sampled ? (0..<maxSections).map { ranges[$0 * (ranges.count - 1) / (maxSections - 1)] } : ranges
+        return (selected.map { String(decoding:bytes[$0],as:UTF8.self) },sampled)
+    }
+
     func excerpts(byteLimit:Int) -> (text:String,sampled:Bool) {
         guard text.utf8.count > byteLimit else { return (text,false) }
         guard byteLimit > 0 else { return ("",true) }
@@ -266,7 +292,7 @@ struct TranscriptSummary: Codable, Sendable {
 
 enum TranscriptError: LocalizedError {
     case watchPage, captionHTTP(Int), emptyCaptions, captionFormat, captionNetwork
-    case noCaptions, noSummary, missingKey, invalidKey, keychain, appleUnavailable
+    case noCaptions, noSummary, missingKey, invalidKey, keychain, appleUnavailable, appleNote
     case openAI(Int), invalidEndpoint, compatible(Int)
 
     var errorDescription:String? {
@@ -284,6 +310,7 @@ enum TranscriptError: LocalizedError {
         case .compatible(401),.compatible(403): "The endpoint rejected the request. Check its API key and model access."
         case .compatible(let status): "The configured endpoint returned HTTP \(status). Check the URL and model ID."
         case .keychain: "Tuba couldn’t access your API key in the device Keychain."
+        case .appleNote: "Apple Intelligence declined or couldn’t format part of this summary. No summary was saved."
         case .appleUnavailable: "Apple Intelligence isn’t ready on this device."
         case .openAI(401),.openAI(403): "OpenAI rejected this key or it doesn’t have access to the model."
         case .openAI(429): "OpenAI is rate-limiting the request or the project has run out of API credits."

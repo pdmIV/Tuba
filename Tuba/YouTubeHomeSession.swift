@@ -184,7 +184,7 @@ final class YouTubeHomeSession {
     }
 
     func page(profile: UUID, channel: String?, after token: String?,
-              surface: InnerTubeHome.Surface = .home) async throws -> Page {
+              surface: InnerTubeHome.Surface = .home, firstShortOnly: Bool = false) async throws -> Page {
         guard identifier == profile else { throw CancellationError() }
         let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
         if surface != .home {
@@ -207,7 +207,7 @@ final class YouTubeHomeSession {
                 browser.openHome()
             }
             do {
-                let data = try await browser.homeData(channel: expected, after: token, shorts: surface == .shorts)
+                let data = try await browser.homeData(channel: expected, after: token, shorts: surface == .shorts, firstShortOnly: firstShortOnly)
                 guard identifier == profile, readers[surface] === browser else { throw CancellationError() }
                 return try await Task.detached(priority: .userInitiated) {
                     try InnerTubeHome.parse(data, previous: token, surface: surface)
@@ -535,7 +535,11 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                     }
                     sequenceParams = first.sequenceContinuation;
                 }
-                if (sequenceParams) {
+                // Direct playback can request the continuation as soon as the player opens.
+                // Retain the normal sequence request for galleries and unavailable seeds.
+                if (firstShortOnly && items.length && typeof sequenceParams === 'string' && sequenceParams) {
+                    items.push({continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token: sequenceParams}}}});
+                } else if (sequenceParams) {
                     try {
                         const sequence = await request('reel/reel_watch_sequence', {sequenceParams});
                         for (const item of sequence.entries || []) {
@@ -837,8 +841,8 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         return Data(value.utf8)
     }
 
-    func homeData(channel: String?, after token: String?, shorts: Bool = false) async throws -> Data {
-        try await browseData(channel: channel, after: token, browseID: "", shorts: shorts)
+    func homeData(channel: String?, after token: String?, shorts: Bool = false, firstShortOnly: Bool = false) async throws -> Data {
+        try await browseData(channel: channel, after: token, browseID: "", shorts: shorts, firstShortOnly: firstShortOnly)
     }
 
     func historyData(channel: String?) async throws -> Data {
@@ -860,10 +864,10 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         _ = try await executePageScript(Self.reportWatchScript, arguments: args)
     }
 
-    private func browseData(channel: String?, after token: String?, browseID: String, shorts: Bool = false) async throws -> Data {
+    private func browseData(channel: String?, after token: String?, browseID: String, shorts: Bool = false, firstShortOnly: Bool = false) async throws -> Data {
         let value = try await executePageScript(
             Self.readHome,
-            arguments: ["cursor": token ?? "", "expected": channel ?? "", "browseId": browseID, "shorts": shorts]
+            arguments: ["cursor": token ?? "", "expected": channel ?? "", "browseId": browseID, "shorts": shorts, "firstShortOnly": firstShortOnly]
         )
         return Data(value.utf8)
     }

@@ -2,6 +2,41 @@ import XCTest
 @testable import Tuba
 
 final class CommentsTests: XCTestCase {
+    func testPlaybackPositionParsingAndEnrichment() throws {
+        let data = Data(#"""
+        {"contents":[
+          {"commentRenderer":{"commentId":"old","contentText":"Hi","videoOffsetTimeMsec":"64500"}},
+          {"commentEntityPayload":{"properties":{"commentId":"new","content":"Now","playbackTimeSeconds":90}}},
+          {"commentRenderer":{"commentId":"date","contentText":"Hello","publishedTimeText":"2025-01-20",
+             "timestamp":123,"videoOffsetMs":false,"link":{"videoTimestampSeconds":7}}}
+        ]}
+        """#.utf8)
+        let rows = try FeedParser.parse(data).discussion
+        XCTAssertEqual(rows.count,3)
+        XCTAssertEqual(rows.first { $0.id == "old" }?.playbackSeconds,64.5)
+        XCTAssertEqual(rows.first { $0.id == "new" }?.playbackSeconds,90)
+        XCTAssertNil(rows.first { $0.id == "date" }?.playbackSeconds)
+        XCTAssertNil(CommentPosition.seconds(in:["videoOffsetMs":-1]))
+        XCTAssertNil(CommentPosition.seconds(in:["videoTimestampSeconds":"nan"]))
+        var page = DiscussionPage(rows:[DiscussionItem(id:"new",author:"A",text:"API")])
+        page.enrichMetadata(from:rows)
+        XCTAssertEqual(page.rows.first?.playbackSeconds,90)
+        XCTAssertEqual(page.rows.first?.text,"API")
+    }
+
+    func testFeaturedCommentBalancesTimingRankAndStability() {
+        let top = DiscussionItem(id:"top",author:"A",text:"1:30",likes:100)
+        let rows = (1...90).map { DiscussionItem(id:String($0),author:"B",text:"No time") }
+        let precise = DiscussionItem(id:"precise",author:"C",text:"Now",playbackSeconds:100)
+        let other = DiscussionItem(id:"other",author:"D",text:"1:41",likes:8)
+        let feed = DiscussionStart(discussion:DiscussionPage(rows:[top] + rows + [precise,other]))
+        XCTAssertEqual(feed.featured(at:99,duration:300)?.id,"precise")
+        XCTAssertEqual(feed.featured(at:101,duration:300,keeping:"precise")?.id,"precise")
+        XCTAssertEqual(feed.featured(at:108,duration:300)?.id,"other")
+        XCTAssertEqual(feed.featured(at:99,duration:95)?.id,"top")
+        XCTAssertEqual(feed.featured(at:150,duration:300)?.id,"top")
+    }
+
     func testDiscussionFeedStateDeduplicatesAndAdvancesCursor() {
         var state = DiscussionFeedState()
         let first = DiscussionPage(rows:[
@@ -103,11 +138,12 @@ final class CommentsTests: XCTestCase {
           "id":"c_api","snippet":{
             "authorDisplayName":"Carol",
             "authorChannelId":{"value":"UC3333333333333333333333"},
-            "textOriginal":"Hi there"
+            "textOriginal":"Hi there","videoOffsetTimeMsec":"89200"
           }
         }}}]}
         """#.utf8)
         let parsedAPI = try DiscussionPage.parse(apiJSON,replies:false)
+        XCTAssertEqual(parsedAPI.rows.first?.playbackSeconds,89.2)
         XCTAssertEqual(parsedAPI.rows.first?.authorChannelID,"UC3333333333333333333333")
     }
 }

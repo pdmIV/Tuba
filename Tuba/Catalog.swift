@@ -49,6 +49,11 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     var officialArtist:Bool? = nil
     var verifiedChannel:Bool? = nil
 
+    var shortTitle:String? {
+        let value = title.trimmingCharacters(in:.whitespacesAndNewlines)
+        return value.isEmpty || value.caseInsensitiveCompare("YouTube Short") == .orderedSame ? nil : value
+    }
+
     var channels:[ChannelReference] {
         var list:[ChannelReference] = []
         var seenIDs = Set<String>()
@@ -481,6 +486,7 @@ enum FeedParser {
         var seen = Set<String>()
         var replyTokens = [String:String]()
         var threadIDs = [String]()
+        var commentPositions = [String:Double]()
         var pinnedLabels = [String:String]()
         var heartedToolbarKeys = Set<String>()
         var heartedCommentIDs = Set<String>()
@@ -611,6 +617,8 @@ enum FeedParser {
                 if let thread = d["commentThreadRenderer"] as? ObjectMap {
                     if let id = first("commentId",in:thread["commentViewModel"] ?? thread["comment"]) as? String {
                         threadIDs.append(id)
+                        let model = first("commentViewModel",in:thread["commentViewModel"]) as? ObjectMap
+                        commentPositions[id] = CommentPosition.seconds(in:model ?? [:]) ?? CommentPosition.seconds(in:thread)
                         if let command = first("continuationCommand",in:thread["replies"]) as? ObjectMap,
                            let token = command["token"] as? String { replyTokens[id] = token }
                         let pinnedText = text(first("pinnedText",in:thread))
@@ -645,7 +653,8 @@ enum FeedParser {
                         result.discussion.append(DiscussionItem(id:id,author:text(comment["authorText"]),authorChannelID:authorChannelID,text:body,
                             replies:count(comment["replyCount"]) ?? 0,likes:count(comment["voteCount"]),
                             dislikes:count(comment["dislikeCount"]),published:commentDate(comment["publishedTimeText"]),
-                            imageURL:media,isPinned:pinnedLabel != nil,pinnedLabel:pinnedLabel,isHeartedByCreator:isHearted))
+                            imageURL:media,isPinned:pinnedLabel != nil,pinnedLabel:pinnedLabel,isHeartedByCreator:isHearted,
+                            playbackSeconds:CommentPosition.seconds(in:comment)))
                     }
                     continue
                 }
@@ -669,7 +678,8 @@ enum FeedParser {
                             replies:count(bar?["replyCount"]) ?? 0,
                             likes:count(bar?["likeCountNotliked"] ?? bar?["likeCountNotLiked"] ?? bar?["likeCount"] ?? bar?["likeCountA11y"]),
                             dislikes:count(bar?["dislikeCount"]),published:commentDate(p["publishedTime"]),
-                            imageURL:media,isPinned:pinnedLabel != nil,pinnedLabel:pinnedLabel,isHeartedByCreator:isHearted))
+                            imageURL:media,isPinned:pinnedLabel != nil,pinnedLabel:pinnedLabel,isHeartedByCreator:isHearted,
+                            playbackSeconds:CommentPosition.seconds(in:p) ?? CommentPosition.seconds(in:comment)))
                     }
                     continue
                 }
@@ -814,6 +824,7 @@ enum FeedParser {
         for index in result.discussion.indices {
             let id = result.discussion[index].id
             result.discussion[index].token = replyTokens[id]
+            if let seconds = commentPositions[id] { result.discussion[index].playbackSeconds = seconds }
             if let label = pinnedLabels[id], !result.discussion[index].isPinned {
                 result.discussion[index].isPinned = true
                 result.discussion[index].pinnedLabel = label

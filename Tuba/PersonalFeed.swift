@@ -178,7 +178,7 @@ extension YouTubeAccount {
     // Reel sequence entries often provide only an ID. Fetch titles and
     // creators in a single batch, retaining the sequence order on API failure.
     func describeShorts(_ clips:[Clip]) async -> [Clip] {
-        let missing = clips.filter { $0.channel.isEmpty || $0.title == "YouTube Short" }
+        let missing = clips.filter { $0.channel.isEmpty || $0.shortTitle == nil }
         guard !missing.isEmpty, !Task.isCancelled,
               let data = try? await api("videos",["part":"snippet","id":missing.prefix(50).map(\.id).joined(separator:","),
                     "fields":"items(id,snippet(channelId,channelTitle,title,publishedAt))"]),

@@ -19,6 +19,12 @@ final class InnerTubeHomeTests: XCTestCase {
         XCTAssertEqual(blended.map(\.id),["0","3","2","1"])
     }
 
+    func testMissingShortTitlesAreNotDisplayed() {
+        XCTAssertNil(Clip(id:"a",title:"  Youtube Short ",short:true).shortTitle)
+        XCTAssertNil(Clip(id:"a",title:" ",short:true).shortTitle)
+        XCTAssertEqual(Clip(id:"a",title:"  A real title ",short:true).shortTitle,"A real title")
+    }
+
     func testSignedShortsKeepYouTubeOrderAndSeparateHome() throws {
         let data = Data(#"""
         {"contents":[

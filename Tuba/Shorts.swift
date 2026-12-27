@@ -6,6 +6,7 @@ struct ShortSession: Identifiable {
     let clips: [Clip]
     let initial: String
     var start: Double = 0
+    var metadata:Task<[Clip],Never>?
     var more:(@MainActor () async -> [Clip])? = nil
 }
 
@@ -38,6 +39,8 @@ struct ShortsPlayer: View {
     @State private var retry = false
     @State private var index: Int
     @State private var discussion: Clip?
+    @State private var commentBuffer = DiscussionBuffer()
+    @Environment(YouTubeAccount.self) private var account
     @State private var webClip: Clip?
     @State private var channelClip: Clip?
     @State private var started = false
@@ -48,7 +51,7 @@ struct ShortsPlayer: View {
     @State private var transitionOutgoing: Clip?
     @State private var transitionToken = UUID()
     @State private var pageHeight: CGFloat = 0
-    @State private var bottomChromeHeight: CGFloat = 68
+    @State private var bottomChromeHeight: CGFloat = 76
     @Environment(Playback.self) private var p
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -115,13 +118,11 @@ struct ShortsPlayer: View {
                     .clipped()
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
                 }
-                .ignoresSafeArea(edges: (immersive || commentsOpen) ? .all : [])
                 .overlay(alignment: .bottom) {
                     VStack(spacing: 4) {
                         if index == clips.count - 1 && retry {
                             Button("Try loading more") { Task { await loadMore() } }.buttonStyle(.glass)
                         }
-                        ShortProgress().padding(.horizontal, 14)
                         HStack(spacing: 10) {
                             Button { dismiss() } label: {
                                 Label("Home", systemImage: "house.fill").font(.subheadline.weight(.semibold))
@@ -132,13 +133,15 @@ struct ShortsPlayer: View {
                                 immersive.toggle()
                             }.labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 36)
                         }.buttonStyle(.glass)
+                        .padding(.bottom, max(2, Self.bottomSafeArea - 14))
+                        ShortProgress().padding(.horizontal, Self.bottomSafeArea > 0 ? 36 : 8)
                     }
-                    .padding(.bottom, immersive ? max(10, Self.bottomSafeArea - 16) : 4)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomChromeHeight = $0 }
-                    .ignoresSafeArea(edges: immersive ? .bottom : [])
                     .opacity(commentsOpen ? 0 : 1)
                     .allowsHitTesting(!commentsOpen)
                 }
+                // Measure the fixed controls and reels in the same coordinate space.
+                .ignoresSafeArea(edges: (immersive || commentsOpen) ? .all : .bottom)
             }
         }
         .overlay(alignment:.top) {
@@ -197,6 +200,27 @@ struct ShortsPlayer: View {
             p.shortsCache.move(clips,at:index)
             p.play(clips[index],at:session.start,show:false)
         }
+        .task {
+            // Opening the cover snapshots the gallery before its metadata batch finishes.
+            guard let updates = await session.metadata?.value, !Task.isCancelled else { return }
+            let byID = Dictionary(updates.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
+            for i in clips.indices {
+                guard let update = byID[clips[i].id] else { continue }
+                if clips[i].shortTitle == nil, let title = update.shortTitle {
+                    clips[i].title = title
+                    if p.current?.id == update.id,p.current?.shortTitle == nil { p.current?.title = title }
+                }
+                if clips[i].channel.isEmpty {
+                    clips[i].channel = update.channel
+                    clips[i].channelID = update.channelID
+                }
+            }
+        }
+        .onChange(of:p.current) { _,current in
+            guard let current, clips.indices.contains(index),current.id == clips[index].id,
+                  let title = current.shortTitle, clips[index].title != title else { return }
+            clips[index].title = title
+        }
         .task(id:index >= clips.count-4) {
             if index >= clips.count-4 { await loadMore() }
         }
@@ -206,11 +230,17 @@ struct ShortsPlayer: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
             p.shortsCache.trim()
         }
+        .task(id:(p.current?.id ?? "") + account.sessionID.uuidString) {
+            guard let clip = p.current,clips.indices.contains(index),clips[index].id == clip.id else { return }
+            await commentBuffer.prefetch(clip:clip,player:p,account:account)
+        }
+        .onDisappear { commentBuffer.reset() }
         .sheet(item:$discussion) { item in
             if item.live == true || (p.current?.id == item.id && p.isLive) {
                 LiveChatView(clip:item,source:p.related,detents:[Self.commentsSheetDetent])
             } else {
-                CommentsView(clip:item,source:p.related,detents:[Self.commentsSheetDetent])
+                CommentsView(clip:item,source:p.related,buffer:commentBuffer,detents:[Self.commentsSheetDetent])
+                    .id(account.sessionID)
             }
         }
         .sheet(item:$channelClip) { owner in
@@ -320,8 +350,10 @@ struct ShortsPlayer: View {
                             if !current.channelID.isEmpty { ChannelButton(clip: current).id(current.channelID).controlSize(.small) }
                         }
                         if !current.ageLabel.isEmpty { Text(current.ageLabel).font(.caption).foregroundStyle(.white.opacity(0.85)) }
-                        Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(3)
-                            .accessibilityIdentifier("short-title")
+                        if let title = current.shortTitle ?? clip.shortTitle {
+                            Text(title).font(.subheadline.weight(.semibold)).lineLimit(3)
+                                .accessibilityIdentifier("short-title")
+                        }
                     }.shadow(radius: 4)
                     Spacer(minLength: 0)
                     VStack(spacing: 0) {
@@ -339,7 +371,7 @@ struct ShortsPlayer: View {
                     }.labelStyle(.iconOnly).buttonStyle(ShortActionStyle())
                 }.padding(.leading, 14).padding(.trailing, 4)
             }
-            .padding(.bottom, bottomChromeHeight + 4)
+            .padding(.bottom, bottomChromeHeight + 18)
             .opacity(commentsOpen ? 0 : 1)
             .allowsHitTesting(!commentsOpen)
         }
@@ -519,12 +551,14 @@ private struct ShortReelPreview: View {
                         if !clip.ageLabel.isEmpty {
                             Text(clip.ageLabel).font(.caption).foregroundStyle(.white.opacity(0.85))
                         }
-                        Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(3)
+                        if let title = clip.shortTitle {
+                            Text(title).font(.subheadline.weight(.semibold)).lineLimit(3)
+                        }
                     }.shadow(radius: 4)
                     Spacer(minLength: 0)
                 }.padding(.leading, 14).padding(.trailing, 56)
             }
-            .padding(.bottom, bottomPadding + 4)
+            .padding(.bottom, bottomPadding + 18)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

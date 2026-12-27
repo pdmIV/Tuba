@@ -261,7 +261,7 @@ struct Browsing: View {
     @State private var requestID = UUID()
     @State private var refreshSeed:UInt64 = 0
     @State private var discoveryTask:Task<[(FlowLane,[Clip])],Never>?
-    @State private var shortMetadataTask:Task<Void,Never>?
+    @State private var shortMetadataTask:Task<[Clip],Never>?
     private var suggestedTopics:[String] {
         guard flowNeuro,discovery,!library.privateMode,library.flow.enabled else { return [] }
         var seen = Set(ExploreCategory.allCases.map(\.rawValue) + ["Explore"])
@@ -277,7 +277,10 @@ struct Browsing: View {
     var forYou:Bool { account.connected && personalized && ((source == .home && !library.privateMode) || source == .shorts) }
     private var key:FeedKey {
         let mode = HomeMode.active(homeMode,feed:source,connected:account.connected,paused:library.privateMode,personalized:personalized)
-        return FeedKey(session:account.sessionID,feed:source,account:forYou ? account.feedID : nil,
+        // A background history import changes feedID. Keep an open Shorts
+        // continuation attached to the signed-in session through that update.
+        let identity = source == .shorts ? account.sessionID : account.feedID
+        return FeedKey(session:account.sessionID,feed:source,account:forYou ? identity : nil,
                        flow:flowActive,discover:discovery,homeMode:mode,
                        homeProfile:mode?.usesYouTube == true ? account.homeSession.identifier : nil)
     }
@@ -344,13 +347,13 @@ struct Browsing: View {
                                     .overlay { LinearGradient(colors:[.clear,.black.opacity(0.86)], startPoint:.center, endPoint:.bottom) }
                                     .overlay(alignment:.bottomLeading) {
                                         VStack(alignment:.leading,spacing:4) {
-                                            Text(clip.title).font(.subheadline.bold()).lineLimit(3)
+                                            if let title = clip.shortTitle { Text(title).font(.subheadline.bold()).lineLimit(3) }
                                             let age = clip.ageLabel
                                             if !age.isEmpty { Text(age).font(.caption) }
                                         }.foregroundStyle(.white).multilineTextAlignment(.leading).padding(12)
                                     }.overlay(alignment:.topTrailing) { UnwatchedBadge(clip:clip) }
                                     .clipShape(.rect(cornerRadius: 16))
-                            }.accessibilityLabel("Play Short " + clip.title)
+                            }.accessibilityLabel("Play Short " + (clip.shortTitle ?? clip.channel))
                                 .modifier(FeedImpression(enabled: flowActive && !autoPlayShorts) { impression(clip) })
                         }
                     }
@@ -440,7 +443,7 @@ struct Browsing: View {
         .modifier(PreviewSelection(rows:rows,visibility:visibility,preview:preview,enabled:allowPreviews && !busy))
         .onDisappear {
             discoveryTask?.cancel()
-            shortMetadataTask?.cancel()
+            if p.shortSession == nil { shortMetadataTask?.cancel() }
             preview.stop()
         }
         .task(id:key) {
@@ -470,7 +473,7 @@ struct Browsing: View {
 
     private func shortSession(_ clips:[Clip],initial:String) -> ShortSession {
         let origin = key
-        return ShortSession(clips:clips,initial:initial,more:{
+        return ShortSession(clips:clips,initial:initial,metadata:shortMetadataTask,more:{
             guard key == origin,!busy,canLoadMore else { return [] }
             let before = page.clips.count
             await load(more:true)
@@ -593,7 +596,7 @@ struct Browsing: View {
         let stage = more ? "next page" : (loadedKey == requested ? "refresh" : "initial")
         #endif
         discoveryTask?.cancel()
-        if !more { shortMetadataTask?.cancel() }
+        if !more { shortMetadataTask?.cancel(); shortMetadataTask = nil }
         requestID = id
         message = nil
         busy = true
@@ -609,7 +612,9 @@ struct Browsing: View {
             window = FeedWindow(page:Page(clips:library.data.home))
             loadedKey = requested
         }
-        if personal && !(request == .shorts && requested.homeProfile == nil && autoPlayShorts && !more) { await account.historyRestore?.value }
+        // A cold iCloud history restore can poll for five seconds. Shorts already
+        // recheck the latest watch index before committing and displaying rows.
+        if personal && request != .shorts { await account.historyRestore?.value }
         guard !Task.isCancelled,id == requestID,requested == key else { return }
         let previousRows = visible
         let previousIDs = Set(previousRows.prefix(30).map(\.id))
@@ -724,7 +729,8 @@ struct Browsing: View {
                         } fetch: { cursor in
                             guard key == requested else { throw CancellationError() }
                             return try await account.homeSession.page(profile:profile,channel:account.channel?.id,
-                                                                      after:cursor,surface:surface)
+                                                                      after:cursor,surface:surface,
+                                                                      firstShortOnly:autoPlayShorts && !more && surface == .shorts)
                         }
                     }
                     let token = more ? page.token : nil
@@ -941,26 +947,27 @@ struct Browsing: View {
     }
 
     private func enrichLinkedShortsIfNeeded(_ clips:[Clip],requested:FeedKey) {
-        let needsMetadata = clips.contains { $0.channel.isEmpty || $0.title == "YouTube Short" }
+        let needsMetadata = clips.contains { $0.channel.isEmpty || $0.shortTitle == nil }
         guard needsMetadata,!TubaApp.testing else { return }
         shortMetadataTask?.cancel()
         shortMetadataTask = Task {
             let enriched = await account.describeShorts(clips)
-            guard !Task.isCancelled,loadedKey == requested,key == requested else { return }
+            guard !Task.isCancelled,loadedKey == requested,key == requested else { return [] }
             var byID = [String:Clip]()
-            for clip in enriched where !clip.channel.isEmpty || clip.title != "YouTube Short" {
+            for clip in enriched where !clip.channel.isEmpty || clip.shortTitle != nil {
                 byID[clip.id] = clip
             }
-            guard !byID.isEmpty else { return }
+            guard !byID.isEmpty else { return [] }
             var updated = window.page.clips
             var changed = false
             for index in updated.indices {
                 guard let replacement = byID[updated[index].id],
-                      updated[index].channel.isEmpty || updated[index].title == "YouTube Short" else { continue }
+                      updated[index].channel.isEmpty || updated[index].shortTitle == nil else { continue }
                 updated[index] = replacement
                 changed = true
             }
             if changed { window.page.clips = updated }
+            return enriched
         }
     }
 

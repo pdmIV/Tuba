@@ -10,8 +10,7 @@ struct WatchView: View {
     @State private var details = false
     @State private var queue = false
     @State private var comments = false
-    @State private var discussion:DiscussionStart?
-    @State private var discussionKey:String?
+    @State private var discussion = DiscussionBuffer()
     @State private var focusComment:String?
     @State private var playlists = false
     @State private var liveChat = LiveChatFeed()
@@ -85,7 +84,7 @@ struct WatchView: View {
                                     CommentsInlinePanel(
                                         clip:clip,
                                         source:p.related,
-                                        initial:discussionKey == commentKey(clip) ? discussion : nil,
+                                        buffer:discussion,
                                         focusID:focusComment
                                     ) {
                                         withAnimation(.easeOut(duration:0.2)) {
@@ -93,7 +92,7 @@ struct WatchView: View {
                                             focusComment = nil
                                         }
                                     }
-                                    .id(clip.id)
+                                    .id(commentKey(clip))
                                     .transition(.opacity)
                                 } else {
                                     content(clip)
@@ -105,6 +104,10 @@ struct WatchView: View {
                     }
                     .ignoresSafeArea(.container,edges:fullScreen ? .all : [])
                 }
+                .task(id:commentKey(clip)) {
+                    await discussion.prefetch(clip:clip,player:p,account:account)
+                }
+                .onDisappear { discussion.reset() }
                 .phoneRotation(p)
                 .oledCanvas()
                 .background { if fullScreen { Color.black.ignoresSafeArea() } }
@@ -164,7 +167,7 @@ struct WatchView: View {
                             comments = true
                         }
                     }
-                } else if discussionKey == commentKey(clip),let discussion {
+                } else if let discussion = discussion.value(for:clip.id,account:account) {
                     FeaturedComment(discussion:discussion) { id in
                         focusComment = id
                         comments = true
@@ -181,16 +184,6 @@ struct WatchView: View {
                 UpNext(queue:$queue)
             }.padding(.horizontal,16).padding(.vertical,12)
         }.id(clip.id)
-            .task(id:commentKey(clip)) {
-                guard Clip.valid(clip.id),!clip.short,!p.isLive else { return }
-                let key = commentKey(clip)
-                let source = await p.discussionSource(for:clip.id)
-                guard !Task.isCancelled,!p.isLive else { return }
-                let result = try? await DiscussionStart.load(clip:clip,source:source,account:account)
-                guard !Task.isCancelled,!p.isLive else { return }
-                discussion = result
-                discussionKey = key
-            }
     }
 
     private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString + (p.isLive ? "-live" : "") }
@@ -277,11 +270,12 @@ struct WatchView: View {
 private struct FeaturedComment: View {
     @AppStorage("timestampRGB") private var timestampRGB = Palette.red
     @Environment(Playback.self) private var playback
+    @State private var selectedID:String?
     let discussion:DiscussionStart
     let open:(String) -> Void
 
     var body:some View {
-        if let row = discussion.featured(at:playback.elapsed,duration:playback.duration) {
+        if let row = discussion.featured(at:playback.elapsed,duration:playback.duration,keeping:selectedID) {
             VStack(alignment:.leading,spacing:7) {
                 Button { open(row.id) } label: {
                     HStack {
@@ -294,13 +288,14 @@ private struct FeaturedComment: View {
                     HStack {
                         Text(row.author).fontWeight(.semibold)
                         Spacer()
+                        if row.imageURL != nil { Image(systemName:"photo").accessibilityLabel("GIF or image") }
                         if let likes = row.likes { Label(likes.formatted(),systemImage:"hand.thumbsup") }
                         if let dislikes = row.dislikes { Label(dislikes.formatted(),systemImage:"hand.thumbsdown") }
-                    }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
+                    }.font(.caption).lineLimit(1).foregroundStyle(.secondary).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 if !row.text.isEmpty {
                     let highlight = Palette.color(timestampRGB)
-                    Text(row.linkedText(thread:true,highlight:highlight)).font(.callout).lineLimit(3)
+                    Text(row.linkedText(thread:true,highlight:highlight)).font(.callout).lineLimit(3,reservesSpace:true)
                         .tint(highlight)
                         .environment(\.openURL,OpenURLAction { url in
                             if url.host == "thread" { open(row.id); return .handled }
@@ -310,13 +305,13 @@ private struct FeaturedComment: View {
                             }
                             return .discarded
                         })
-                }
-                if row.imageURL != nil {
+                } else if row.imageURL != nil {
                     Button { open(row.id) } label: {
-                        Label("GIF / Image",systemImage:"photo").font(.caption).foregroundStyle(.secondary)
+                        Text("GIF / Image").font(.callout).lineLimit(3,reservesSpace:true).foregroundStyle(.secondary)
                     }.buttonStyle(.plain)
                 }
             }.padding(12).tubaCardBackground(in:.rect(cornerRadius:14))
+                .onChange(of:row.id,initial:true) { _,id in selectedID = id }
         }
     }
 }

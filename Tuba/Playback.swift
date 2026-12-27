@@ -29,6 +29,11 @@ struct MediaSource: Sendable {
             return try media.source(audioOnly:audio)
         }
     }
+    static func shortTitle(_ id:String) async -> String? {
+        let video = YouTube(videoID:id,methods:[.local])
+        return (try? await video.metadata)?.title
+    }
+
     static func download(_ clip:Clip) async throws -> MediaSource {
         guard Clip.valid(clip.id),clip.live != true else { throw DownloadError.unsupported }
         let page = Task<Page?,Never> { try? await Catalog.shared.page(.related(clip.id)) }
@@ -56,7 +61,9 @@ struct MediaSource: Sendable {
         try Task.checkCancellation()
         let hls = try? await video.livestreams.first(where: { $0.streamType == .hls })
         try Task.checkCancellation()
-        let title = clip.channel.isEmpty ? (try? await video.metadata)?.title : nil
+        // Shorts receive metadata from the parallel watch page and reel batch.
+        // A separate metadata request must never hold up their first frame.
+        let title = !clip.short && clip.channel.isEmpty ? (try? await video.metadata)?.title : nil
         try Task.checkCancellation()
         if let hls,clip.live == true || (!audio && !alternate) {
             return Self(url:hls.url,title:title,label:clip.live == true ? "Live HLS" : "Adaptive HLS",adaptive:true)
@@ -406,6 +413,15 @@ final class Playback {
                 self?.nowPlaying()
             }
             guard let self,!Task.isCancelled,self.current?.id == clip.id else { return }
+            if clip.short,self.current?.shortTitle == nil {
+                // If neither the reel nor the public watch page provided a title,
+                // recover it without blocking stream resolution or a later swipe.
+                if let title = await MediaSource.shortTitle(clip.id),!Task.isCancelled,
+                   self.current?.id == clip.id,self.current?.shortTitle == nil {
+                    self.current?.title = title
+                    self.nowPlaying()
+                }
+            }
             if self.loadingUpNext && self.upNext.isEmpty { self.retryUpNext(self.current ?? clip) }
             else { self.loadingUpNext = false }
         }
