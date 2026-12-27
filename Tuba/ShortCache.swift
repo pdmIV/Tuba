@@ -31,23 +31,16 @@ final class ShortCache {
                 }
                 // For the active Short, race the single watch-page HTML response
                 // against YouTubeKit so playback starts after one round-trip.
-                return try await withThrowingTaskGroup(of:MediaSource?.self) { group in
-                    group.addTask {
-                        guard let media = await lookup.value?.media,
+                return try await firstPlayable(
+                    page: {
+                        guard let media = await lookup.value?.media, !Task.isCancelled,
                               media.id == clip.id, media.status == "OK" else { return nil }
                         return try? media.source(audioOnly:false)
+                    },
+                    primary: {
+                        try await MediaSource.resolve(clip,audio:false,alternate:false)
                     }
-                    group.addTask {
-                        try await MediaSource.resolve(clip,audio:false,alternate:false,page:lookup)
-                    }
-                    while let result = try await group.next() {
-                        if let source = result {
-                            group.cancelAll()
-                            return source
-                        }
-                    }
-                    throw PlaybackError.unsupported
-                }
+                )
             }
             if speculative && warmPlayerItem {
                 preparePlayerItemIfNeeded()
@@ -166,4 +159,40 @@ final class ShortCache {
         activeID = nil
         trim()
     }
+}
+
+// A task group would join a losing SDK request even after cancellation.
+// The shared page itself belongs to Entry and is still needed for details.
+func firstPlayable<Source:Sendable>(
+    page:@escaping @Sendable () async -> Source?,
+    primary:@escaping @Sendable () async throws -> Source
+) async throws -> Source {
+    try Task.checkCancellation()
+    let (results,writer) = AsyncStream<Result<Source?,Error>>.makeStream()
+    let html = Task<Void,Never> { writer.yield(.success(await page())) }
+    let sdk = Task {
+        do { writer.yield(.success(try await primary())) }
+        catch { writer.yield(.failure(error)) }
+    }
+    defer {
+        writer.finish()
+        html.cancel()
+        sdk.cancel()
+    }
+    var failure:Error = PlaybackError.unsupported
+    var count = 0
+    for await result in results {
+        try Task.checkCancellation()
+        switch result {
+        case .success(let source?): return source
+        case .success(nil): break
+        case .failure(let error):
+            if MediaSource.isAccessDenial(error) { throw error }
+            failure = error
+        }
+        count += 1
+        if count == 2 { break }
+    }
+    try Task.checkCancellation()
+    throw failure
 }

@@ -2,13 +2,14 @@ import SwiftUI
 
 struct Poster: View {
     let clip: Clip
+    var size:ArtworkCache.Size = .thumbnail
     var body: some View {
         Rectangle().fill(.quaternary)
             .overlay {
                 if !Clip.valid(clip.id) {
                     Image(systemName: "play.fill").foregroundStyle(.tint).font(.largeTitle)
                 } else {
-                    CachedArtwork(url:clip.thumbnail) {
+                    CachedArtwork(url:clip.thumbnail,size:size) {
                         Image(systemName: "play.rectangle.fill").foregroundStyle(.tertiary)
                     }
                 }
@@ -25,9 +26,9 @@ struct ClipActions: View {
         DownloadButton(clip:clip)
         Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") { p.enqueue(clip, first: true) }
         Button("Add to queue", systemImage: "text.badge.plus") { p.enqueue(clip) }
-        if !store.data.lists.isEmpty {
+        if !store.playlists.isEmpty {
             Menu("Add to playlist", systemImage: "music.note.list") {
-                ForEach(store.data.lists.keys.sorted(), id: \.self) { key in
+                ForEach(store.playlists.keys.sorted(), id: \.self) { key in
                     Button(key) {
                         if store.data.lists[key]?.contains(where: { $0.id == clip.id }) == false {
                             store.data.lists[key]?.append(clip)
@@ -37,7 +38,7 @@ struct ClipActions: View {
             }
         }
         if !clip.channelID.isEmpty {
-            let following = store.data.follows.contains { $0.channelID == clip.channelID }
+            let following = store.followedIDs.contains(clip.channelID)
             Button(following ? "Unfollow locally" : "Follow on device", systemImage: following ? "person.badge.minus" : "person.badge.plus") {
                 store.toggle(clip, in: \.follows)
             }
@@ -86,7 +87,7 @@ struct VideoCard: View {
     @Environment(Playback.self) var p
     @Environment(Library.self) var store
     private func playClip() {
-        let saved = store.privateMode ? nil : store.data.position[clip.id]
+        let saved = store.privateMode ? nil : store.positions[clip.id]
         let offset = clip.live == true ? nil : HomePreview.resolveStartOffset(
             previewTime:preview?.resumeOffset(for:clip.id),
             savedPosition:saved
@@ -98,7 +99,7 @@ struct VideoCard: View {
             AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
         layout {
             Button { playClip() } label: {
-                Poster(clip: clip)
+                Poster(clip: clip,size:compact ? .card : .thumbnail)
                     .aspectRatio(16/9, contentMode: .fit)
                     .overlay {
                         if let preview,preview.active == clip.id,let player = preview.player {
@@ -114,7 +115,7 @@ struct VideoCard: View {
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        if clip.live != true,let progress = store.data.progress[clip.id], !store.privateMode {
+                        if clip.live != true,let progress = store.progress[clip.id], !store.privateMode {
                             ProgressView(value: progress).tint(Palette.color(progressRGB))
                         }
                     }.clipShape(.rect(cornerRadius: compact ? 10 : 16))
@@ -196,6 +197,30 @@ final class HomeScroll {
     }
 }
 
+@Observable private final class PreviewVisibility {
+    var ids = Set<String>()
+    var idle = true
+}
+
+// Observe scroll changes here so they don't rebuild and filter the feed.
+private struct PreviewSelection:ViewModifier {
+    let rows:[Clip]
+    let visibility:PreviewVisibility
+    let preview:HomePreview
+    let enabled:Bool
+    @Environment(\.scenePhase) private var phase
+    @Environment(Playback.self) private var playback
+
+    func body(content:Content) -> some View {
+        let active = enabled && visibility.idle && phase == .active && playback.current == nil &&
+            !TubaApp.testing && ResourcePolicy.shared.allowSpeculativeMedia
+        let target = active ? rows.first {
+            visibility.ids.contains($0.id) && !$0.short && $0.live != true && Clip.valid($0.id)
+        } : nil
+        content.onChange(of:target,initial:true) { _,clip in preview.show(clip) }
+    }
+}
+
 struct Browsing: View {
     @AppStorage("showContinue") private var showContinue = true
     @AppStorage("exploreIncludeShorts") private var exploreIncludeShorts = true
@@ -223,10 +248,8 @@ struct Browsing: View {
     var channelHeader:ChannelHeader?
     var onChannelPage:((Page) -> Void)?
     @State private var preview = HomePreview()
-    @State private var onScreen = Set<String>()
+    @State private var visibility = PreviewVisibility()
     @State private var homeImpressions = Set<String>()
-    @State private var scrollIdle = true
-    @Environment(\.scenePhase) private var scenePhase
     @State private var scroll = HomeScroll()
     @State private var position = ScrollPosition(idType:String.self)
     @State private var pullUp = false
@@ -257,27 +280,21 @@ struct Browsing: View {
                        flow:flowActive,discover:discovery,homeMode:mode,
                        homeProfile:mode?.usesYouTube == true ? account.homeSession.identifier : nil)
     }
-    private var history:WatchIndex { WatchIndex(library.data,imported:account.importedIDs) }
+    private var history:WatchIndex { WatchIndex(local:library.watched,imported:account.importedIDs) }
     private var usesRatingFilter:Bool { feed == .home || feed == .shorts || channelHeader?.tab == .recommended }
-    private var previewTarget:Clip? {
-        guard allowPreviews,scrollIdle,scenePhase == .active,p.current == nil,!busy,!TubaApp.testing,
-              ResourcePolicy.shared.allowSpeculativeMedia else { return nil }
-        return visible.first { onScreen.contains($0.id) && !$0.short && $0.live != true && Clip.valid($0.id) }
-    }
     var visible:[Clip] {
-        let hidden = library.data.hidden.union(library.membersOnly)
-        let disliked = library.data.disliked ?? []
+        let hidden = library.excluded
+        let members = library.membersOnly
+        let disliked = library.disliked
         let ratings = account.ratings
         let excludeShorts = source == .explore && !exploreIncludeShorts
-        let allowed = page.clips.filter {
-            (!excludeShorts || !$0.short) &&
-            !hidden.contains($0.id) && (!usesRatingFilter || (!disliked.contains($0.id) && ratings[$0.id] != .dislike))
+        let watched = forYou ? history : nil
+        let filterRatings = usesRatingFilter
+        return page.clips.filter {
+            (!excludeShorts || !$0.short) && !hidden.contains($0.id) && !members.contains($0.id) &&
+            (!filterRatings || (!disliked.contains($0.id) && ratings[$0.id] != .dislike)) &&
+            watched?.seen($0.id) != true
         }
-        guard forYou else {
-            return allowed
-        }
-        let watched = history
-        return allowed.filter { !watched.seen($0.id) }
     }
     var body: some View {
         let rows = visible
@@ -291,13 +308,12 @@ struct Browsing: View {
                 }
                 if feed == .home {
                     if !personalized { ExploreGrid(suggested:suggestedTopics) }
-                    let positions = library.data.position
-                    let ongoing = library.data.history.lazy.filter { !$0.short && (positions[$0.id] ?? 0) > 0 }.prefix(8)
+                    let ongoing = library.continuing
                     if showContinue && !ongoing.isEmpty && !library.privateMode {
                         Text("Continue watching").font(.title3.bold())
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 12) {
-                                ForEach(Array(ongoing)) { clip in VideoCard(clip: clip).frame(width: 225) }
+                                ForEach(ongoing) { clip in VideoCard(clip: clip).frame(width: 225) }
                             }
                         }.scrollIndicators(.hidden)
                     }
@@ -341,7 +357,7 @@ struct Browsing: View {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum: 310), spacing: 18, alignment: .top)], spacing: 22) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, clip in
                             VideoCard(clip:clip,preview:feed == .home ? preview : nil,visibility:feed == .home ? { shown in
-                                if shown { onScreen.insert(clip.id) } else { onScreen.remove(clip.id) }
+                                if shown { visibility.ids.insert(clip.id) } else { visibility.ids.remove(clip.id) }
                             } : nil)
                             .modifier(FeedImpression(enabled: source == .home && !library.privateMode) { impression(clip) })
                             .onAppear {
@@ -350,7 +366,7 @@ struct Browsing: View {
                                     Task { await load(more: true) }
                                 }
                             }
-                            .onDisappear { if feed == .home { onScreen.remove(clip.id) } }
+                            .onDisappear { if feed == .home { visibility.ids.remove(clip.id) } }
                         }
                     }
                 }
@@ -396,7 +412,7 @@ struct Browsing: View {
             if let show = scroll.update(y) { headerVisibility?(show) }
         }
         .onScrollPhaseChange { old,new,context in
-            scrollIdle = new == .idle
+            visibility.idle = new == .idle
             // Require a deliberate drag past the end, never momentum alone.
             guard feed == .home, old == .interacting, new == .idle || new == .decelerating, !busy else { return }
             let g = context.geometry
@@ -420,12 +436,11 @@ struct Browsing: View {
         }
         .onChange(of:key) { _,_ in discoveryTask?.cancel() }
         .onChange(of:feed) { _,_ in if channelHeader != nil { position.scrollTo(edge:.top) } }
-        .onChange(of:previewTarget,initial:true) { _,clip in preview.show(clip) }
+        .modifier(PreviewSelection(rows:rows,visibility:visibility,preview:preview,enabled:allowPreviews && !busy))
         .onDisappear {
             discoveryTask?.cancel()
             preview.stop()
         }
-        .onAppear { preview.show(previewTarget) }
         .task(id:key) {
             if loadedKey != key || visible.isEmpty { await load() }
         }
@@ -879,8 +894,9 @@ struct Browsing: View {
                 limit:3
             )
             if !seeds.isEmpty {
+                let refresh = refreshSeed != 0
                 let related = await HomeGraph.fetchRelated(seeds:seeds) { seedID in
-                    (try? await Catalog.shared.page(.related(seedID)).clips) ?? []
+                    (try? await Catalog.shared.relatedCards(seedID,refresh:refresh)) ?? []
                 }
                 try Task.checkCancellation()
                 consensusHits = related.hits

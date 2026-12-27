@@ -546,6 +546,20 @@ private struct Replay:Decodable {
         for failure in failures.prefix(24) { print(failure) }
         print("Flow replay discrepancies: \(failures.count)")
         if !failures.isEmpty { exit(1) }
+        if CommandLine.arguments.contains("--music-bench") {
+            let pool = (0..<256).map { i in
+                Clip(id:"track\(i)",title:"Artist \(i % 32) - Song \(i % 128) (Official Audio)",
+                     channel:"Artist \(i % 32) - Topic",category:"Music")
+            }
+            let music = FlowMusic()
+            let winners = music.deduplicateSongs(pool)
+            var count = 0
+            let elapsed = ContinuousClock().measure {
+                for _ in 0..<5 { count += music.deduplicateSongs(pool).count }
+            }
+            print("Music deduplication, 5 x 256 candidates in \(elapsed), \(count) results")
+            print(winners.map(\.id).joined(separator:","))
+        }
         if CommandLine.arguments.contains("--bench") {
             var profile = FlowProfile()
             profile.general.terms = ["guitar":0.8,"linux":0.5,"jazz":0.4,"chess":0.3]

@@ -79,9 +79,33 @@ final class ChannelDirectory {
     @ObservationIgnored private var publicLookups = Set<String>()
     @ObservationIgnored private var activeLookups = 0
 
+    @ObservationIgnored private var insertionOrder:[String] = []
+    @ObservationIgnored private var inserted:[String:Date] = [:]
+
+    private func remember(_ id:String) {
+        let now = Date()
+        if let date = inserted[id] {
+            guard now.timeIntervalSince(date) >= 12 * 3600 else { return }
+            insertionOrder.removeAll { $0 == id }
+            records[id] = nil
+            requested.remove(id)
+            publicLookups.remove(id)
+        }
+        inserted[id] = now
+        insertionOrder.append(id)
+        if insertionOrder.count > 512 {
+            let oldest = insertionOrder.removeFirst()
+            inserted[oldest] = nil
+            records[oldest] = nil
+            requested.remove(oldest)
+            publicLookups.remove(oldest)
+        }
+    }
+
     func request(_ clip:Clip,account:YouTubeAccount,allowPublic:Bool) async {
         let id = clip.channelID
         guard !id.isEmpty else { return }
+        remember(id)
         if let info = clip.creator {
             let merged = records[id]?.merging(info) ?? info
             if records[id] != merged { records[id] = merged }
@@ -101,9 +125,9 @@ final class ChannelDirectory {
                 defer { activeLookups -= 1 }
                 let page = try await Catalog.shared.page(.channel(id))
                 if let info = page.creator {
+                    remember(id)
                     records[id] = records[id]?.merging(info) ?? info
                 }
-                if records.count > 512 { records = [:]; publicLookups = [] }
             } catch { if Task.isCancelled { publicLookups.remove(id) } }
             return
         }
@@ -121,8 +145,8 @@ final class ChannelDirectory {
                         "id":ids.joined(separator:","),"maxResults":"50",
                         "fields":"items(id,snippet(thumbnails),statistics(subscriberCount,hiddenSubscriberCount))"])
                     let response = try JSONDecoder().decode(ChannelBatch.self,from:data)
-                    if records.count > 512 { records = [:]; requested = Set(ids) }
                     for row in response.items {
+                        remember(row.id)
                         records[row.id] = records[row.id]?.merging(row.info) ?? row.info
                     }
                 } catch { requested.subtract(ids) }

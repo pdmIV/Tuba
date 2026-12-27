@@ -19,7 +19,7 @@ struct Following: View {
                                      ChannelView(owner:item)
                                 } label: {
                                     VStack {
-                                        Poster(clip:item).frame(width:62,height:62).clipShape(Circle())
+                                        Poster(clip:item,size:.compact).frame(width:62,height:62).clipShape(Circle())
                                         Text(item.channel).font(.caption).lineLimit(1).frame(width:85)
                                     }
                                 }.buttonStyle(.plain)

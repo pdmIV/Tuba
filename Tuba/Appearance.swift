@@ -363,7 +363,7 @@ struct UnwatchedBadge: View {
     let clip: Clip
 
     var body: some View {
-        if WatchIndex(library.data, imported: account.importedIDs).showsNew(clip, paused: library.privateMode) {
+        if WatchIndex(local:library.watched, imported: account.importedIDs).showsNew(clip, paused: library.privateMode) {
             Text("New").font(.system(size: 11, weight: .bold))
                 .foregroundStyle(Palette.color(Palette.contrastingTextRGB(for: badgeRGB)))
                 .padding(.horizontal, 6).padding(.vertical, 3)

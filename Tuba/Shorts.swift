@@ -299,7 +299,10 @@ private struct ShortProgress:View {
     @AppStorage("progressRGB") private var progressRGB = Palette.red
     var body:some View {
         let duration = max(0,p.duration)
-        TimelineView(.animation(paused:!p.playing || p.seekTarget != nil || duration <= 0)) { _ in
+        // The existing playback clock re-evaluates the resource policy once a second.
+        let elapsed = p.elapsed
+        TimelineView(.animation(minimumInterval:ResourcePolicy.shared.progressInterval,
+                                paused:!p.playing || p.buffering || p.seekTarget != nil || duration <= 0)) { _ in
             let current:Double = {
                 guard duration > 0 else { return 0 }
                 if let target = p.seekTarget { return min(duration,max(0,target)) }
@@ -307,7 +310,7 @@ private struct ShortProgress:View {
                     let t = p.player.currentTime().seconds
                     if t.isFinite { return min(duration,max(0,t)) }
                 }
-                return min(duration,max(0,p.elapsed))
+                return min(duration,max(0,elapsed))
             }()
             let fraction = duration > 0 ? CGFloat(current / duration) : 0
             GeometryReader { geometry in

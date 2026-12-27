@@ -220,7 +220,7 @@ struct WatchView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     private func actions(_ clip:Clip) -> some View {
-        let saved = library.data.saved.contains { $0.id == clip.id }
+        let saved = library.savedIDs.contains(clip.id)
         let count = WatchLayout.columns(typeSize)
         return LazyVGrid(columns:Array(repeating:GridItem(.flexible(minimum:44),spacing:0),count:count),spacing:10) {
             RatingButton(clip:clip) { liked in

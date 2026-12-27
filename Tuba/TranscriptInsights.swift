@@ -55,7 +55,18 @@ final class TranscriptInsights {
     private let defaults:UserDefaults?
     @ObservationIgnored var onSummarySaved:((String) -> Void)?
     @ObservationIgnored var onCredentialsChanged:(() -> Void)?
-    private var saved:[Saved] = []
+    @ObservationIgnored private lazy var initialSummaries:[Saved] = {
+        guard let data = defaults?.data(forKey:"transcriptSummaries") else { return [] }
+        return (try? JSONDecoder().decode([Saved].self,from:data)) ?? []
+    }()
+    private var updatedSummaries:[Saved]?
+    private var saved:[Saved] {
+        get { updatedSummaries ?? initialSummaries }
+        set {
+            updatedSummaries = newValue
+            initialSummaries = []
+        }
+    }
     private var revision = 0
     private var failure:(video:String,provider:TranscriptProvider,message:String)?
     private(set) var runningVideo:String?
@@ -97,8 +108,6 @@ final class TranscriptInsights {
            let value = try? JSONDecoder().decode(TranscriptUsageMeter.self,from:data) { meter = value }
         if let data = defaults?.data(forKey:"transcriptCredits"),let value = try? JSONDecoder().decode(TranscriptCredit.self,from:data),
            value.starting.isFinite,value.starting > 0 { credits = value }
-        if let data = defaults?.data(forKey:"transcriptSummaries"),
-           let value = try? JSONDecoder().decode([Saved].self,from:data) { saved = value }
         if provider == .openAI || provider == .compatible { refreshKeyStatus() }
     }
 

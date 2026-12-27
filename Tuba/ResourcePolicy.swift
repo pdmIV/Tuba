@@ -34,6 +34,10 @@ final class ResourcePolicy: Sendable {
         return state == .serious || state == .critical
     }
 
+    var progressInterval:TimeInterval? {
+        isThermallyConstrained ? 1.0/10 : (isLowPower ? 1.0/30 : nil)
+    }
+
     var allowSpeculativeMedia:Bool {
         !isLowPower && !isThermallyConstrained && !isConstrainedNetwork
     }

@@ -6,6 +6,11 @@ struct WatchIndex:Sendable {
     let local:Set<String>
     let imported:Set<String>
 
+    init(local:Set<String>, imported:Set<String>) {
+        self.local = local
+        self.imported = imported
+    }
+
     init(_ library:LibraryData, imported:Set<String>) {
         self.local = library.watchedIDs ?? Set(library.history.map(\.id))
         self.imported = imported

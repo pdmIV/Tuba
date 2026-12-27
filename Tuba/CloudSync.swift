@@ -951,7 +951,25 @@ final class CloudSyncCoordinator {
     @ObservationIgnored private let vault: CredentialVault
     @ObservationIgnored private let worker: CloudSyncWorker
     @ObservationIgnored private let deviceID: String
-    @ObservationIgnored private var cache = CloudLocalCache()
+    @ObservationIgnored private var loadedCache: CloudLocalCache?
+    @ObservationIgnored private var cacheRead: Task<CloudLocalCache,Never>?
+
+    // Sync awaits the background read. A synchronous edit (for example a
+    // history reset during launch) must also start with the real merge base.
+    private var cache: CloudLocalCache {
+        get {
+            if let loadedCache { return loadedCache }
+            guard let hash = activeAccountHash, !ephemeral else { return CloudLocalCache() }
+            let value = Self.readCache(at: cacheFileURL(for:hash))
+            self.cache = value
+            return value
+        }
+        set {
+            cacheRead?.cancel()
+            cacheRead = nil
+            loadedCache = newValue
+        }
+    }
     @ObservationIgnored private var cacheURLOverride: URL?
     @ObservationIgnored private var activeMasterKey: SymmetricKey?
     @ObservationIgnored private var applyingRemote = false
@@ -960,6 +978,7 @@ final class CloudSyncCoordinator {
     @ObservationIgnored private var debounceTasks: [CloudFileGroup: Task<Void, Never>] = [:]
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var activeSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var syncID = UUID()
     @ObservationIgnored private var sessionEpoch = 0
     @ObservationIgnored private let ephemeral: Bool
 
@@ -1017,6 +1036,7 @@ final class CloudSyncCoordinator {
             return
         }
         // Switching accounts: strictly isolate previous account's pending ops, master key & cache.
+        flushJournal()
         cancelAllTasks()
         sessionEpoch &+= 1
         activeMasterKey = nil
@@ -1028,7 +1048,19 @@ final class CloudSyncCoordinator {
         activeAccountHash = nextHash
         preferences = loadPreferences(for: nextHash)
         journal = loadJournal(for: nextHash)
-        cache = loadCache(for: nextHash)
+        cacheRead?.cancel()
+        loadedCache = nil
+        if !ephemeral {
+            let url = cacheFileURL(for:nextHash)
+            let read = Task.detached(priority:.utility) { Self.readCache(at:url) }
+            cacheRead = read
+            let epoch = sessionEpoch
+            Task { [weak self] in
+                let result = await read.value
+                guard let self, self.sessionEpoch == epoch, self.loadedCache == nil else { return }
+                self.cache = result
+            }
+        }
 
         // Attempt to load this account's Keychain master key only (never cross-account).
         if let key = try? vault.loadMasterKey(accountHash: nextHash) {
@@ -1042,6 +1074,7 @@ final class CloudSyncCoordinator {
 
     /// Stops active cloud session without deleting remote cloud data or local library data.
     func disconnectSession() {
+        flushJournal()
         cancelAllTasks()
         sessionEpoch &+= 1
         activeAccountHash = nil
@@ -1240,9 +1273,9 @@ final class CloudSyncCoordinator {
         )
         lastManifest = manifest
         journal.knownMasterKeyID = created.wrapped.keyID
-        if preferences.syncHistory { journal.markDirty(.history) }
-        if preferences.syncFlowNeuro { journal.markDirty(.flowNeuro) }
-        if preferences.syncAPIKeys || preferences.syncOAuthCredentials { journal.markDirty(.credentials) }
+        if preferences.syncHistory { noteMutation(.history) }
+        if preferences.syncFlowNeuro { noteMutation(.flowNeuro) }
+        if preferences.syncAPIKeys || preferences.syncOAuthCredentials { noteMutation(.credentials) }
         saveJournal(journal, for: accountHash)
         saveCache(cache, for: accountHash)
         updateIdlePhase()
@@ -1251,11 +1284,42 @@ final class CloudSyncCoordinator {
 
     // MARK: - Dirty Marking & Debounced Scheduling
 
+    @ObservationIgnored private var mutations: [CloudFileGroup: UInt64] = [:]
+    @ObservationIgnored private var journalWrite: Task<Void,Never>?
+    @ObservationIgnored private var journalVersion: UInt64 = 0
+
+    private func noteMutation(_ group: CloudFileGroup) {
+        mutations[group, default: 0] &+= 1
+        journal.markDirty(group)
+    }
+
+    private func batchJournal(for hash: String) {
+        journalVersion &+= 1
+        guard journalWrite == nil else { return }
+        journalWrite = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard let self, self.activeAccountHash == hash else { return }
+            let version = self.journalVersion
+            let snapshot = self.journal
+            let bytes = await Task.detached(priority: .utility) {
+                try? CloudJSON.makeEncoder().encode(snapshot)
+            }.value
+            guard !Task.isCancelled, self.activeAccountHash == hash else { return }
+            self.journalWrite = nil
+            if let bytes { self.defaults.set(bytes, forKey: self.journalKey(hash)) }
+            if version != self.journalVersion { self.batchJournal(for: hash) }
+        }
+    }
+
+    private func flushJournal() {
+        if journalWrite != nil, let hash = activeAccountHash { saveJournal(journal, for: hash) }
+    }
+
     func markDirty(_ group: CloudFileGroup) {
         guard !applyingRemote, let accountHash = activeAccountHash else { return }
         if host?.isPrivateMode == true && (group == .history || group == .flowNeuro) { return }
-        journal.markDirty(group)
-        saveJournal(journal, for: accountHash)
+        noteMutation(group)
+        batchJournal(for: accountHash)
         guard preferences.enabled, host?.hasDriveScope == true else { return }
         scheduleDebouncedSync(for: group)
     }
@@ -1269,8 +1333,8 @@ final class CloudSyncCoordinator {
                 journal.pendingFlowEvents = Array(journal.pendingFlowEvents.suffix(500))
             }
         }
-        journal.markDirty(.flowNeuro)
-        saveJournal(journal, for: accountHash)
+        noteMutation(.flowNeuro)
+        batchJournal(for: accountHash)
         guard preferences.enabled, host?.hasDriveScope == true else { return }
         scheduleDebouncedSync(for: .flowNeuro)
     }
@@ -1300,8 +1364,10 @@ final class CloudSyncCoordinator {
             )
         }
         journal.pendingFlowEvents.removeAll()
-        if preferences.syncHistory { journal.markDirty(.history) }
-        if preferences.syncFlowNeuro { journal.markDirty(.flowNeuro) }
+        if preferences.syncHistory { noteMutation(.history) }
+        else { mutations[.history,default:0] &+= 1 }
+        if preferences.syncFlowNeuro { noteMutation(.flowNeuro) }
+        else { mutations[.flowNeuro,default:0] &+= 1 }
         saveCache(cache, for: accountHash)
         saveJournal(journal, for: accountHash)
         if preferences.enabled, host?.hasDriveScope == true {
@@ -1320,6 +1386,7 @@ final class CloudSyncCoordinator {
     }
 
     func flushPendingIfPossible() {
+        flushJournal()
         guard preferences.enabled, host?.hasDriveScope == true, !journal.dirtyGroups.isEmpty else { return }
         Task { await syncNow(force: false) }
     }
@@ -1327,17 +1394,21 @@ final class CloudSyncCoordinator {
     // MARK: - Sync Execution
 
     func syncNow(force: Bool = true) async {
-        if let existing = activeSyncTask {
+        let epoch = sessionEpoch
+        while let existing = activeSyncTask {
             await existing.value
-            if !force { return }
+            guard force, epoch == sessionEpoch, !Task.isCancelled else { return }
         }
+        let id = UUID()
+        syncID = id
         let task = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.syncID == id else { return }
+            defer { if self.syncID == id { self.activeSyncTask = nil } }
+            guard !Task.isCancelled else { return }
             await self.runSync(force: force)
         }
         activeSyncTask = task
         await task.value
-        activeSyncTask = nil
     }
 
     private func runSync(force: Bool) async {
@@ -1373,17 +1444,24 @@ final class CloudSyncCoordinator {
 
         do {
             let token = try await host.driveAccessToken()
+            if let cacheRead {
+                let value = await cacheRead.value
+                guard sessionEpoch == epoch, activeAccountHash == accountHash else { return }
+                if loadedCache == nil { cache = value }
+            }
             await host.awaitPendingFlow()
             guard sessionEpoch == epoch, activeAccountHash == accountHash else { return }
 
             let localSnapshot = captureLocalSnapshot(accountID: accountID)
             phase = .syncing("Synchronizing…")
 
+            let started = mutations
+            let submitted = journal
             let outcome = try await worker.performSync(
                 accountHash: accountHash,
                 token: token,
                 prefs: preferences,
-                journal: journal,
+                journal: submitted,
                 cache: cache,
                 local: localSnapshot,
                 masterKey: activeMasterKey,
@@ -1395,12 +1473,61 @@ final class CloudSyncCoordinator {
                 }
             )
 
-            // Ensure account didn't change mid-flight!
+            // Drain edits queued during I/O before deciding which remote
+            // snapshots can safely replace live state.
+            guard sessionEpoch == epoch, !Task.isCancelled else { return }
+            await host.awaitPendingFlow()
             guard sessionEpoch == epoch, activeAccountHash == accountHash else {
                 throw CloudError.accountSwitched
             }
 
-            applyOutcome(outcome, accountHash: accountHash)
+            guard !Task.isCancelled else { return }
+            checkForPreferenceChanges()
+            var reconciled = outcome
+            // Keep the last common base for groups edited during network I/O.
+            // Their next merge must still see the remote revision as new.
+            for group in CloudFileGroup.allCases where mutations[group] != started[group] {
+                if journal.isDirty(group) { reconciled.journal.markDirty(group) }
+                reconciled.journal.knownRevisions[group.rawValue] = submitted.knownRevisions[group.rawValue]
+                switch group {
+                case .preferences:
+                    reconciled.updatedPreferences = nil
+                    reconciled.cache.preferences = cache.preferences
+                    reconciled.journal.userModifiedPreferenceKeys = journal.userModifiedPreferenceKeys
+                case .library:
+                    reconciled.updatedLibrary = nil
+                    reconciled.cache.library = cache.library
+                case .history:
+                    reconciled.updatedHistory = nil
+                    reconciled.cache.history = cache.history
+                case .flowNeuro:
+                    reconciled.updatedFlow = nil
+                    let acknowledged = Set(submitted.pendingFlowEvents.map(\.id))
+                        .subtracting(outcome.journal.pendingFlowEvents.map(\.id))
+                    // Only submitted events are baked into our local state.
+                    // Importing all remote applied IDs here would skip remote edits.
+                    var base = cache.flow ?? CloudFlowPayload(
+                        updatedAt:Date(), deviceID:deviceID, flowState:localSnapshot.flowState,
+                        homeQuality:localSnapshot.homeQualityState
+                    )
+                    if base.resetAt == outcome.cache.flow?.resetAt {
+                        let known = Set(base.appliedEventIDs)
+                        let added = submitted.pendingFlowEvents.map(\.id).filter {
+                            acknowledged.contains($0) && !known.contains($0)
+                        }
+                        base.appliedEventIDs = Array((base.appliedEventIDs + added).suffix(2000))
+                    }
+                    reconciled.cache.flow = base
+                    reconciled.journal.pendingFlowEvents = journal.pendingFlowEvents.filter {
+                        !acknowledged.contains($0.id)
+                    }
+                case .credentials:
+                    reconciled.updatedCredentials = nil
+                    reconciled.cache.credentials = cache.credentials
+                }
+                scheduleDebouncedSync(for: group)
+            }
+            applyOutcome(reconciled, accountHash: accountHash)
         } catch let error as CloudError {
             handleSyncError(error, accountHash: accountHash, epoch: epoch)
         } catch {
@@ -1639,7 +1766,7 @@ final class CloudSyncCoordinator {
             }
         }
         if !journal.userModifiedPreferenceKeys.isEmpty {
-            journal.markDirty(.preferences)
+            noteMutation(.preferences)
             saveJournal(journal, for: accountHash)
             if preferences.enabled && preferences.syncPreferences && host?.hasDriveScope == true {
                 scheduleDebouncedSync(for: .preferences)
@@ -1721,6 +1848,8 @@ final class CloudSyncCoordinator {
     }
 
     private func saveJournal(_ journal: CloudPendingJournal, for hash: String) {
+        journalWrite?.cancel()
+        journalWrite = nil
         if let data = try? CloudJSON.makeEncoder().encode(journal) {
             defaults.set(data, forKey: journalKey(hash))
         }
@@ -1733,9 +1862,7 @@ final class CloudSyncCoordinator {
             .appending(path: "\(hash).json")
     }
 
-    private func loadCache(for hash: String) -> CloudLocalCache {
-        guard !ephemeral else { return CloudLocalCache() }
-        let url = cacheFileURL(for: hash)
+    private nonisolated static func readCache(at url: URL) -> CloudLocalCache {
         guard let data = try? Data(contentsOf: url),
               let decoded = try? CloudJSON.makeDecoder().decode(CloudLocalCache.self, from: data) else {
             return CloudLocalCache()

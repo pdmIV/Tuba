@@ -121,7 +121,37 @@ final class Library {
     @ObservationIgnored var onLibraryChanged: (() -> Void)?
     @ObservationIgnored var onHistoryChanged: (() -> Void)?
     @ObservationIgnored var onHistoryCleared: (() -> Void)?
+    // Observable projections share copy-on-write storage with the persisted
+    // snapshot. Update only dependencies whose values actually changed.
+    private(set) var watched = Set<String>()
+    private(set) var excluded = Set<String>()
+    private(set) var disliked = Set<String>()
+    private(set) var savedIDs = Set<String>()
+    private(set) var playlists = [String:[Clip]]()
+    private(set) var followedIDs = Set<String>()
+    private(set) var progress = [String:Double]()
+    private(set) var positions = [String:Double]()
+    private(set) var continuing = [Clip]()
+
+    private func project(_ value:LibraryData,previous:LibraryData? = nil) {
+        let ids = value.watchedIDs ?? Set(value.history.map(\.id))
+        if watched != ids { watched = ids }
+        if excluded != value.hidden { excluded = value.hidden }
+        if disliked != (value.disliked ?? []) { disliked = value.disliked ?? [] }
+        if previous?.saved != value.saved { savedIDs = Set(value.saved.map(\.id)) }
+        if previous?.follows != value.follows { followedIDs = Set(value.follows.map(\.channelID)) }
+        if playlists != value.lists { playlists = value.lists }
+        if progress != value.progress { progress = value.progress }
+        let positionChanged = positions != value.position
+        if positionChanged || previous?.history != value.history {
+            if positionChanged { positions = value.position }
+            let next = Array(value.history.lazy.filter { !$0.short && (value.position[$0.id] ?? 0) > 0 }.prefix(8))
+            if next != continuing { continuing = next }
+        }
+    }
+
     var data = LibraryData() { didSet {
+        project(data,previous:oldValue)
         scheduleSave()
         guard !applyingCloud else { return }
         if oldValue.saved != data.saved || oldValue.liked != data.liked ||
@@ -152,7 +182,7 @@ final class Library {
         insights.onSummarySaved = { [weak engine] id in engine?.transcriptReady(for:id) }
         downloads = VideoDownloads(ephemeral:ephemeral)
         homeQuality = HomeQuality(ephemeral:ephemeral)
-        notifications = NotificationCenterStore(ephemeral:ephemeral)
+        notifications = NotificationCenterStore(ephemeral:ephemeral,deferArchive:true)
         do {
             let container = try ModelContainer(for:Shelf.self,configurations:ModelConfiguration(
                 isStoredInMemoryOnly:ephemeral,cloudKitDatabase:.none))
@@ -166,6 +196,7 @@ final class Library {
             self.container = container
             self.shelf = current
             self.data = state
+            project(state)
         } catch {
             self.container = nil
             self.shelf = Shelf()

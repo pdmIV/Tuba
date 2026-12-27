@@ -2,6 +2,44 @@ import XCTest
 @testable import Tuba
 
 final class CatalogCoalescingTests: XCTestCase {
+    func testPublicMetadataExpiryAndCapacity() {
+        let now = Date()
+        var cache = PublicVideoMetadata(capacity:1)
+        let media = PublicMedia(id:"a",status:"OK",title:nil,category:"Music",tags:["tag"],published:now,live:false)
+        let card = Clip(id:"related",title:"Related")
+        cache.store(media,related:[card],now:now)
+        XCTAssertEqual(cache.value("a",now:now)?.related,[card])
+        XCTAssertNil(cache.value("a",now:now.addingTimeInterval(300))?.related)
+        XCTAssertEqual(cache.value("a",now:now)?.live,false)
+        XCTAssertNil(cache.value("a",now:now.addingTimeInterval(45))?.live)
+        XCTAssertEqual(cache.value("a",now:now.addingTimeInterval(45))?.tags,["tag"])
+        XCTAssertNil(cache.value("a",now:now.addingTimeInterval(86400))?.category)
+        XCTAssertEqual(cache.value("a",now:now.addingTimeInterval(86400))?.published,now)
+        XCTAssertNil(cache.value("a",now:now.addingTimeInterval(7*86400)))
+        cache.store(PublicMedia(id:"b",status:"OK",title:nil),now:now)
+        XCTAssertNil(cache.value("a",now:now))
+    }
+
+    func testShortRaceToleratesRecoverableFailure() async throws {
+        let winner:Int = try await firstPlayable(page:{
+            try? await Task.sleep(for:.milliseconds(20))
+            return 42
+        },primary:{ throw URLError(.timedOut) })
+        XCTAssertEqual(winner,42)
+    }
+
+    func testShortRaceReturnsBeforeUncooperativeLoser() async throws {
+        let start = ContinuousClock.now
+        let blocked = Task { try? await Task.sleep(for:.seconds(3)) }
+        defer { blocked.cancel() }
+        let result:Int = try await firstPlayable(page:{ 7 },primary:{
+            _ = await blocked.value
+            return 9
+        })
+        XCTAssertEqual(result,7)
+        XCTAssertLessThan(start.duration(to:.now),.seconds(2))
+    }
+
     private actor Counter {
         var count = 0
         func increment() -> Int {
@@ -61,6 +99,10 @@ final class CatalogCoalescingTests: XCTestCase {
         try await Task.sleep(for:.milliseconds(50))
         cancelled.cancel()
 
+        do {
+            _ = try await cancelled.value
+            XCTFail("Cancelled listener returned a page")
+        } catch is CancellationError {}
         let result = try await surviving.value
         XCTAssertEqual(result.description,"shared")
         let total = await counter.value()

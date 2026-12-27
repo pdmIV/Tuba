@@ -5,6 +5,8 @@ import UIKit
 actor ArtworkCache {
     enum Size: Int, Hashable, Sendable {
         case avatar = 128
+        case compact = 224
+        case card = 400
         case thumbnail = 640
         case banner = 1280
     }
@@ -29,6 +31,16 @@ actor ArtworkCache {
         return cache
     }()
     private var requests:[Key:Request] = [:]
+
+    // Each actor runs one synchronous ImageIO decode at a time.
+    private actor Decoder {
+        func image(_ data:Data,maxPixels:Int) -> UIImage? {
+            guard !Task.isCancelled else { return nil }
+            return ArtworkCache.decode(data:data,maxPixelSize:maxPixels)
+        }
+    }
+    private let decoders = [Decoder(),Decoder()]
+    private var nextDecoder = 0
 
     static func decode(data:Data,maxPixelSize:Int) -> UIImage? {
         if let source = CGImageSourceCreateWithData(data as CFData,nil) {
@@ -65,7 +77,10 @@ actor ArtworkCache {
             task = Task {
                 guard let (data,response) = try? await URLSession.shared.data(from:url),
                       (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-                return Self.decode(data:data,maxPixelSize:maxPixels)
+                guard !Task.isCancelled else { return nil }
+                let decoder = decoders[nextDecoder]
+                nextDecoder = (nextDecoder + 1) % decoders.count
+                return await decoder.image(data,maxPixels:maxPixels)
             }
             requests[key] = Request(task:task,listeners:[listener])
         }

@@ -77,6 +77,10 @@ struct TubaApp: App {
         library.flow.onCloudEvent = { [weak cloud] event in cloud?.recordFlowEvent(event) }
         library.flow.onCloudMutation = { [weak cloud] in cloud?.markDirty(.flowNeuro) }
         library.flow.onCloudReset = { [weak cloud] in cloud?.recordHistoryCleared() }
+        library.homeQuality.onImpression = { [weak cloud] in
+            // Protect local-only impressions from a stale in-flight snapshot.
+            if let cloud, cloud.busy, cloud.preferences.syncFlowNeuro { cloud.markDirty(.flowNeuro) }
+        }
         library.homeQuality.onChange = { [weak cloud] in cloud?.markDirty(.flowNeuro) }
         library.transcriptInsights.onCredentialsChanged = { [weak cloud] in cloud?.markDirty(.credentials) }
 
@@ -92,6 +96,7 @@ struct TubaApp: App {
                 .environment(spotify)
                 .environment(cloud)
                 .tint(Palette.color(accent))
+                .task { await player.library.notifications.loadArchive() }
                 .task(id:account.sessionID) {
                     if account.connected && account.channel == nil && !account.busy { await account.refresh() }
                     cloud.refreshAccountBinding()
@@ -134,6 +139,7 @@ struct TubaApp: App {
                         player.endBoost()
                         player.savePosition()
                         player.library.flush()
+                        player.library.homeQuality.flush()
                         Task { await player.library.flow.flush() }
                         cloud.flushPendingIfPossible()
                     }
@@ -244,7 +250,7 @@ struct SaveButton: View {
     @Environment(Library.self) var library
     let clip: Clip
     var body: some View {
-        let saved = library.data.saved.contains { $0.id == clip.id }
+        let saved = library.savedIDs.contains(clip.id)
         Button { library.toggle(clip, in: \.saved) } label: {
             Label(saved ? "Saved" : "Watch Later", systemImage: saved ? "bookmark.fill" : "bookmark")
         }
@@ -411,7 +417,7 @@ struct MiniPlayer: View {
         HStack(spacing: 12) {
             Button { p.expanded = true } label: {
                 HStack {
-                    Poster(clip: clip).frame(width: 55, height: 34).clipShape(.rect(cornerRadius: 7))
+                    Poster(clip: clip,size:.compact).frame(width: 55, height: 34).clipShape(.rect(cornerRadius: 7))
                     VStack(alignment: .leading) {
                         Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if placement != .inline {

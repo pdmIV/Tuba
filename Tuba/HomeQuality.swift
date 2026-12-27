@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 enum HomeVelocity {
     static func parsedViews(_ clip: Clip) -> Double? {
@@ -292,6 +293,8 @@ final class HomeQuality {
     private static let storageKey = "homeQualitySignals"
     private let defaults: UserDefaults?
     private(set) var state = HomeQualityState()
+    @ObservationIgnored private var pendingSave: Task<Void,Never>?
+    @ObservationIgnored var onImpression: (() -> Void)?
     @ObservationIgnored var onChange: (() -> Void)?
 
     init(ephemeral: Bool = false, storage: UserDefaults = .standard) {
@@ -305,6 +308,7 @@ final class HomeQuality {
     func recordImpression(_ clip: Clip, lane: FlowLane?) {
         state.recordImpression(channelID: clip.channelID, lane: lane)
         save()
+        onImpression?()
     }
 
     func recordOutcome(clip: Clip, lane: FlowLane?, positive: Bool, skipped: Bool, tags: [String] = [], now: Date = Date()) {
@@ -322,12 +326,38 @@ final class HomeQuality {
     }
 
     func reset() {
+        pendingSave?.cancel()
+        pendingSave = nil
         state = HomeQualityState()
         defaults?.removeObject(forKey: Self.storageKey)
         onChange?()
     }
 
+    @ObservationIgnored private var revision = 0
+
+    // Batch from the first mutation so continuous scrolling cannot starve writes.
     private func save() {
+        revision &+= 1
+        guard defaults != nil, pendingSave == nil else { return }
+        pendingSave = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            guard let self else { return }
+            let version = self.revision
+            let snapshot = self.state
+            let data = await Task.detached(priority: .utility) {
+                try? JSONEncoder().encode(snapshot)
+            }.value
+            guard !Task.isCancelled else { return }
+            self.pendingSave = nil
+            if let data { self.defaults?.set(data, forKey: Self.storageKey) }
+            if self.revision != version { self.save() }
+        }
+    }
+
+    func flush() {
+        guard pendingSave != nil else { return }
+        pendingSave?.cancel()
+        pendingSave = nil
         guard let defaults, let data = try? JSONEncoder().encode(state) else { return }
         defaults.set(data, forKey: Self.storageKey)
     }

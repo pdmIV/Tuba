@@ -2,6 +2,24 @@ import XCTest
 @testable import Tuba
 
 final class NotificationsTests: XCTestCase {
+    @MainActor func testDeferredArchivePreservesEarlyEdits() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let item = AppNotification(id:"upload:1",kind:.upload,clip:Clip(id:"aaaaaaaaaaa",title:"Title"),
+                                   title:"Title",subtitle:"Creator",timestamp:Date())
+        NotificationCenterStore(ephemeral:false,storage:defaults).merge([item])
+        let early = NotificationCenterStore(ephemeral:false,storage:defaults,deferArchive:true)
+        early.markRead(item.id)
+        await early.loadArchive()
+        XCTAssertEqual(early.items.map(\.id),[item.id])
+        let next = NotificationCenterStore(ephemeral:false,storage:defaults,deferArchive:true)
+        XCTAssertTrue(next.items.isEmpty)
+        await next.loadArchive()
+        XCTAssertEqual(next.items.map(\.id),[item.id])
+        XCTAssertEqual(next.unreadCount,0)
+    }
+
     @MainActor func testRulesMergeOrderingAndReadState() throws {
         let suite = "NotificationsTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))

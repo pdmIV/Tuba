@@ -169,6 +169,13 @@ private struct TimelineControl: View {
     @State private var preview: Double?
     @State private var frames = ScrubFrames()
 
+    private func liveTime(fallback:Double) -> Double {
+        guard preview == nil, p.seekTarget == nil, p.playing, !p.buffering,
+              p.player.currentItem?.status == .readyToPlay else { return fallback }
+        let time = p.player.currentTime().seconds
+        return time.isFinite ? time : fallback
+    }
+
     var body: some View {
         let duration = max(0,p.duration)
         Group {
@@ -177,22 +184,15 @@ private struct TimelineControl: View {
                     .foregroundStyle(.red).accessibilityLabel("Go live")
                 Spacer(minLength:0)
             } else if duration > 0 {
-                TimelineView(.animation(paused:!p.playing || p.seekTarget != nil || seeking)) { _ in
-                    let liveTime:Double = {
-                        if let preview { return preview }
-                        if let target = p.seekTarget { return target }
-                        if p.playing,p.player.currentItem?.status == .readyToPlay {
-                            let t = p.player.currentTime().seconds
-                            if t.isFinite { return t }
-                        }
-                        return p.elapsed
-                    }()
-                    let time = min(max(0,liveTime),duration)
-                    HStack(spacing:10) {
-                        Text(WatchTime.label(time))
-                        track(time:time,duration:duration)
-                        Text("−" + WatchTime.label(duration - time))
+                let labelTime = min(duration,max(0,preview ?? p.seekTarget ?? p.elapsed))
+                HStack(spacing:10) {
+                    Text(WatchTime.label(labelTime))
+                    TimelineView(.animation(minimumInterval:ResourcePolicy.shared.progressInterval,
+                                            paused:!p.playing || p.buffering || p.seekTarget != nil || seeking)) { _ in
+                        let current = liveTime(fallback:labelTime)
+                        track(time:min(max(0,current),duration),duration:duration)
                     }
+                    Text("−" + WatchTime.label(duration - labelTime))
                 }
             } else {
                 Text(WatchTime.label(p.elapsed))

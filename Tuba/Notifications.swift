@@ -260,6 +260,7 @@ final class NotificationCenterStore {
 
     private let defaults:UserDefaults?
     private(set) var rules:[String:ChannelNotificationRule] = [:]
+    private var archiveLoaded = false
     private(set) var items:[AppNotification] = []
     private(set) var seenIDs:Set<String> = []
     private(set) var refreshing = false
@@ -274,20 +275,36 @@ final class NotificationCenterStore {
         items.reduce(0) { $0 + (seenIDs.contains($1.id) ? 0 : 1) }
     }
 
-    init(ephemeral:Bool,storage:UserDefaults = .standard) {
+    init(ephemeral:Bool,storage:UserDefaults = .standard,deferArchive:Bool = false) {
         defaults = ephemeral ? nil : storage
         notifyCommentReplies = defaults?.object(forKey:Self.repliesKey) as? Bool ?? true
         if let data = defaults?.data(forKey:Self.rulesKey),
            let decoded = try? JSONDecoder().decode([String:ChannelNotificationRule].self,from:data) {
             rules = decoded
         }
-        if let data = defaults?.data(forKey:Self.itemsKey),
-           let decoded = try? JSONDecoder().decode([AppNotification].self,from:data) {
-            items = decoded
-        }
-        if let saved = defaults?.array(forKey:Self.seenKey) as? [String] {
-            seenIDs = Set(saved)
-        }
+        if !deferArchive { ensureArchive() }
+    }
+
+    func loadArchive() async {
+        guard !archiveLoaded else { return }
+        guard let data = defaults?.data(forKey:Self.itemsKey) else { installArchive([]); return }
+        let decoded = await Task.detached(priority:.utility) {
+            try? JSONDecoder().decode([AppNotification].self,from:data)
+        }.value
+        guard !archiveLoaded else { return }
+        installArchive(decoded ?? [])
+    }
+
+    private func ensureArchive() {
+        guard !archiveLoaded else { return }
+        let decoded = defaults?.data(forKey:Self.itemsKey).flatMap { try? JSONDecoder().decode([AppNotification].self,from:$0) }
+        installArchive(decoded ?? [])
+    }
+
+    private func installArchive(_ decoded:[AppNotification]) {
+        archiveLoaded = true
+        items = decoded
+        seenIDs = Set(defaults?.array(forKey:Self.seenKey) as? [String] ?? [])
     }
 
     func reloadFromDefaults() {
@@ -317,16 +334,19 @@ final class NotificationCenterStore {
     }
 
     func markRead(_ id:String) {
+        ensureArchive()
         guard seenIDs.insert(id).inserted else { return }
         persistSeen()
     }
 
     func markAllRead() {
+        ensureArchive()
         seenIDs.formUnion(items.map(\.id))
         persistSeen()
     }
 
     func merge(_ incoming:[AppNotification],limit:Int = 100) {
+        ensureArchive()
         var byID:[String:AppNotification] = [:]
         for item in items { byID[item.id] = item }
         for item in incoming { byID[item.id] = item }
@@ -354,6 +374,7 @@ final class NotificationCenterStore {
     }
 
     func refresh(account:YouTubeAccount,follows:[Clip],privateMode:Bool = false) async {
+        ensureArchive()
         guard !refreshing else { return }
         if TubaApp.testing {
             lastUpdated = Date()

@@ -2,6 +2,22 @@ import XCTest
 @testable import Tuba
 
 final class HomeQualityTests: XCTestCase {
+    @MainActor func testBatchedImpressionsFlushAndReset() async throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:name))
+        defer { defaults.removePersistentDomain(forName:name) }
+        let quality = HomeQuality(storage:defaults)
+        let clip = Clip(id:"sample",title:"Title",channelID:"creator")
+        for _ in 0..<20 { quality.recordImpression(clip,lane:nil) }
+        XCTAssertNil(defaults.data(forKey:"homeQualitySignals"))
+        quality.flush()
+        XCTAssertEqual(HomeQuality(storage:defaults).state.channels["creator"]?.impressions,20)
+        quality.recordImpression(clip,lane:nil)
+        quality.reset()
+        try await Task.sleep(for:.milliseconds(600))
+        XCTAssertNil(defaults.data(forKey:"homeQualitySignals"))
+    }
+
     func testVelocityAndChannelBreakout() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let viral = Clip(id: "viral000001", title: "Viral", channel: "Small", channelID: "UC_s", detail: "120K views · 2 hours ago")

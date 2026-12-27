@@ -77,7 +77,16 @@ private actor MockDriveClient: CloudDriveClient {
         }
     }
 
+    private var nextList: (@MainActor @Sendable () -> Void)?
+
+    func onNextList(_ action: @escaping @MainActor @Sendable () -> Void) {
+        nextList = action
+    }
+
     func listFiles(name: String?, token: String) async throws -> [DriveFile] {
+        let action = nextList
+        nextList = nil
+        await action?()
         try checkErrors()
         return store.values.map(\.file).filter { name == nil || $0.name == name }
     }
@@ -579,6 +588,35 @@ final class CloudSyncTests: XCTestCase {
     }
 
     // MARK: End-to-End Sync, Fresh Reinstall Restoration & Account Isolation
+
+    @MainActor
+    func testEditsDuringSyncRemainLocalAndPending() async throws {
+        let drive = MockDriveClient()
+        let host = MockCloudHost(accountID:"UCconcurrent",hasDrive:false)
+        let cloud = CloudSyncCoordinator(drive:drive,keychain:InMemoryKeychainStore(),
+                                         defaults:makeDefaults(),deviceID:"dev",ephemeral:true)
+        cloud.attach(host:host)
+        cloud.setEnabled(true)
+        host.hasDriveScope = true
+        _ = try await cloud.setupNewVault()
+        let clip = Clip(id:"new",title:"Saved during sync")
+        host.flow.record(.like,clip:clip)
+        cloud.recordFlowEvent(FlowCloudEvent(id:"before",kind:.like,clip:clip,deviceID:"dev",timestamp:Date()))
+        await drive.onNextList {
+            host.library.saved = [clip]
+            cloud.markDirty(.library)
+            host.flow.record(.save,clip:clip)
+            cloud.recordFlowEvent(FlowCloudEvent(id:"during",kind:.save,clip:clip,deviceID:"dev",timestamp:Date()))
+        }
+        await cloud.syncNow(force:true)
+        XCTAssertEqual(host.library.saved,[clip])
+        XCTAssertTrue(cloud.journal.isDirty(.library))
+        XCTAssertTrue(cloud.journal.isDirty(.flowNeuro))
+        XCTAssertEqual(cloud.journal.pendingFlowEvents.map(\.id),["during"])
+        await cloud.syncNow(force:true)
+        XCTAssertTrue(cloud.journal.pendingFlowEvents.isEmpty)
+        XCTAssertEqual(host.library.saved,[clip])
+    }
 
     @MainActor
     func testEndToEndBackupAndFreshInstallRestore() async throws {

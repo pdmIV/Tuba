@@ -158,7 +158,9 @@ extension Clip {
         return credit.hadSeparator && Self.compactArtistKey(credit.artist) == compactArtist
     }
 
-    fileprivate func parsedSongParts() -> (artist:String,song:String,variants:Set<String>,hadSeparator:Bool) {
+    fileprivate typealias SongParts = (artist:String,song:String,variants:Set<String>,hadSeparator:Bool)
+
+    fileprivate func parsedSongParts() -> SongParts {
         let lowerTitle = title.folding(options:.diacriticInsensitive,locale:Locale(identifier:"en_US_POSIX")).lowercased()
         var variants = Set<String>()
         for (phrase,tag) in Self.songVariants {
@@ -191,16 +193,16 @@ extension Clip {
         variants.isEmpty ? "" : "|" + variants.sorted().joined(separator:",")
     }
 
-    var songFingerprint:String {
-        let parsed = parsedSongParts()
+    var songFingerprint:String { songFingerprint(parsedSongParts()) }
+
+    fileprivate func songFingerprint(_ parsed:SongParts) -> String {
         guard !parsed.song.isEmpty else { return "id:\(id)" }
         let compactArtist = Self.compactArtistKey(parsed.artist)
         let variant = songVariantSuffix(parsed.variants)
         return (compactArtist.isEmpty ? "_\(parsed.song)" : "\(compactArtist)|\(parsed.song)") + variant
     }
 
-    fileprivate var swappedSongFingerprint:String? {
-        let parsed = parsedSongParts()
+    fileprivate func swappedSongFingerprint(_ parsed:SongParts) -> String? {
         guard parsed.hadSeparator, !parsed.artist.isEmpty, !parsed.song.isEmpty else { return nil }
         let compactArtist = Self.compactArtistKey(parsed.artist)
         let compactSong = Self.compactArtistKey(parsed.song)
@@ -229,9 +231,12 @@ extension Clip {
     }
 
     func musicQualityScore(preferred:Set<String> = [],knownArtists:Set<String> = []) -> Int {
+        musicQualityScore(parsedSongParts(),preferred:preferred,knownArtists:knownArtists)
+    }
+
+    fileprivate func musicQualityScore(_ parsed:SongParts,preferred:Set<String>,knownArtists:Set<String>) -> Int {
         var score = 0
         let t = title.lowercased()
-        let parsed = parsedSongParts()
         let thirdParty = isThirdPartyMusicChannel
         let authoritative = isTopicChannel || officialArtist == true || isVEVOChannel ||
             isArtistChannelMatch(parsed:parsed,knownArtists:knownArtists)
@@ -241,7 +246,7 @@ extension Clip {
         if isTopicChannel { score += 125 }
         else if officialArtist == true { score += 105 }
         else if isVEVOChannel { score += 85 }
-        else if isArtistChannelMatch(parsed:parsed,knownArtists:knownArtists) { score += 75 }
+        else if authoritative { score += 75 }
         else if verifiedChannel == true && !thirdParty { score += 35 }
 
         if !thirdParty {
@@ -636,42 +641,42 @@ struct FlowMusic:Codable,Sendable {
         let knownArtists = knownArtistSet()
         var order = [String]()
         var aliases = [String:String]()
-        var best = [String:(clip:Clip,score:Int,views:Double)]()
+        var best = [String:(clip:Clip,parsed:Clip.SongParts,score:Int,views:Double)]()
         for clip in clips {
-            let rawKey = clip.songFingerprint
-            let swapped = clip.swappedSongFingerprint
+            let parsed = clip.parsedSongParts()
+            let rawKey = clip.songFingerprint(parsed)
+            let swapped = clip.swappedSongFingerprint(parsed)
             let key = best[rawKey] != nil ? rawKey
                 : aliases[rawKey]
                 ?? swapped.flatMap { best[$0] != nil ? $0 : aliases[$0] }
                 ?? rawKey
-            let score = clip.musicQualityScore(preferred:preferred,knownArtists:knownArtists)
+            let score = clip.musicQualityScore(parsed,preferred:preferred,knownArtists:knownArtists)
             let views = HomeVelocity.parsedViews(clip) ?? 0
             if let existing = best[key] {
                 let betterScore = score > existing.score
                 let betterViews = score == existing.score && views > existing.views
-                if betterScore || betterViews { best[key] = (clip,score,views) }
+                if betterScore || betterViews { best[key] = (clip,parsed,score,views) }
             } else {
                 order.append(key)
-                best[key] = (clip,score,views)
+                best[key] = (clip,parsed,score,views)
             }
             if let swapped, swapped != key, aliases[swapped] == nil {
                 aliases[swapped] = key
             }
         }
-        let winners = order.compactMap { best[$0]?.clip }
+        let winners = order.compactMap { best[$0] }
         var authoritativeSongs = Set<String>()
-        for clip in winners where clip.isAuthoritativeMusicPublisher(knownArtists:knownArtists) {
-            let parsed = clip.parsedSongParts()
-            if !parsed.song.isEmpty {
+        for (clip,parsed,_,_) in winners where !parsed.song.isEmpty {
+            if clip.isTopicChannel || clip.officialArtist == true || clip.isVEVOChannel ||
+                clip.isArtistChannelMatch(parsed:parsed,knownArtists:knownArtists) {
                 authoritativeSongs.insert(parsed.song + clip.songVariantSuffix(parsed.variants))
             }
         }
-        guard !authoritativeSongs.isEmpty else { return winners }
-        return winners.filter { clip in
-            guard clip.isThirdPartyMusicChannel else { return true }
-            let parsed = clip.parsedSongParts()
-            guard !parsed.hadSeparator, !parsed.song.isEmpty else { return true }
-            return !authoritativeSongs.contains(parsed.song + clip.songVariantSuffix(parsed.variants))
+        return winners.compactMap { clip, parsed, _, _ in
+            if !authoritativeSongs.isEmpty, !parsed.hadSeparator, !parsed.song.isEmpty,
+               clip.isThirdPartyMusicChannel,
+               authoritativeSongs.contains(parsed.song + clip.songVariantSuffix(parsed.variants)) { return nil }
+            return clip
         }
     }
 
@@ -936,8 +941,8 @@ struct FlowMusic:Codable,Sendable {
             a.score == b.score ? a.offset < b.offset : a.score > b.score
         }.map(\.clip)
         let primary = ordered.filter { !cooled($0) }
-        var familiar = primary.filter { seen.contains($0.artistKey) || $0.artistKey.isEmpty }
-        var new = primary.filter { !seen.contains($0.artistKey) && !$0.artistKey.isEmpty }.sorted { adjacent($0) && !adjacent($1) }
+        var familiar = primary.filter { seen.contains($0.artistKey) || $0.artistKey.isEmpty }[...]
+        var new = primary.filter { !seen.contains($0.artistKey) && !$0.artistKey.isEmpty }.sorted { adjacent($0) && !adjacent($1) }[...]
         var mixed = [Clip](), novel = 0.0
         while !familiar.isEmpty || !new.isEmpty {
             if !new.isEmpty && (familiar.isEmpty || (novel+0.5)/Double(mixed.count+1) < target) {
@@ -945,12 +950,14 @@ struct FlowMusic:Codable,Sendable {
             } else { mixed.append(familiar.removeFirst()) }
         }
         var out:[Clip] = []
-        while !mixed.isEmpty {
+        var remaining = mixed[...]
+        while !remaining.isEmpty {
             let recent = out.suffix(surface == .radio ? 1 : 2)
-            let pick = mixed.firstIndex { c in
+            let pick = remaining.firstIndex { c in
                 c.artistKey.isEmpty || recent.count < (surface == .radio ? 1 : 2) || recent.contains { $0.artistKey != c.artistKey }
-            } ?? 0
-            out.append(mixed.remove(at:pick))
+            } ?? remaining.startIndex
+            if pick == remaining.startIndex { out.append(remaining.removeFirst()) }
+            else { out.append(remaining.remove(at:pick)) }
         }
         return out + ordered.filter(cooled)
     }

@@ -910,9 +910,9 @@ actor WatchPageCoalescer {
     static let shared = WatchPageCoalescer()
 
     private struct Entry {
-        let id = UUID()
-        let task:Task<Page,Error>
-        var listeners:Set<UUID>
+        let id: UUID
+        let task: Task<Void,Never>
+        var listeners: [UUID:CheckedContinuation<Page,Error>]
     }
 
     private var entries:[String:Entry] = [:]
@@ -920,48 +920,92 @@ actor WatchPageCoalescer {
     func run(key:String,operation:@escaping @Sendable () async throws -> Page) async throws -> Page {
         try Task.checkCancellation()
         let listener = UUID()
-        let entryID:UUID
-        let task:Task<Page,Error>
-        if var existing = entries[key] {
-            existing.listeners.insert(listener)
-            entries[key] = existing
-            entryID = existing.id
-            task = existing.task
-        } else {
-            let created = Task<Page,Error> { try await operation() }
-            let entry = Entry(task:created,listeners:[listener])
-            entries[key] = entry
-            entryID = entry.id
-            task = created
-        }
-        return try await withTaskCancellationHandler {
-            do {
-                let page = try await task.value
-                removeListener(listener,for:key,entryID:entryID,completed:true)
-                try Task.checkCancellation()
-                return page
-            } catch {
-                removeListener(listener,for:key,entryID:entryID,completed:true)
-                throw error
+        let page:Page = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if entries[key] != nil {
+                    entries[key]?.listeners[listener] = continuation
+                    return
+                }
+                let id = UUID()
+                let task = Task {
+                    let result:Result<Page,Error>
+                    do { result = .success(try await operation()) }
+                    catch { result = .failure(error) }
+                    guard let entry = entries[key], entry.id == id else { return }
+                    entries[key] = nil
+                    if case .success(let page) = result, let media = page.media, media.id == key {
+                        metadata.store(media,related:page.clips)
+                    }
+                    for waiter in entry.listeners.values { waiter.resume(with:result) }
+                }
+                entries[key] = Entry(id:id,task:task,listeners:[listener:continuation])
             }
         } onCancel: {
-            Task { await self.removeListener(listener,for:key,entryID:entryID,completed:false) }
+            Task { await self.cancel(listener,for:key) }
+        }
+        try Task.checkCancellation()
+        return page
+    }
+
+    private func cancel(_ listener:UUID,for key:String) {
+        guard let waiter = entries[key]?.listeners.removeValue(forKey:listener) else { return }
+        waiter.resume(throwing:CancellationError())
+        if entries[key]?.listeners.isEmpty == true {
+            entries.removeValue(forKey:key)?.task.cancel()
         }
     }
 
-    private func removeListener(_ listener:UUID,for key:String,entryID:UUID,completed:Bool) {
-        guard var entry = entries[key],entry.id == entryID else { return }
-        if completed {
-            entries[key] = nil
-            return
+    private var metadata = PublicVideoMetadata()
+    func cached(_ id:String) -> PublicVideoMetadata.Value? { metadata.value(id) }
+}
+
+// Only retain stable fields from the cookie-free public watch request.
+// Playback, continuation tokens and explicit refreshes always use a fresh page.
+struct PublicVideoMetadata {
+    struct Value {
+        let fetched:Date
+        var published:Date?
+        var category:String?
+        var tags:[String]
+        var live:Bool?
+        var related:[Clip]?
+    }
+    private var values:[String:Value] = [:]
+    private var order:[String] = []
+    private var relatedOrder:[String] = []
+    let capacity:Int
+
+    init(capacity:Int = 512) { self.capacity = max(1,capacity) }
+
+    mutating func store(_ media:PublicMedia,related:[Clip] = [],now:Date = Date()) {
+        guard media.status == "OK" else { return }
+        if values[media.id] == nil {
+            if order.count == capacity {
+                let oldest = order.removeFirst()
+                values[oldest] = nil
+                relatedOrder.removeAll { $0 == oldest }
+            }
+            order.append(media.id)
         }
-        entry.listeners.remove(listener)
-        if entry.listeners.isEmpty {
-            entries[key] = nil
-            entry.task.cancel()
-        } else {
-            entries[key] = entry
+        // Keep only complete, small batches of public cards for Home seed lookups.
+        relatedOrder.removeAll { $0 == media.id }
+        let keep = !related.isEmpty && related.count <= 100
+        if keep {
+            relatedOrder.append(media.id)
+            if relatedOrder.count > 24 { values[relatedOrder.removeFirst()]?.related = nil }
         }
+        values[media.id] = Value(fetched:now,published:media.published,category:media.category,
+                                 tags:media.tags,live:media.live,related:keep ? related : nil)
+    }
+
+    func value(_ id:String,now:Date = Date()) -> Value? {
+        guard var entry = values[id] else { return nil }
+        let age = now.timeIntervalSince(entry.fetched)
+        guard age >= 0, age < 7 * 86400 else { return nil }
+        if age >= 86400 { entry.category = nil; entry.tags = [] }
+        if age >= 300 { entry.related = nil }
+        if age >= 45 { entry.live = nil }
+        return entry
     }
 }
 
@@ -1035,6 +1079,7 @@ struct Catalog: Sendable {
             let html = String(decoding:data, as:UTF8.self)
             if case .related(let id) = feed {
                 let media = PublicMedia.parse(html, id:id)
+                try Task.checkCancellation()
                 page = (try? FeedParser.initial(html)) ?? Page()
                 page.description = media?.description ?? ""
                 page.tags = media?.tags ?? []
@@ -1046,6 +1091,7 @@ struct Catalog: Sendable {
                 if showcase { page.token = nil }
             }
         }
+        try Task.checkCancellation()
         page.endpoint = previous?.endpoint ?? endpoint
         if (feed == .home || feed == .explore) && page.clips.isEmpty && previous == nil {
             return try await self.page(.search("popular videos this week"))
@@ -1058,6 +1104,17 @@ struct Catalog: Sendable {
         }
         if feed == .live { page.clips = page.clips.filter { $0.live == true } }
         return page
+    }
+
+    func relatedCards(_ id:String,refresh:Bool) async throws -> [Clip] {
+        try Task.checkCancellation()
+        if !refresh, let cards = await WatchPageCoalescer.shared.cached(id)?.related { return cards }
+        return try await page(.related(id)).clips
+    }
+
+    private func publicationDate(_ id:String) async -> Date? {
+        if let date = await WatchPageCoalescer.shared.cached(id)?.published { return date }
+        return try? await page(.related(id)).media?.published
     }
 
     func recentShorts(_ clips:[Clip],now:Date = Date(),maxCheck:Int = 16,timeout:Duration = .seconds(4),targetCount:Int? = nil) async -> [Clip] {
@@ -1078,7 +1135,7 @@ struct Catalog: Sendable {
             }
             for _ in 0..<6 {
                 guard let clip = pending.next() else { break }
-                group.addTask { (clip.id,try? await page(.related(clip.id)).media?.published) }
+                group.addTask { (clip.id,await publicationDate(clip.id)) }
             }
             var finished = 0
             for await result in group {
@@ -1093,7 +1150,7 @@ struct Catalog: Sendable {
                 if finished == missing.count { break }
                 if let targetCount, confirmed >= targetCount { break }
                 if let clip = pending.next() {
-                    group.addTask { (clip.id,try? await page(.related(clip.id)).media?.published) }
+                    group.addTask { (clip.id,await publicationDate(clip.id)) }
                 }
             }
             group.cancelAll()

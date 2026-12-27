@@ -10,18 +10,22 @@ struct MediaSource: Sendable {
     let label: String
     let adaptive: Bool
     var live:Bool?
+    static func isAccessDenial(_ error:Error) -> Bool {
+        guard let kit = error as? YouTubeKitError else { return false }
+        switch kit {
+        case .videoPrivate, .membersOnly, .videoAgeRestricted, .videoRegionBlocked, .videoUnavailable:
+            return true
+        default: return false
+        }
+    }
+
     static func resolve(_ clip: Clip, audio: Bool, alternate: Bool, page: Task<Page?, Never>? = nil) async throws -> Self {
         do { return try await primary(clip, audio:audio, alternate:alternate) }
         catch {
             try Task.checkCancellation()
-            if let kit = error as? YouTubeKitError {
-                switch kit {
-                case .videoPrivate, .membersOnly, .videoAgeRestricted, .videoRegionBlocked, .videoUnavailable:
-                    throw kit
-                default: break
-                }
-            }
+            if isAccessDenial(error) { throw error }
             guard let media = await page?.value?.media, media.id == clip.id else { throw error }
+            try Task.checkCancellation()
             return try media.source(audioOnly:audio)
         }
     }
@@ -49,14 +53,17 @@ struct MediaSource: Sendable {
         guard Clip.valid(clip.id) else { throw PlaybackError.unsupported }
         let video = YouTube(videoID: clip.id, methods: [.local])
         try await video.checkAvailability()
+        try Task.checkCancellation()
         let hls = try? await video.livestreams.first(where: { $0.streamType == .hls })
         try Task.checkCancellation()
         let title = clip.channel.isEmpty ? (try? await video.metadata)?.title : nil
+        try Task.checkCancellation()
         if let hls,clip.live == true || (!audio && !alternate) {
             return Self(url:hls.url,title:title,label:clip.live == true ? "Live HLS" : "Adaptive HLS",adaptive:true)
         }
         if clip.live == true { throw PlaybackError.unsupported }
         let streams = try await video.streams.filter { $0.isNativelyPlayable }
+        try Task.checkCancellation()
         let chosen = audio ? streams.filterAudioOnly().highestAudioBitrateStream() :
             streams.filterVideoAndAudio().highestResolutionStream()
         guard let chosen else {
@@ -64,6 +71,7 @@ struct MediaSource: Sendable {
             throw PlaybackError.unsupported
         }
         try await chosen.waitUntilAvailable()
+        try Task.checkCancellation()
         let format = chosen.videoResolution.map { "\($0)p" } ?? (audio ? "Audio" : "Video")
         return Self(url: chosen.url, title: title, label: format, adaptive: false)
     }
@@ -354,6 +362,13 @@ final class Playback {
             }
         }
         details = Task { [weak self] in
+            if let meta = await WatchPageCoalescer.shared.cached(clip.id),
+               !Task.isCancelled, self?.current?.id == clip.id {
+                if let date = meta.published { self?.current?.published = date }
+                if clip.live == nil, let live = meta.live { self?.current?.live = live }
+                if self?.related.tags.isEmpty == true { self?.related.tags = meta.tags }
+                if let category = meta.category { self?.current?.category = category }
+            }
             if var result = await page.value, !Task.isCancelled, self?.current?.id == clip.id {
                 if let category = result.media?.category { self?.current?.category = category }
                 if let views = result.media?.views { self?.current?.views = views }
