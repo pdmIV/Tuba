@@ -7,12 +7,61 @@ final class InnerTubeHomeTests: XCTestCase {
         XCTAssertNil(HomeMode.active(.hybrid,feed:.home,connected:false,paused:false))
         XCTAssertNil(HomeMode.active(.youtube,feed:.home,connected:true,paused:true))
         XCTAssertNil(HomeMode.active(.youtube,feed:.explore,connected:true,paused:false))
-        XCTAssertNil(HomeMode.active(.youtube,feed:.shorts,connected:true,paused:false))
+        XCTAssertEqual(HomeMode.active(.youtube,feed:.shorts,connected:true,paused:false),.youtube)
+        XCTAssertNil(HomeMode.active(.youtube,feed:.shorts,connected:true,paused:true))
+        XCTAssertNil(HomeMode.active(.youtube,feed:.shorts,connected:false,paused:false))
+        XCTAssertNil(HomeMode.active(.youtube,feed:.shorts,connected:true,paused:false,personalized:false))
+        XCTAssertNil(HomeMode.active(.hybrid,feed:.shorts,connected:true,paused:false))
+        XCTAssertNil(HomeMode.active(.flow,feed:.shorts,connected:true,paused:false))
         XCTAssertFalse(HomeMode.flow.usesYouTube)
         let clips = (0..<5).map { Clip(id:String($0),title:"Test") }
         let blended = HomeMode.blend(youtube:clips,local:[clips[3],clips[0],clips[2],clips[1]])
         XCTAssertEqual(blended.map(\.id),["0","3","2","1"])
     }
+
+    func testSignedShortsKeepYouTubeOrderAndSeparateHome() throws {
+        let data = Data(#"""
+        {"contents":[
+            {"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"Long"}},
+            {"reelItemRenderer":{"videoId":"ccccccccccc","title":"First"}},
+            {"reelItemRenderer":{"videoId":"ccccccccccc","title":"Duplicate"}},
+            {"shortsLockupViewModel":{"videoId":"bbbbbbbbbbb","title":"Second"}},
+            {"reelItemRenderer":{"videoId":"ddddddddddd","title":"Private","isMembersOnly":true}},
+            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}
+        ],"responseContext":{"mainAppWebResponseContext":{"loggedOut":false}}}
+        """#.utf8)
+        for surface in [InnerTubeHome.Surface.shorts, .shortShelves] {
+            let page = try InnerTubeHome.parse(data,previous:nil,surface:surface)
+            XCTAssertEqual(page.clips.map(\.title),["First","Second"])
+            XCTAssertTrue(page.clips.allSatisfy(\.short))
+            XCTAssertEqual(page.token,"next")
+            XCTAssertNil(try InnerTubeHome.parse(data,previous:"next",surface:surface).token)
+            let guest = Data(#"{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"#.utf8)
+            XCTAssertThrowsError(try InnerTubeHome.parse(guest,previous:nil,surface:surface))
+        }
+        XCTAssertEqual(try InnerTubeHome.parse(data,previous:nil).clips.map(\.title),["Long"])
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor func testSequenceMetadataKeepsOrderAndSurvivesQuotaFailure() async {
+        let clips = ["bbbbbbbbbbb","aaaaaaaaaaa"].map { Clip(id:$0,title:"YouTube Short",short:true) }
+        let account = YouTubeAccount(testResponse:{ request in
+            XCTAssertEqual(request.url?.lastPathComponent,"videos")
+            return Data(#"""
+            {"items":[
+                {"id":"aaaaaaaaaaa","snippet":{"title":"Second","channelId":"UC2","channelTitle":"Two"}},
+                {"id":"bbbbbbbbbbb","snippet":{"title":"First","channelId":"UC1","channelTitle":"One"}}
+            ]}
+            """#.utf8)
+        })
+        let result = await account.describeShorts(clips)
+        XCTAssertEqual(result.map(\.title),["First","Second"])
+        XCTAssertEqual(result.map(\.channelID),["UC1","UC2"])
+        let denied = YouTubeAccount(testResponse:{ _ in throw AccountError.api(403) })
+        let fallback = await denied.describeShorts(clips)
+        XCTAssertEqual(fallback,clips)
+    }
+    #endif
 
     func testInnerTubeOrderAndSessionValidation() throws {
         let data = Data(#"""

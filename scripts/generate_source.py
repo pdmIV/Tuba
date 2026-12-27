@@ -245,6 +245,7 @@ def build_source(
         if v.get("downloadURL")
     ]
 
+    latest = kept_versions[0]
     source = {
         "name": metadata["name"],
         "identifier": f"{metadata['bundle_id'].lower()}.source",
@@ -268,6 +269,13 @@ def build_source(
                 "iconURL": icon_url,
                 "category": "entertainment",
                 "beta": True,
+                # Some installers display only the single-version app fields.
+                # Always mirror the newest retained IPA, even on a late CI retry.
+                "version": latest["version"],
+                "versionDate": latest["date"],
+                "versionDescription": latest["localizedDescription"],
+                "downloadURL": latest["downloadURL"],
+                "size": latest["size"],
                 "versions": kept_versions,
             }
         ],

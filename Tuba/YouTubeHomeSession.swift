@@ -7,7 +7,7 @@ import WebKit
 final class YouTubeHomeSession {
     private static let key = "youtubeHomeWebProfile"
     private(set) var identifier: UUID?
-    @ObservationIgnored private var reader: HomeBrowser?
+    @ObservationIgnored private var readers: [InnerTubeHome.Surface:HomeBrowser] = [:]
     @ObservationIgnored private var historyReader: HomeBrowser?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var reportTask: Task<Void, Never>?
@@ -27,8 +27,8 @@ final class YouTubeHomeSession {
     func stopReading(cancelReports: Bool = false) {
         syncTask?.cancel()
         syncTask = nil
-        reader?.view.stopLoading()
-        reader = nil
+        for browser in readers.values { browser.stop() }
+        readers.removeAll()
         if cancelReports {
             reportTask?.cancel()
             reportTask = nil
@@ -183,37 +183,42 @@ final class YouTubeHomeSession {
         throw lastError ?? CatalogError.incompatible
     }
 
-    func page(profile: UUID, channel: String?, after token: String?) async throws -> Page {
+    func page(profile: UUID, channel: String?, after token: String?,
+              surface: InnerTubeHome.Surface = .home) async throws -> Page {
         guard identifier == profile else { throw CancellationError() }
         let expected = channel ?? UserDefaults.standard.string(forKey: "youtubeHistoryOwner")
+        if surface != .home {
+            let other: InnerTubeHome.Surface = surface == .shorts ? .shortShelves : .shorts
+            readers.removeValue(forKey:other)?.stop()
+        }
         var lastError: Error?
         for attempt in 0..<2 {
             try Task.checkCancellation()
             guard identifier == profile else { throw CancellationError() }
             let browser: HomeBrowser
-            if attempt == 0, token != nil, let reader, reader.id == profile, reader.isReusable {
+            if attempt == 0, token != nil, let reader = readers[surface], reader.id == profile, reader.isReusable {
                 browser = reader
             } else {
-                reader?.stop()
+                readers[surface]?.stop()
                 browser = HomeBrowser(id: profile, interactive: false)
-                reader = browser
+                readers[surface] = browser
                 browser.openHome()
             }
             do {
-                let data = try await browser.homeData(channel: expected, after: token)
-                guard identifier == profile, reader === browser else { throw CancellationError() }
+                let data = try await browser.homeData(channel: expected, after: token, shorts: surface == .shorts)
+                guard identifier == profile, readers[surface] === browser else { throw CancellationError() }
                 return try await Task.detached(priority: .userInitiated) {
-                    try InnerTubeHome.parse(data, previous: token)
+                    try InnerTubeHome.parse(data, previous: token, surface: surface)
                 }.value
             } catch {
                 try Task.checkCancellation()
                 guard identifier == profile else { throw CancellationError() }
                 lastError = error
-                if reader === browser {
+                if readers[surface] === browser {
                     browser.stop()
-                    reader = nil
+                    readers[surface] = nil
                 }
-                guard attempt == 0, InnerTubeHome.shouldRetry(error) else { throw error }
+                guard surface != .shorts, attempt == 0, InnerTubeHome.shouldRetry(error) else { throw error }
                 try await Task.sleep(for: .milliseconds(350))
             }
         }
@@ -448,7 +453,7 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (s3) parts.push(`SAPISID3PHASH ${await sign(s3)}`);
         return parts.join(' ');
     };
-    let forceBrowse = Boolean(browseId);
+    let forceBrowse = shorts || Boolean(browseId);
     let data = forceBrowse ? null : window.ytInitialData;
     if (!cursor && !forceBrowse && !hasFeed(data) && document.readyState !== 'complete') return 'pending';
     if (cursor || forceBrowse || !hasFeed(data)) {
@@ -470,26 +475,80 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         const auth = await makeAuth(location.origin);
         if (auth) headers['Authorization'] = auth;
         const apiKey = cfg.get('INNERTUBE_API_KEY');
-        const path = apiKey
-            ? '/youtubei/v1/browse?prettyPrint=false&key=' + encodeURIComponent(String(apiKey))
-            : '/youtubei/v1/browse?prettyPrint=false';
-        const body = cursor ? {context, continuation: cursor} : {context, browseId: browseId || 'FEwhat_to_watch'};
-        let response;
-        try {
-            response = await fetch(path, {
+        const request = async (route, fields) => {
+            const path = '/youtubei/v1/' + route + '?prettyPrint=false'
+                + (apiKey ? '&key=' + encodeURIComponent(String(apiKey)) : '');
+            const response = await fetch(path, {
                 method: 'POST', credentials: 'same-origin', redirect: 'error',
-                headers, body: JSON.stringify(body),
+                headers, body: JSON.stringify({context, ...fields}),
                 signal: AbortSignal.timeout(10000)
             });
-        } catch {
-            return 'retryable';
+            if (response.status === 401 || response.status === 403) throw 'signed-out';
+            if (response.status === 429 || response.status >= 500) throw 'retryable';
+            if (!response.ok) throw 'unavailable';
+            const result = await response.json();
+            if (result?.responseContext?.mainAppWebResponseContext?.loggedOut === true) throw 'signed-out';
+            if (!result || result.error) throw 'unavailable';
+            return result;
+        };
+        try {
+            if (shorts) {
+                // Request the Shorts tab, without choosing a local seed. Never
+                // return player responses, tracking data or stream URLs to Swift.
+                const items = [];
+                const add = (id, details, overlay) => {
+                    if (!id || details?.isLiveContent || details?.isPrivate || details?.isMembersOnly) return;
+                    items.push({reelItemRenderer: {
+                        videoId: id, title: details?.title || overlay?.reelTitleText || 'YouTube Short',
+                        ownerText: details?.author || '', badges: overlay?.badges
+                    }});
+                };
+                let sequenceParams = cursor;
+                if (!cursor) {
+                    const guide = await request('guide', {});
+                    const queue = [guide];
+                    let entry;
+                    while (queue.length && !entry) {
+                        const node = queue.pop();
+                        if (!node || typeof node !== 'object') continue;
+                        const reel = node.reelWatchEndpoint;
+                        if (reel && !reel.videoId && reel.params) entry = reel;
+                        else for (const child of Object.values(node)) {
+                            if (child && typeof child === 'object') queue.push(child);
+                        }
+                    }
+                    if (!entry) throw 'unavailable';
+                    const first = await request('reel/reel_item_watch', {
+                        playerRequest: {videoId: ''}, params: entry.params,
+                        inputType: entry.inputType || 'REEL_WATCH_INPUT_TYPE_SEEDLESS'
+                    });
+                    const player = first.playerResponse;
+                    if (player?.playabilityStatus?.status === 'OK') {
+                        add(player.videoDetails?.videoId, player.videoDetails);
+                    }
+                    sequenceParams = first.sequenceContinuation;
+                }
+                if (sequenceParams) {
+                    const sequence = await request('reel/reel_watch_sequence', {sequenceParams});
+                    for (const item of sequence.entries || []) {
+                        const reel = item.command?.reelWatchEndpoint;
+                        if (!reel || item.adSlotRenderer || item.isAd) continue;
+                        add(reel.videoId, reel.unserializedPrefetchData?.videoDetails,
+                            reel.overlay?.reelPlayerOverlayRenderer);
+                    }
+                    const token = sequence.continuationEndpoint?.continuationCommand?.token;
+                    if (typeof token === 'string' && token) {
+                        items.push({continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token}}}});
+                    }
+                }
+                data = {contents:items};
+            } else {
+                data = await request('browse', cursor ? {continuation:cursor} : {browseId:browseId || 'FEwhat_to_watch'});
+            }
+        } catch (error) {
+            if (error === 'signed-out') return error;
+            return error === 'unavailable' || shorts ? 'unavailable' : 'retryable';
         }
-        if (response.status === 401 || response.status === 403) return 'signed-out';
-        if (response.status === 429 || response.status >= 500) return 'retryable';
-        if (!response.ok) return 'unavailable';
-        try { data = await response.json(); } catch { return 'retryable'; }
-        if (data?.error) return 'unavailable';
-        if (data?.responseContext?.mainAppWebResponseContext?.loggedOut === true) return 'signed-out';
         if (!hasFeed(data)) return 'unavailable';
     }
     if (!data || data.responseContext?.mainAppWebResponseContext?.loggedOut === true) return 'signed-out';
@@ -765,8 +824,8 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         return Data(value.utf8)
     }
 
-    func homeData(channel: String?, after token: String?) async throws -> Data {
-        try await browseData(channel: channel, after: token, browseID: "")
+    func homeData(channel: String?, after token: String?, shorts: Bool = false) async throws -> Data {
+        try await browseData(channel: channel, after: token, browseID: "", shorts: shorts)
     }
 
     func historyData(channel: String?) async throws -> Data {
@@ -788,10 +847,10 @@ private final class HomeBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         _ = try await executePageScript(Self.reportWatchScript, arguments: args)
     }
 
-    private func browseData(channel: String?, after token: String?, browseID: String) async throws -> Data {
+    private func browseData(channel: String?, after token: String?, browseID: String, shorts: Bool = false) async throws -> Data {
         let value = try await executePageScript(
             Self.readHome,
-            arguments: ["cursor": token ?? "", "expected": channel ?? "", "browseId": browseID]
+            arguments: ["cursor": token ?? "", "expected": channel ?? "", "browseId": browseID, "shorts": shorts]
         )
         return Data(value.utf8)
     }

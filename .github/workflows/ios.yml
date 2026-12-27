@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          # Build versions follow stable tags reachable from this checkout.
+          fetch-depth: 0
       - name: Cache XcodeGen
         id: xcodegen-cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -49,6 +51,10 @@ jobs:
           fi
           echo "$HOME/.cache/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
           "$HOME/.cache/xcodegen/xcodegen/bin/xcodegen" version
+      - name: Test linked YouTube feed requests with offline fixtures
+        run: node scripts/test_shorts.cjs
+      - name: Test release versioning and installer metadata
+        run: python3 -B scripts/test_build_version.py
       - name: Generate, build and validate device app
         run: bash scripts/build.sh
       - name: Upload unsigned IPA

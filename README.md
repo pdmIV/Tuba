@@ -120,15 +120,17 @@ Open **Settings → Tuba Cloud** after signing in to your YouTube account to bac
 
 ## Signed-in Home
 
-Choose **Settings → Recommendations → Signed-in Home**. The choice applies to **For You** on Home. Explore, Shorts and Music keep their separate feeds.
+Choose **Settings → Recommendations → Signed-in Home**. Choose **YouTube** to use your linked account’s recommendations in **For You** on both Home and Shorts. Hybrid and FlowNeuro keep the local Shorts feed. Explore and Music are separate.
 
 | Mode | How videos are selected |
 | --- | --- |
 | Hybrid (default) | Combines YouTube Home and local ranks, weighting local position 60% and YouTube position 40% before Tuba’s final quality adjustments. |
-| YouTube | Preserves YouTube’s order for eligible videos. Tuba still filters watched, hidden, disliked, restricted and promoted items, Shorts and recognized music tracks. |
+| YouTube | Keeps YouTube’s order on both feeds and filters watched, hidden, disliked, restricted and promoted items. Home excludes Shorts and recognized music tracks. |
 | FlowNeuro | Uses Tuba’s channel and discovery sources without requesting the signed-in web feed. |
 
 For Hybrid or YouTube, sign in under **YouTube account** first. Then choose **Connect YouTube Home** in Recommendations, sign in to the same channel on YouTube’s website, return to YouTube Home and tap **Connect**. This additional step creates an isolated WebKit session on the device. Tuba reads YouTube’s embedded InnerTube Home data and requests further pages in that web session. Tuba does not ask you to copy cookies or send the Data API token to InnerTube. Choose **Disconnect YouTube Home** to clear the web session independently. Disconnecting your YouTube account also clears it.
+
+In YouTube mode, the Shorts gallery and full-screen player use YouTube’s signed-in Shorts sequence. If the sequence is unavailable, Tuba tries Shorts from your linked Home feed before using local suggestions. YouTube can recommend older Shorts. The local 31-day limit and FlowNeuro ranking do not apply to YouTube’s picks. The setting does not change what Tuba reports to YouTube.
 
 This integration is unofficial. YouTube may refuse embedded sign-in or change the feed format. If the session is missing, expired or returns no usable results, Tuba displays a notice and uses FlowNeuro. Pull to refresh to retry. The existing FlowNeuro learning switch remains separate. With it off, signed-in local ranking uses a fresh profile without reading your learned interests. Pausing history disables the signed-in Home feed.
 
@@ -144,7 +146,7 @@ You can also import Spotify data files without connecting the API: request **Ext
 
 ## Personalized views and history
 
-- Home and Shorts default to **For You** after sign-in. Tuba mixes recent uploads from subscribed channels and creators of liked videos, excluding videos recognized in local or imported history. This applies to FlowNeuro discovery and public fallback suggestions too. Continue Watching is a separate shelf for resuming unfinished videos. **Explore** returns to the public catalog.
+- Home and Shorts default to **For You** after sign-in. The local feed mixes recent uploads from subscribed channels and creators of liked videos. Both local and linked recommendations exclude videos recognized in local or imported history. This applies to FlowNeuro discovery and public fallback suggestions too. Continue Watching is a separate shelf for resuming unfinished videos. **Explore** returns to the public catalog.
 - The Data API does not expose the official Home ranking, Shorts ranking or watch history. For a searchable snapshot, select YouTube and YouTube Music in [Google Takeout](https://takeout.google.com/), select just History in JSON format, unzip it, and open **Settings → Import watch-history.json** to select `history/watch-history.json`. Choose the matching account’s export. Tuba cannot verify which account produced that file. You can also open the import screen from **Library → YouTube history**.
 - **Library → History** combines Tuba's history and the imported snapshot, with separate filters for Videos and Shorts. Imports keep the most recent dated watch for each recognized video ID; entries identified by a Shorts URL are marked as Shorts. The latest raw `watch-history.json` is saved per connected YouTube channel and restored on launch. A build signed with Tuba's iCloud Documents capability can sync automatically. With other signing profiles, use **YouTube history → Choose iCloud Drive folder** once to let Tuba save and restore the snapshot through Files. Previously imported snapshots from older builds need to be reimported once to sync the raw JSON. Takeout files stay out of library exports.
 - **New** means unwatched according to Tuba’s local history and any imported snapshot. Pausing history hides badges. Publication ages appear where the source provides a date. Choose **Settings → Theme → OLED Black** for black backgrounds.
@@ -171,6 +173,12 @@ Tuba is free software. You may redistribute and modify it under the [GNU General
 Use the link for your IPA filename in the [nightly release](https://github.com/pdmIV/Tuba/releases/tag/nightly) or the corresponding stable release. The rolling nightly tag can point to a different build. Each new IPA artifact includes `SOURCE.md` with the full commit, source archive, build instructions and pinned dependency. CI builds also link to their revision in Settings.
 
 Push a `v*` tag to start a stable build. Once the device build and unit tests pass, CI prepares a draft release. Review the draft and publish it manually. When distributing an IPA separately, include its `SOURCE.md` and keep the matching source available to recipients.
+
+## Build versions
+
+A nightly uses the highest of the project version and stable version tags reachable from the build commit. CI adds its workflow run number to the patch number. For example, run 87 on the `0.9.0` line produces `0.9.87` (build 87). The IPA, installer feed and **Settings → Diagnostics** use the same version. Retrying a run keeps its build number.
+
+A stable tag such as `v1.0.0` sets the exact version `1.0.0`. Choose a higher minor or major version when moving from a nightly to a stable release so installers recognize it as an upgrade. Local builds keep the version in `project.yml`.
 
 ## Build and test
 

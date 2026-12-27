@@ -60,8 +60,11 @@ enum HomeMode: String, CaseIterable {
     case youtube = "YouTube"
     case flow = "FlowNeuro"
 
-    static func active(_ choice: HomeMode, feed: Feed, connected: Bool, paused: Bool) -> HomeMode? {
-        feed == .home && connected && !paused ? choice : nil
+    static func active(_ choice: HomeMode, feed: Feed, connected: Bool, paused: Bool,
+                       personalized: Bool = true) -> HomeMode? {
+        guard connected, personalized, !paused else { return nil }
+        if feed == .shorts && choice == .youtube { return .youtube }
+        return feed == .home ? choice : nil
     }
 
     var usesYouTube: Bool { self != .flow }
@@ -83,6 +86,10 @@ enum HomeMode: String, CaseIterable {
 // A continuation belongs to the exact signed-in web profile that returned it.
 // Never give it to Catalog's public browse transport.
 struct InnerTubeHome {
+    enum Surface: Hashable, Sendable {
+        case home, shorts, shortShelves
+    }
+
     static func errorCode(_ error: Error) -> String {
         if error is CancellationError { return "cancelled" }
         if let home = error as? HomeConnectionError {
@@ -112,7 +119,7 @@ struct InnerTubeHome {
         return true
     }
 
-    static func parse(_ data: Data, previous: String?) throws -> Page {
+    static func parse(_ data: Data, previous: String?, surface: Surface = .home) throws -> Page {
         guard data.count <= 12_000_000,
               let root = try JSONSerialization.jsonObject(with: data) as? ObjectMap,
               root["error"] == nil else { throw CatalogError.incompatible }
@@ -120,7 +127,12 @@ struct InnerTubeHome {
         let web = context?["mainAppWebResponseContext"] as? ObjectMap
         if web?["loggedOut"] as? Bool == true { throw CatalogError.restricted }
         var page = try FeedParser.parse(data)
-        page.clips.removeAll { $0.short || $0.musicTrack }
+        switch surface {
+        case .home: page.clips.removeAll { $0.short || $0.musicTrack }
+        case .shorts, .shortShelves:
+            // Keep music Shorts and older picks in YouTube's original order.
+            page.clips.removeAll { !$0.short || $0.live == true }
+        }
         if page.token == previous || page.token?.isEmpty == true { page.token = nil }
         // Protobuf responses may omit loggedOut when false. Reject missing loggedOut
         // on continuations only when the payload lacks authenticated feed content.

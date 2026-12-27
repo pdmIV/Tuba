@@ -275,7 +275,7 @@ struct Browsing: View {
     var flowActive:Bool { flowNeuro && !library.privateMode && (source == .home || source == .shorts) }
     var forYou:Bool { account.connected && personalized && ((source == .home && !library.privateMode) || source == .shorts) }
     private var key:FeedKey {
-        let mode = HomeMode.active(homeMode,feed:source,connected:account.connected,paused:library.privateMode)
+        let mode = HomeMode.active(homeMode,feed:source,connected:account.connected,paused:library.privateMode,personalized:personalized)
         return FeedKey(session:account.sessionID,feed:source,account:forYou ? account.feedID : nil,
                        flow:flowActive,discover:discovery,homeMode:mode,
                        homeProfile:mode?.usesYouTube == true ? account.homeSession.identifier : nil)
@@ -469,7 +469,7 @@ struct Browsing: View {
     private func shortSession(_ clips:[Clip],initial:String) -> ShortSession {
         let origin = key
         return ShortSession(clips:clips,initial:initial,more:{
-            guard key == origin,!busy,(hasReserve || !window.channels.isEmpty || (page.token != nil && !page.version.isEmpty)) else { return [] }
+            guard key == origin,!busy,canLoadMore else { return [] }
             let before = page.clips.count
             await load(more:true)
             guard key == origin,!Task.isCancelled else { return [] }
@@ -606,7 +606,7 @@ struct Browsing: View {
             window = FeedWindow(page:Page(clips:library.data.home))
             loadedKey = requested
         }
-        if personal && !(request == .shorts && autoPlayShorts && !more) { await account.historyRestore?.value }
+        if personal && !(request == .shorts && requested.homeProfile == nil && autoPlayShorts && !more) { await account.historyRestore?.value }
         guard !Task.isCancelled,id == requestID,requested == key else { return }
         let previousRows = visible
         let previousIDs = Set(previousRows.prefix(30).map(\.id))
@@ -622,7 +622,7 @@ struct Browsing: View {
             let watched = history
             let hidden = library.data.hidden
             result.page.clips.removeAll {
-                hidden.contains($0.id) || !watched.allows($0.id,personal:personal) ||
+                hidden.contains($0.id) || library.membersOnly.contains($0.id) || !watched.allows($0.id,personal:personal) ||
                     (usesRatingFilter && (library.data.disliked?.contains($0.id) == true || account.ratings[$0.id] == .dislike))
             }
             if feed == .home,!preserveOrder,!more,refreshSeed != 0 {
@@ -688,12 +688,37 @@ struct Browsing: View {
                     let watched = history
                     let blocked = library.data.hidden.union(library.membersOnly).union(library.data.disliked ?? [])
                     let ratings = account.ratings
-                    var result = try await InnerTubeHome.load(after:more ? page.token : nil,excluding:known) { clip in
-                        !watched.seen(clip.id) && !blocked.contains(clip.id) && ratings[clip.id] != .dislike
-                    } fetch: { cursor in
-                        guard key == requested else { throw CancellationError() }
-                        return try await account.homeSession.page(profile:profile,channel:account.channel?.id,after:cursor)
+                    func linkedPage(_ surface:InnerTubeHome.Surface, after token:String?) async throws -> Page {
+                        try await InnerTubeHome.load(after:token,excluding:known) { clip in
+                            !watched.seen(clip.id) && !blocked.contains(clip.id) && ratings[clip.id] != .dislike
+                        } fetch: { cursor in
+                            guard key == requested else { throw CancellationError() }
+                            return try await account.homeSession.page(profile:profile,channel:account.channel?.id,
+                                                                      after:cursor,surface:surface)
+                        }
                     }
+                    let token = more ? page.token : nil
+                    if request == .shorts {
+                        var shelves = more && window.youtubeShortShelves
+                        var result:Page
+                        do {
+                            result = try await linkedPage(shelves ? .shortShelves : .shorts,after:token)
+                        } catch {
+                            try Task.checkCancellation()
+                            guard key == requested, !(error is CancellationError) else { throw CancellationError() }
+                            guard !shelves, !(error is HomeConnectionError), (error as? CatalogError) != .restricted else { throw error }
+                            // A reel sequence token is never a Home browse token.
+                            shelves = true
+                            result = try await linkedPage(.shortShelves,after:nil)
+                        }
+                        guard key == requested else { throw CancellationError() }
+                        result.clips = await account.describeShorts(result.clips)
+                        try Task.checkCancellation()
+                        guard key == requested else { throw CancellationError() }
+                        return FeedWindow(page:result,notice:shelves ? "Showing Shorts from your YouTube Home." : nil,
+                                          youtubeHome:true,youtubeShortShelves:shelves)
+                    }
+                    var result = try await linkedPage(.home,after:token)
                     guard key == requested else { throw CancellationError() }
                     if mode == .youtube { return FeedWindow(page:result,youtubeHome:true) }
                     var recommendation = await ranked(result.clips,more:more)
@@ -704,6 +729,9 @@ struct Browsing: View {
                 } catch {
                     try Task.checkCancellation()
                     guard key == requested else { throw CancellationError() }
+                    if error is CancellationError { throw error }
+                    // Never silently splice Explore into an active YouTube Shorts session.
+                    if request == .shorts && more { throw error }
                     failureCode = InnerTubeHome.errorCode(error)
                 }
             }
@@ -717,7 +745,8 @@ struct Browsing: View {
             } else {
                 reason = "YouTube Home unavailable. Refresh to retry."
             }
-            local.notice = ["Using FlowNeuro. " + reason,local.notice].compactMap { $0 }.joined(separator:" ")
+            let fallback = request == .shorts ? "Using local Shorts. " : "Using FlowNeuro. "
+            local.notice = [fallback + reason,local.notice].compactMap { $0 }.joined(separator:" ")
             return local
         }
         return try await fetchLocal(request,personal:personal,more:more,previousIDs:previousIDs)

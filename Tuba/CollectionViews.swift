@@ -419,7 +419,9 @@ struct Preferences: View {
                             Task { try? await Task.sleep(for:.milliseconds(450)); player.play(.sample) }
                         }
                         NavigationLink("Open source licenses") { LicensesView() }
-                        LabeledContent("Tuba",value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+                        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+                        LabeledContent("Tuba",value:"\(version) (build \(build))")
                         LabeledContent("Developer",value:"Peter D. Mora IV")
                         Link("GitHub repository",destination:URL(string:"https://github.com/pdmIV/Tuba")!)
                     }
@@ -456,7 +458,7 @@ private struct RecommendationSettings:View {
                 }.accessibilityIdentifier("home-mode")
                 switch mode {
                 case .hybrid: Text("Rank YouTube Home videos with Tuba’s local recommendations.")
-                case .youtube: Text("Keep YouTube’s order and apply your watch history and visibility filters.")
+                case .youtube: Text("Use YouTube’s recommendations in order for Home and Shorts in For You. Tuba still filters watched, hidden and disliked videos.")
                 case .flow: Text("Build Home from subscriptions, liked channels and local recommendations.")
                 }
                 if account.homeSession.identifier != nil {

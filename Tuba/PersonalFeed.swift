@@ -32,6 +32,7 @@ struct FeedWindow {
     var recommendation:FlowResult?
     var fromReserve = false
     var youtubeHome = false
+    var youtubeShortShelves = false
 
     // Commit rows and pagination together. A failed refresh must not consume
     // channel seeds or invalidate the previous continuation.
@@ -68,6 +69,7 @@ struct VideoBatch:Decodable {
         struct Snippet:Decodable {
             let channelId:String
             let channelTitle:String
+            let title:String?
             let publishedAt:String?
         }
         let id:String
@@ -171,6 +173,27 @@ extension YouTubeAccount {
         }
         try Task.checkCancellation()
         return PersonalFeed.channels(subscriptions:subscriptions,liked:liked)
+    }
+
+    // Reel sequence entries often provide only an ID. Fetch titles and
+    // creators in a single batch, retaining the sequence order on API failure.
+    func describeShorts(_ clips:[Clip]) async -> [Clip] {
+        let missing = clips.filter { $0.channel.isEmpty || $0.title == "YouTube Short" }
+        guard !missing.isEmpty, !Task.isCancelled,
+              let data = try? await api("videos",["part":"snippet","id":missing.prefix(50).map(\.id).joined(separator:","),
+                    "fields":"items(id,snippet(channelId,channelTitle,title,publishedAt))"]),
+              let videos = try? JSONDecoder().decode(VideoBatch.self,from:data) else { return clips }
+        var snippets = [String:VideoBatch.Item.Snippet]()
+        for video in videos.items { snippets[video.id] = video.snippet }
+        return clips.map { clip in
+            guard let item = snippets[clip.id] else { return clip }
+            var value = clip
+            if let title = item.title, !title.isEmpty { value.title = title }
+            value.channelID = item.channelId
+            value.channel = item.channelTitle
+            if let date = item.publishedAt { value.published = Clip.publication(date) }
+            return value
+        }
     }
 
     func dates(_ clips:[Clip],includeRelative:Bool = false) async -> [Clip] {

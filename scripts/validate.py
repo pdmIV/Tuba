@@ -5,6 +5,7 @@ import plistlib
 import subprocess
 from zipfile import ZipFile
 
+from build_version import current_version
 from generate_source import source_links
 
 root = Path("build/pack")
@@ -14,6 +15,7 @@ assert info["CFBundleIdentifier"] == "io.github.pdmiv.Tuba"
 assert info["MinimumOSVersion"] == "26.0"
 assert "audio" in info["UIBackgroundModes"]
 assert info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
+assert info["CFBundleShortVersionString"] == current_version()
 assert info["CFBundleVersion"] == os.environ.get("GITHUB_RUN_NUMBER", "1")
 for notice in ("Flow-License.txt", "YouTubeKit-License.txt", "Snowball-License.txt"):
     assert (app / notice).read_text(encoding="utf-8").strip(), f"Missing license: {notice}"
