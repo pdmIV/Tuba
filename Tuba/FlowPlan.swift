@@ -296,7 +296,7 @@ extension FlowProfile {
         let extra = preferred.subtracting(covered).subtracting(preferences?.blocked ?? []).sorted()
         tiers[1] += rng.shuffle(extra).prefix(3)
         let all = tiers.flatMap { rng.shuffle($0) }
-        var candidates = FlowDiversity.rotate(all,recent:corpus?.recentQueries ?? []).map {
+        var candidates = FlowDiversity.rotate(all,recent:corpus?.recentQueries ?? [],corpus:corpus).map {
             FlowSpelling.surface($0,forms:corpus?.displayForms ?? [:])
         }
         if let staleQueries,!staleQueries.isEmpty {
@@ -307,7 +307,7 @@ extension FlowProfile {
             }
             if fresh.count >= 3 { candidates = fresh }
         }
-        let cooldown = FlowCooldown(cooledSubjects,now:now)
+        let cooldown = FlowCooldown(cooledSubjects,now:now,corpus:corpus)
         let awake = candidates.filter { cooldown.subject($0)?.limit != 0 }
         return awake.count >= 3 ? awake : candidates
     }
@@ -349,8 +349,8 @@ struct FlowSeed:Codable,Sendable {
         }
         return w*recency
     }
-    func group(scores:[String:Double]) -> String {
-        let words = FlowText.table.words(title)
+    func group(scores:[String:Double],corpus:FlowCorpus? = nil) -> String {
+        let words = FlowText.table.words(title,corpus:corpus)
         if let word = words.max(by:{scores[$0,default:0] < scores[$1,default:0]}),scores[word,default:0] >= 0.05 { return word }
         for word in words {
             if let name = FlowSeed.catalog[word] { return name }
@@ -368,7 +368,7 @@ struct FlowSeed:Codable,Sendable {
         return result
     }()
     static func select(_ all:[Self],limit:Int,shorts:Bool,now:Date,blocked:Set<String> = [],
-                       cooled:Set<String> = [],scores:[String:Double] = [:]) -> [String] {
+                       cooled:Set<String> = [],scores:[String:Double] = [:],corpus:FlowCorpus? = nil) -> [String] {
         let eligible = all.filter { seed in
             guard !seed.id.isEmpty,!blocked.contains(seed.channel),shorts || !seed.short else { return false }
             if seed.source != .watch { return true }
@@ -387,7 +387,7 @@ struct FlowSeed:Codable,Sendable {
         for cap in 1...(shorts ? 1 : 2) {
             for item in sorted where !ids.contains(item.id) {
                 if ids.count >= limit { return ids }
-                let key = shorts ? (item.channel.isEmpty ? item.id : item.channel) : item.group(scores:scores)
+                let key = shorts ? (item.channel.isEmpty ? item.id : item.channel) : item.group(scores:scores,corpus:corpus)
                 if counts[key,default:0] < cap { counts[key,default:0] += 1; ids.append(item.id) }
             }
         }
@@ -436,7 +436,7 @@ struct FlowPlan:Sendable {
         let items = seeds.seeds ?? []
         let saved = Set(items.filter { $0.source == .save }.map(\.id))
         let cooled = Set((seeds.seedTimes ?? [:]).filter { now.timeIntervalSince($0.value) < (saved.contains($0.key) ? 10800 : 21600) }.keys)
-        seed = FlowSeed.select(items,limit:1,shorts:shorts,now:now,blocked:blocked,cooled:cooled,scores:profile.general.terms).first
+        seed = FlowSeed.select(items,limit:1,shorts:shorts,now:now,blocked:blocked,cooled:cooled,scores:profile.general.terms,corpus:profile.corpus).first
         if seed == nil && items.isEmpty && blocked.isEmpty {
             seed = seeds.finished.first { Clip.valid($0) && !cooled.contains($0) }
         }
@@ -584,7 +584,7 @@ extension FlowState {
             guard let last = home.impressions[clip.id] else { return false }
             return now.timeIntervalSince(last.date) < (last.count >= 2 ? 216000 : 21600)
         }
-        let cooldown = FlowCooldown(home.cooledSubjects,now:now)
+        let cooldown = FlowCooldown(home.cooledSubjects,now:now,corpus:home.corpus)
         let unseen = distinct.filter { !shown($0) && cooldown.subject($0.title)?.limit != 0 }.prefix(freshSlots)
         let seen = distinct.filter(shown).prefix(freshSlots)
         let taken = Set((unseen + seen).map(\.id))

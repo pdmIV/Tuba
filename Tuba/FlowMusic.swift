@@ -391,6 +391,7 @@ struct FlowMusic:Codable,Sendable {
                 existing += neighbours.filter { $0 != key && dedup.insert($0).inserted }
                 related?[key] = Array(existing.prefix(16))
             }
+            for (id,owner) in skipArtists ?? [:] where owner == old { skipArtists?[id] = key }
             for (id,track) in tracks where track.artistKey == old { tracks[id]?.channelID = key }
         }
     }

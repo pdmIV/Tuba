@@ -541,7 +541,7 @@ final class Playback {
             return
         }
         flushWatchProgress(state: .paused)
-        if seekTarget == nil { lesson.sample(player.currentTime().seconds) }
+        if seekTarget == nil { lesson.sample(player.currentTime().seconds,rate:Double(speed)) }
         lesson.anchor(target)
         watchReporter.anchor(at: target)
         let id = UUID()
@@ -607,7 +607,7 @@ final class Playback {
         defer { lesson = FlowWatch() }
         guard let current, current != .sample, !library.privateMode,!disliked(current) else { return }
         if seekTarget == nil,player.currentItem?.status == .readyToPlay {
-            lesson.sample(player.currentTime().seconds)
+            lesson.sample(player.currentTime().seconds,rate:Double(speed))
         }
         if !isLive,duration > 0 {
             let interrupted = error != nil || loading || duration < 30
@@ -626,7 +626,7 @@ final class Playback {
                     lane:library.flow.origin(for:current.id),
                     positive:isWatch,
                     skipped:isSkip,
-                    tags:related.tags
+                    tags:related.tags,corpus:library.flow.state.home.corpus
                 )
             }
         }
@@ -828,7 +828,7 @@ final class Playback {
                 if t.isFinite {
                     if self.playing, let clip = self.current, clip != .sample && !self.library.privateMode {
                         if t > 0 && !self.library.data.seen(clip.id) { self.library.data.markSeen(clip.id) }
-                        self.lesson.sample(t)
+                        self.lesson.sample(t,rate:Double(self.player.rate))
                         if self.library.flow.enabled && !self.disliked(clip) {
                             self.completeShortIfNeeded()
                             if !self.lesson.opened && !clip.short {
@@ -855,7 +855,7 @@ final class Playback {
                     guard self.seekTarget == nil,self.wantsPlayback else { return }
                     if self.duration > 0 {
                         self.elapsed = self.duration
-                        if self.library.flow.enabled && !self.library.privateMode { self.lesson.sample(self.duration); self.completeShortIfNeeded() }
+                        if self.library.flow.enabled && !self.library.privateMode { self.lesson.sample(self.duration,rate:Double(self.speed)); self.completeShortIfNeeded() }
                     }
                     self.flushWatchProgress(state: .ended)
                     self.savePosition()

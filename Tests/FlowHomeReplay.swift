@@ -176,7 +176,8 @@ struct HomeReplay:Decodable {
             graph[g.video.id] = FlowGraphHit(rank:g.graphRank,count:g.seedResultCount,seed:g.seedScore,hits:g.hitCount)
         }
         var vectors:[String:FlowFeatures] = [:],actual:[String:Double] = [:],rows:[String:[String]] = [:],ids:[String] = []
-        _ = state.assemble(clips,origins:sources,isShort:false,subscribed:subscribed,
+        let started = ContinuousClock.now
+        let rendered = state.assemble(clips,origins:sources,isShort:false,subscribed:subscribed,
             progress:state.home.progress ?? [:],session:nil,previous:[],more:false,now:now,
             subjects:subjects,graph:graph,calendar:cal,observe:{ _,c,f in vectors[c.id]=f },
             score:{ actual[$0]=$1 },assembled:{ pools,pins,page in
@@ -184,6 +185,37 @@ struct HomeReplay:Decodable {
                 for lane in [FlowLane.subs,.related,.discovery,.memory] { rows[String(describing:lane)] = pools[lane,default:[]].map(\.id) }
                 ids = page.clips.map(\.id)
             })
+        #if FLOW_PORTABLE
+        if CommandLine.arguments.contains("--quality") {
+            let elapsed = started.duration(to:.now)
+            let top = Array(rendered.clips.prefix(10))
+            let topics = Set(top.compactMap { vectors[$0.id]?.dominant })
+            let seen = Set(snapshot.watched)
+            let repeats = top.filter { seen.contains($0.id) }.count
+            print("Home assembly including tracing",elapsed,"unique topics",topics.count,"repeats",repeats,"of",top.count)
+            if let path = ProcessInfo.processInfo.environment["FLOW_LABELS"] {
+                do {
+                    let labels = try JSONDecoder().decode([String:Int].self,from:Data(contentsOf:URL(fileURLWithPath:path)))
+                    let pool = Set(clips.map(\.id))
+                    guard pool.allSatisfy({ (-1...3).contains(labels[$0] ?? -2) }) else {
+                        return ["Missing or invalid candidate labels"]
+                    }
+                    func dcg(_ grades:[Int]) -> Double {
+                        grades.prefix(10).enumerated().reduce(0.0) { sum,pair in
+                            sum + (pow(2.0,Double(max(0,pair.element)))-1)/log2(Double(pair.offset+2))
+                        }
+                    }
+                    let grades = top.map { labels[$0.id] ?? 0 }
+                    let ideal = dcg(pool.compactMap { labels[$0] }.sorted(by:>))
+                    print("Precision@10",Double(grades.filter { $0 > 0 }.count)/10,
+                          "NDCG@10",ideal > 0 ? dcg(grades)/ideal : 0,
+                          "skip rate",Double(grades.filter { $0 < 0 }.count)/Double(max(1,grades.count)))
+                } catch { return ["Invalid FLOW_LABELS file: \(error)"] }
+            }
+        }
+        #else
+        _ = (started,rendered)
+        #endif
         var failures:[String] = []
         var corpus = state.home.corpus ?? FlowCorpus()
         corpus.refreshChips(state.home.groups(),preferred:state.home.preferences?.preferred ?? [],now:now)

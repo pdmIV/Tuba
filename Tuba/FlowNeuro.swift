@@ -876,6 +876,7 @@ struct FlowState:Codable,Sendable {
 
 struct FlowWatch {
     private(set) var peak = 0.0 // Unique media seconds covered in this session.
+    private(set) var activeSeconds = 0.0
     private var cursor = 0.0
     private var intervals:[Range<Double>] = []
     mutating func anchor(_ position:Double) {
@@ -885,10 +886,11 @@ struct FlowWatch {
     var terminal = false
     var stoppedAt:Double?
     mutating func stop() { stoppedAt = peak }
-    mutating func sample(_ position:Double) {
+    mutating func sample(_ position:Double,rate:Double = 1) {
         guard position.isFinite,position >= 0 else { return }
         defer { cursor = position }
         guard position > cursor else { return }
+        activeSeconds += (position-cursor) / (rate.isFinite && rate > 0 ? rate : 1)
         var lo = cursor, hi = position
         var i = intervals.count
         while i > 0 && intervals[i-1].lowerBound > hi { i -= 1 }
@@ -908,13 +910,13 @@ struct FlowWatch {
     mutating func completeShort(duration:Double) -> FlowAction? {
         guard !terminal,duration > 0,peak/duration >= 0.9 else { return nil }
         terminal = true
-        return peak < 2 ? .skip : .watch(min(1,peak/duration),min(peak,duration)/60)
+        return peak < 2 ? .skip : .watch(min(1,peak/duration),min(activeSeconds,duration)/60)
     }
 
     func signal(duration:Double,short:Bool,interrupted:Bool = false) -> FlowAction? {
         guard !terminal,duration > 0,peak > 0 else { return nil }
         let fraction = min(1,peak / duration)
-        if fraction >= (short ? 0.6 : 0.2) { return .watch(fraction,min(duration,peak)/60) }
+        if fraction >= (short ? 0.6 : 0.2) { return .watch(fraction,min(duration,activeSeconds)/60) }
         guard !interrupted,stoppedAt == nil else { return nil }
         if short { return fraction < 0.3 && peak < 15 ? .skip : nil }
         return peak >= 10 ? .skip : nil
@@ -933,7 +935,6 @@ final class FlowEngine {
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var origins:[String:FlowLane] = [:]
     func origin(for id:String) -> FlowLane? { origins[id] }
-    var laneOrigins:[String:FlowLane] { origins }
     @ObservationIgnored private var paused = false
     @ObservationIgnored var onCloudEvent: ((FlowCloudEvent) -> Void)?
     @ObservationIgnored var onCloudMutation: (() -> Void)?

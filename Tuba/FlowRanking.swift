@@ -83,9 +83,9 @@ enum FlowDiversity {
         }
         return kept.count < 10 ? first : kept
     }
-    static func rotate(_ queries:[String],recent:[Set<String>]) -> [String] {
+    static func rotate(_ queries:[String],recent:[Set<String>],corpus:FlowCorpus? = nil) -> [String] {
         let fresh = queries.filter { q in
-            let terms = Set(FlowText.table.words(q))
+            let terms = Set(FlowText.table.words(q,corpus:corpus))
             return !recent.contains { overlap($0,terms) > 0.4 }
         }
         return fresh.count >= 4 ? fresh : fresh + queries.filter { !fresh.contains($0) }

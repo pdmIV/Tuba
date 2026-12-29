@@ -483,9 +483,11 @@ struct FlowText:Decodable,Sendable {
         return index.mapValues { $0.sorted(by:>) }
     }()
     private static let tokenCache = FlowMemo<[String]>(2048)
+    private static let wordCache = FlowMemo<[String]>(2048)
     private static let stemCache = FlowMemo<String>(8192)
     static func clearCaches() {
         tokenCache.clear()
+        wordCache.clear()
         stemCache.clear()
     }
     func pieces(_ input:String) -> [String] {
@@ -594,7 +596,12 @@ struct FlowText:Decodable,Sendable {
     }
     func words(_ input:String) -> [String] { chunks(input).flatMap{$0} }
     func words(_ input:String,corpus:FlowCorpus?) -> [String] {
-        chunks(input,profile:corpus?.languageProfile ?? "en",keyLanguage:corpus?.keyLanguage ?? "en").flatMap { $0 }
+        let profile = corpus?.languageProfile ?? "en", language = corpus?.keyLanguage ?? "en"
+        func extract() -> [String] {
+            chunks(input,profile:profile,keyLanguage:language).flatMap { $0 }
+        }
+        guard input.utf8.count <= 512 else { return extract() }
+        return Self.wordCache.get(profile+"|"+language+"|"+input,extract)
     }
 
     // NeuroDisplayForms.spellingsIn preserves the title's typography, including

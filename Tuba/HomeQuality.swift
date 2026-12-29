@@ -198,7 +198,7 @@ struct HomeQualityState: Codable, Sendable {
         trim()
     }
 
-    mutating func recordOutcome(clip: Clip, lane: FlowLane?, positive: Bool, skipped: Bool, tags: [String], now: Date) {
+    mutating func recordOutcome(clip: Clip, lane: FlowLane?, positive: Bool, skipped: Bool, tags: [String], now: Date, corpus:FlowCorpus? = nil) {
         if !clip.channelID.isEmpty {
             var stats = channels[clip.channelID, default: ChannelStats()]
             stats.clicks = min(100_000, stats.clicks + 1)
@@ -213,7 +213,7 @@ struct HomeQualityState: Codable, Sendable {
             lanes[lane.rawValue] = l
         }
         if positive && !clip.short && clip.live != true && !clip.musicTrack {
-            let terms = Self.extractTerms(title: clip.title, tags: tags)
+            let terms = Self.extractTerms(title: clip.title, tags: tags,corpus:corpus)
             if !terms.isEmpty {
                 mood = Array((mood.filter { now.timeIntervalSince($0.date) <= Self.moodWindow } + [MoodEntry(terms: terms, date: now)]).suffix(3))
             }
@@ -247,10 +247,10 @@ struct HomeQualityState: Codable, Sendable {
     }
 
     // Short-lived boost aligned to the last 2–3 non-skipped videos watched within 90 minutes.
-    func moodBoost(_ clip: Clip, now: Date) -> Double {
+    func moodBoost(_ clip: Clip, now: Date,corpus:FlowCorpus? = nil) -> Double {
         let active = mood.filter { now.timeIntervalSince($0.date) <= Self.moodWindow && now >= $0.date }
         guard !active.isEmpty else { return 0 }
-        let clipTerms = Set(Self.extractTerms(title: clip.title, tags: []))
+        let clipTerms = Set(Self.extractTerms(title: clip.title, tags: [],corpus:corpus))
         guard !clipTerms.isEmpty else { return 0 }
         var weights = [String:Double]()
         for (index, entry) in active.enumerated() {
@@ -263,14 +263,14 @@ struct HomeQualityState: Codable, Sendable {
         return min(0.20, overlap * 0.07)
     }
 
-    static func extractTerms(title: String, tags: [String]) -> [String] {
+    static func extractTerms(title: String, tags: [String],corpus:FlowCorpus? = nil) -> [String] {
         var terms = [String]()
         var seen = Set<String>()
-        for word in FlowText.table.words(title) where word.count >= 3 {
+        for word in FlowText.table.words(title,corpus:corpus) where word.count >= 3 {
             if seen.insert(word).inserted { terms.append(word) }
         }
         for tag in tags.prefix(10) {
-            for word in FlowText.table.words(tag) where word.count >= 3 {
+            for word in FlowText.table.words(tag,corpus:corpus) where word.count >= 3 {
                 if seen.insert(word).inserted { terms.append(word) }
             }
         }
@@ -311,10 +311,10 @@ final class HomeQuality {
         onImpression?()
     }
 
-    func recordOutcome(clip: Clip, lane: FlowLane?, positive: Bool, skipped: Bool, tags: [String] = [], now: Date = Date()) {
+    func recordOutcome(clip: Clip, lane: FlowLane?, positive: Bool, skipped: Bool, tags: [String] = [], now: Date = Date(), corpus:FlowCorpus? = nil) {
         guard !clip.short, clip.live != true, !clip.musicTrack else { return }
         var next = state
-        next.recordOutcome(clip: clip, lane: lane, positive: positive, skipped: skipped, tags: tags, now: now)
+        next.recordOutcome(clip: clip, lane: lane, positive: positive, skipped: skipped, tags: tags, now: now,corpus:corpus)
         state = next
         save()
         onChange?()
@@ -370,7 +370,7 @@ final class HomeQuality {
         consensus: [String:HomeConsensusHit],
         origins: [String:FlowLane],
         now: Date = Date(),
-        preserveTop: Int = 2
+        preserveTop: Int = 2, corpus:FlowCorpus? = nil
     ) -> [Clip] {
         guard clips.count > preserveTop + 1 else { return clips }
         let pinned = Array(clips.prefix(preserveTop))
@@ -384,7 +384,7 @@ final class HomeQuality {
             let gBoost = consensus[clip.id]?.boost ?? 0
             let lBoost = state.laneBoost(origins[clip.id])
             let cBoost = state.channelBoost(clip.channelID)
-            let mBoost = state.moodBoost(clip, now: now)
+            let mBoost = state.moodBoost(clip, now: now,corpus:corpus)
             return (clip, base + vBoost + gBoost + lBoost + cBoost + mBoost, index)
         }
         return pinned + scored.sorted { ($0.1, -$0.2) > ($1.1, -$1.2) }.map(\.0)

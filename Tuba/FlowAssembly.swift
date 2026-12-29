@@ -18,7 +18,9 @@ import Foundation
 // of topic preferences, "Not interested" and the watch history.
 struct FlowCooldown:Sendable {
     let active:[(key:String,words:Set<String>,limit:Int)]
-    init(_ dates:[String:Date]?,now:Date) {
+    private let corpus:FlowCorpus?
+    init(_ dates:[String:Date]?,now:Date,corpus:FlowCorpus? = nil) {
+        self.corpus = corpus
         active = (dates ?? [:]).sortedByWeight.compactMap { key,date in
             let elapsed = now.timeIntervalSince(date)
             guard elapsed < 604800,!key.isEmpty else { return nil }
@@ -27,7 +29,7 @@ struct FlowCooldown:Sendable {
     }
     func subject(_ title:String) -> (key:String,limit:Int)? {
         guard !active.isEmpty else { return nil }
-        var words = Set(FlowText.table.words(title).flatMap { $0.components(separatedBy:" ") })
+        var words = Set(FlowText.table.words(title,corpus:corpus).flatMap { $0.components(separatedBy:" ") })
         for token in title.split(whereSeparator:{ !$0.isLetter && !$0.isNumber }) where token.allSatisfy(\.isNumber) {
             words.insert(String(token))
         }

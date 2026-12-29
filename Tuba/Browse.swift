@@ -1040,7 +1040,7 @@ struct Browsing: View {
                 var existing = Set(target.clips.map(\.id))
                 let profile = flowActive && library.flow.enabled ? library.flow.state.home : nil
                 let now = Date()
-                let cooldown = FlowCooldown(profile?.cooledSubjects,now:now)
+                let cooldown = FlowCooldown(profile?.cooledSubjects,now:now,corpus:profile?.corpus)
                 let injected = related.clips.filter { clip in
                     (consensusHits[clip.id]?.seedCount ?? 0) >= 2 &&
                         !clip.musicTrack &&
@@ -1063,7 +1063,7 @@ struct Browsing: View {
             consensus:consensusHits,
             origins:origins,
             now:Date(),
-            preserveTop:more ? 0 : 2
+            preserveTop:more ? 0 : 2,corpus:flowActive ? library.flow.state.home.corpus : nil
         )
     }
 }

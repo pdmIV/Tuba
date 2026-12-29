@@ -68,6 +68,8 @@ Swift-only checks exercise queued learning, seek and interruption handling, like
 
 For a local timing check, run `bash Replay/run.sh --bench`. After comparison warms the model, this ranks 512 variants of the 12 records with 100 rotating channel IDs, 100 times. It excludes startup, network calls, feed assembly and rendering. A Windows Swift 6.2 optimized run after the pacing optimization took 4.32 seconds for 100 iterations, with 5,300 results. This run preceded the final display spelling and interest button changes. Treat timings as local observations. The devices and compared workloads differ from the older WSL benchmark.
 
+Run `bash Replay/run.sh --quality` for traced assembly latency, distinct dominant topics and repeated watched IDs in the first ten displayed cards. Both the imported and trained profiles run. The fixture removes watched videos before ranking, so the repeat check is a guard. Set `FLOW_LABELS` to a local JSON file mapping every eligible snapshot candidate ID to an independent relevance judgment from 0 to 3, or -1 for a skip, to also report Precision@10, NDCG@10 and skip rate. These metrics need real judgments. The Kotlin order is never treated as a relevance label.
+
 ## Remaining differences
 
 | Subsystem | Coverage boundary |
