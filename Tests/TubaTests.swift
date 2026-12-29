@@ -6,6 +6,27 @@ import SwiftUI
 @testable import Tuba
 
 final class TubaTests: XCTestCase {
+    func testScrubSheets() throws {
+        let id = "abcdefghijk"
+        let base = "https://i.ytimg.com/sb/abcdefghijk/storyboard3_L$L/$N.jpg?sqp=a%2Bb"
+        let spec = base + "|48#27#100#10#10#0#default#rs$low|80#45#205#10#10#2000#M$M#rs$high"
+        let payload:ObjectMap = ["videoDetails":["videoId":id],"playabilityStatus":["status":"OK"],
+                                 "storyboards":["playerStoryboardSpecRenderer":["spec":spec]]]
+        let sheets = try XCTUnwrap(PublicMedia.parse(payload:payload,id:id)?.previewSheets)
+        XCTAssertEqual(sheets.count,2)
+        let overview = try XCTUnwrap(sheets.first)
+        XCTAssertEqual(overview.index(at:205,duration:410),50)
+        XCTAssertEqual(overview.index(at:410,duration:410),99)
+        let detail = try XCTUnwrap(sheets.last)
+        XCTAssertEqual(detail.pages,3)
+        XCTAssertEqual(detail.index(at:200,duration:410),100)
+        XCTAssertEqual(detail.url(1)?.absoluteString,"https://i.ytimg.com/sb/abcdefghijk/storyboard3_L1/M1.jpg?sqp=a%2Bb&sigh=rs$high")
+        XCTAssertNil(detail.url(3))
+        XCTAssertTrue(ScrubSheet.parse(spec,id:"zzzzzzzzzzz").isEmpty)
+        XCTAssertTrue(ScrubSheet.parse(spec.replacingOccurrences(of:"i.ytimg.com",with:"example.org"),id:id).isEmpty)
+        XCTAssertTrue(ScrubSheet.parse(base+"|80#45#100#0#10#2000#M$M#sig",id:id).isEmpty)
+    }
+
     func testWatchLayoutAndTimes() {
         for width in [320,390,430] {
             let columns = WatchLayout.columns(.large)

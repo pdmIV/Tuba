@@ -1,5 +1,51 @@
 import Foundation
 
+// Each level is a grid of timeline thumbnails. Keep the signed URL in memory only.
+struct ScrubSheet: Sendable, Equatable {
+    let template:String
+    let width,height,count,columns,rows,interval:Int
+    var capacity:Int { columns*rows }
+    var pages:Int { (count+capacity-1)/capacity }
+
+    static func parse(_ spec:String,id:String) -> [Self] {
+        guard Clip.valid(id),spec.utf8.count <= 32768 else { return [] }
+        let levels = spec.components(separatedBy:"|")
+        guard let base = levels.first,base.contains("$N") else { return [] }
+        var result = [Self]()
+        for (level,raw) in levels.dropFirst().prefix(8).enumerated() {
+            let fields = raw.components(separatedBy:"#")
+            guard fields.count == 8,
+                  let w = Int(fields[0]),(16...320).contains(w),
+                  let h = Int(fields[1]),(8...320).contains(h),
+                  let count = Int(fields[2]),(1...100000).contains(count),
+                  let cols = Int(fields[3]),(1...20).contains(cols),
+                  let rows = Int(fields[4]),(1...20).contains(rows),
+                  w*h*cols*rows <= 2_000_000,
+                  let ms = Int(fields[5]),(0...3600000).contains(ms),
+                  count <= cols*rows || (ms > 0 && fields[6].contains("$M")),
+                  !fields[7].isEmpty,!fields[7].contains("&") else { continue }
+            let template = base.replacingOccurrences(of:"$L",with:String(level))
+                .replacingOccurrences(of:"$N",with:fields[6]) + (base.contains("?") ? "&" : "?") + "sigh=" + fields[7]
+            let sheet = Self(template:template,width:w,height:h,count:count,columns:cols,rows:rows,interval:ms)
+            guard let url = sheet.url(0),url.scheme == "https",let host = url.host,
+                  host == "i.ytimg.com" || host == "i9.ytimg.com",
+                  url.user == nil,url.password == nil,url.port == nil,url.fragment == nil,
+                  url.path.hasPrefix("/sb/"+id+"/") else { continue }
+            result.append(sheet)
+        }
+        return result
+    }
+    func url(_ page:Int) -> URL? {
+        guard (0..<pages).contains(page) else { return nil }
+        return URL(string:template.replacingOccurrences(of:"$M",with:String(page)))
+    }
+    func index(at seconds:Double,duration:Double) -> Int {
+        guard duration.isFinite,duration > 0,seconds.isFinite else { return 0 }
+        let step = interval > 0 ? Double(interval)/1000 : duration/Double(count)
+        return Int(min(Double(count-1),max(0,seconds/step)))
+    }
+}
+
 // Only accept directly published HTTPS URLs for the requested public item.
 // Never persist, log or modify temporary URLs.
 struct PublicMedia: Sendable {
@@ -14,6 +60,7 @@ struct PublicMedia: Sendable {
     var published: Date?
     var manifest: URL?
     var combined: URL?
+    var previewSheets:[ScrubSheet] = []
     var audio: URL?
     var live:Bool?
     var captionTracks:[URL] = []
@@ -52,6 +99,11 @@ struct PublicMedia: Sendable {
             result.live = live
         } else if broadcast?["endTimestamp"] != nil || details?["isLiveContent"] as? Bool == false {
             result.live = false
+        }
+        if let boards = payload["storyboards"] as? ObjectMap,
+           let renderer = boards["playerStoryboardSpecRenderer"] as? ObjectMap,
+           let spec = renderer["spec"] as? String {
+            result.previewSheets = ScrubSheet.parse(spec,id:id)
         }
         result.category = micro?["category"] as? String
         result.views = (details?["viewCount"] as? String).flatMap(Int.init)

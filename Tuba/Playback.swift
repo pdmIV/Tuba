@@ -182,6 +182,7 @@ final class Playback {
     var related = Page()
     var loadingUpNext = false
     private(set) var previewVideo:URL?
+    private(set) var previewSheets:[ScrubSheet] = []
     var upNext:[Clip] {
         related.clips.filter { clip in
             clip.id != current?.id && suggested(clip)
@@ -287,6 +288,7 @@ final class Playback {
             loadSegments(clip.id)
             related = Page()
             previewVideo = nil
+            previewSheets = []
             artwork = nil
             if Clip.valid(clip.id) { loadDetails(clip,cached:cached?.page) }
         }
@@ -391,6 +393,7 @@ final class Playback {
                 if let title = result.media?.title { self?.current?.title = title }
                 if let live = result.media?.live { self?.current?.live = live }
                 self?.previewVideo = result.media?.combined
+                self?.previewSheets = result.media?.previewSheets ?? []
                 result.media = nil
                 result.clips.removeAll { $0.id == clip.id }
                 if !result.owner.isEmpty && result.ownerID.hasPrefix("UC") {
@@ -692,6 +695,7 @@ final class Playback {
         loadSegments(nil)
         resetTimeline()
         player.replaceCurrentItem(with: nil)
+        previewSheets = []; previewVideo = nil
         current = nil; expanded = false; loading = false; playing = false
         setSleep(0)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil

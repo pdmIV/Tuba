@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 @preconcurrency import AVFoundation
 
 struct WatchPlayer: View {
@@ -11,6 +12,7 @@ struct WatchPlayer: View {
     @Binding var web: Bool
     let controlInsets: EdgeInsets
     var showLiveChatOverlay: Binding<Bool>? = nil
+    @State private var frames = ScrubFrames()
     @State private var visible = true
     @State private var options = false
     @State private var seeking = false
@@ -64,6 +66,16 @@ struct WatchPlayer: View {
             do { try await Task.sleep(for:.seconds(3)) } catch { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration:0.2)) { visible = false }
         }
+        .task(id:PreviewKey(id:clip.id,ready:!p.loading && p.duration > 0 && !p.isLive,
+                             sheets:p.previewSheets,source:p.previewVideo)) {
+            guard !p.loading,p.duration > 0,!p.isLive,let item = p.player.currentItem else {
+                frames.stop()
+                return
+            }
+            await frames.prepare(asset:item.asset,sheets:p.previewSheets,duration:p.duration,
+                                 position:p.elapsed,progressive:p.previewVideo)
+        }
+        .onDisappear { frames.stop() }
         .task(id:p.loading) {
             captions = nil
             selected = nil
@@ -76,6 +88,13 @@ struct WatchPlayer: View {
         .sheet(isPresented:$options) {
             PlayerSettings(captions:captions,selected:$selected)
         }
+    }
+
+    private struct PreviewKey:Equatable {
+        let id:String
+        let ready:Bool
+        let sheets:[ScrubSheet]
+        let source:URL?
     }
 
     private var controls: some View {
@@ -126,7 +145,7 @@ struct WatchPlayer: View {
                 Spacer(minLength:0)
                 if !p.loading && p.error == nil && !p.picture.active {
                     HStack(spacing:10) {
-                        TimelineControl(seeking:$seeking)
+                        TimelineControl(seeking:$seeking,frames:frames)
                         tool(expanded ? "Exit full screen" : "Full screen",
                              expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",resize)
                     }.padding(.leading,8)
@@ -166,8 +185,8 @@ private struct TimelineControl: View {
     @Environment(Playback.self) private var p
     @AppStorage("progressRGB") private var color = Palette.red
     @Binding var seeking: Bool
+    let frames:ScrubFrames
     @State private var preview: Double?
-    @State private var frames = ScrubFrames()
 
     private func liveTime(fallback:Double) -> Double {
         guard preview == nil, p.seekTarget == nil, p.playing, !p.buffering,
@@ -204,14 +223,14 @@ private struct TimelineControl: View {
         .onChange(of:p.current?.id) { _,_ in
             preview = nil
             seeking = false
-            frames.stop()
+            frames.cancelPending()
         }
         .onChange(of:preview) { _,value in
             if value == nil { frames.cancelPending() }
         }
         .onDisappear {
             seeking = false
-            frames.stop()
+            frames.cancelPending()
         }
     }
 
@@ -313,6 +332,119 @@ private struct ScrubFrame: View {
 
 @MainActor @Observable
 private final class ScrubFrames {
+    @ObservationIgnored private var overview:(ScrubSheet,CGImage)?
+    @ObservationIgnored private var detail:ScrubSheet?
+    @ObservationIgnored private var pages:[Int:CGImage] = [:]
+    @ObservationIgnored private var pageOrder:[Int] = []
+    @ObservationIgnored private var pageRequest:Task<Void,Never>?
+    @ObservationIgnored private var requestedPage:Int?
+    @ObservationIgnored private var duration = 0.0
+    @ObservationIgnored private var warmGenerator:AVAssetImageGenerator?
+    private static let session:URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 5
+        return URLSession(configuration:config)
+    }()
+
+    nonisolated private static func decode(_ data:Data,sheet:ScrubSheet) -> CGImage? {
+        guard data.count <= 3_000_000,
+              let src = CGImageSourceCreateWithData(data as CFData,nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [CFString:Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,w == sheet.width*sheet.columns,
+              let h = props[kCGImagePropertyPixelHeight] as? Int,h > 0,h <= sheet.height*sheet.rows else { return nil }
+        return CGImageSourceCreateImageAtIndex(src,0,[kCGImageSourceShouldCacheImmediately:true] as CFDictionary)
+    }
+    private static func fetch(_ sheet:ScrubSheet,_ page:Int) async -> CGImage? {
+        guard let url = sheet.url(page),!Task.isCancelled,
+              let (data,response) = try? await session.data(from:url),
+              (response as? HTTPURLResponse)?.statusCode == 200,!Task.isCancelled else { return nil }
+        return await Task.detached(priority:.utility) { decode(data,sheet:sheet) }.value
+    }
+    private func bind(_ asset:AVAsset) {
+        if cachedAsset !== asset {
+            stop()
+            cachedAsset = asset
+            originalGenerator = makeGenerator(asset)
+        }
+    }
+    func prepare(asset:AVAsset,sheets:[ScrubSheet],duration:Double,position:Double,progressive:URL?) async {
+        bind(asset)
+        self.duration = duration
+        let policy = ResourcePolicy.shared
+        let levels = sheets.sorted { $0.width < $1.width }
+        detail = levels.first { $0.interval > 0 && $0.width >= 80 } ?? levels.last
+        if let target { requestPage(target) }
+        guard policy.allowSpeculativeMedia else { return }
+        if let coarse = levels.first(where:{ $0.pages == 1 }),overview == nil,
+           let image = await Self.fetch(coarse,0) {
+            guard !Task.isCancelled,cachedAsset === asset else { return }
+            overview = (coarse,image)
+            refreshTile()
+        }
+        guard !Task.isCancelled,cachedAsset === asset,!policy.isExpensiveNetwork else { return }
+        if let detail,detail != overview?.0 {
+            let page = detail.index(at:position,duration:duration)/detail.capacity
+            for number in page..<min(detail.pages,page+3) {
+                guard !Task.isCancelled,target == nil,policy.allowSpeculativeMedia else { return }
+                if pages[number] != nil { continue }
+                guard let frame = await Self.fetch(detail,number),!Task.isCancelled,cachedAsset === asset else { break }
+                rememberPage(frame,number)
+                refreshTile()
+            }
+        }
+        // A local or already-resolved MP4 provides a fallback when sheets are missing.
+        guard overview == nil,pages.isEmpty,!Task.isCancelled,target == nil,
+              let url = progressive ?? (asset as? AVURLAsset)?.url,
+              url.isFileURL || progressive != nil || url.pathExtension.lowercased() == "mp4" else { return }
+        let generator = makeGenerator(AVURLAsset(url:url))
+        warmGenerator = generator
+        for seconds in [position,position+10,max(0,position-10)] where seconds < duration {
+            guard !Task.isCancelled,target == nil,cachedAsset === asset else { return }
+            let bucket = Int(seconds*2)
+            if cache[bucket] != nil { continue }
+            if let frame = try? await generator.image(at:CMTime(seconds:seconds,preferredTimescale:600)).image,
+               !Task.isCancelled,cachedAsset === asset { store(frame,for:bucket) }
+        }
+    }
+    private func rememberPage(_ frame:CGImage,_ page:Int) {
+        pages[page] = frame
+        pageOrder.removeAll { $0 == page }
+        pageOrder.append(page)
+        if pageOrder.count > 4 { pages.removeValue(forKey:pageOrder.removeFirst()) }
+    }
+    private func tile(_ bucket:Int) -> CGImage? {
+        func crop(_ sheet:ScrubSheet,_ image:CGImage) -> CGImage? {
+            let index = sheet.index(at:Double(bucket)/2,duration:duration)%sheet.capacity
+            let x = index%sheet.columns*sheet.width, y = index/sheet.columns*sheet.height
+            guard y+sheet.height <= image.height else { return nil }
+            return image.cropping(to:CGRect(x:x,y:y,width:sheet.width,height:sheet.height))
+        }
+        if let detail {
+            let page = detail.index(at:Double(bucket)/2,duration:duration)/detail.capacity
+            if let frame = pages[page],let result = crop(detail,frame) { return result }
+        }
+        if let (sheet,frame) = overview { return crop(sheet,frame) }
+        return nil
+    }
+    private func refreshTile() {
+        if let target,cache[target] == nil,let preview = tile(target) { image = preview }
+    }
+    private func requestPage(_ bucket:Int) {
+        guard let detail,detail != overview?.0 else { return }
+        let page = detail.index(at:Double(bucket)/2,duration:duration)/detail.capacity
+        guard pages[page] == nil,page != requestedPage else { return }
+        pageRequest?.cancel()
+        requestedPage = page
+        pageRequest = Task { [weak self] in
+            if let frame = await Self.fetch(detail,page),!Task.isCancelled {
+                self?.rememberPage(frame,page)
+                self?.refreshTile()
+            }
+            if !Task.isCancelled { self?.requestedPage = nil }
+        }
+    }
     private(set) var image:CGImage?
     @ObservationIgnored private var cache:[Int:CGImage] = [:]
     @ObservationIgnored private var cacheOrder:[Int] = []
@@ -360,11 +492,7 @@ private final class ScrubFrames {
 
     func show(_ bucket:Int,from asset:AVAsset,progressive:URL?,preferAlternate:Bool,
               alternateSource:@escaping @MainActor () async -> URL?) {
-        if cachedAsset !== asset {
-            stop()
-            cachedAsset = asset
-            originalGenerator = makeGenerator(asset)
-        }
+        bind(asset)
         if let progressive,cachedProgressive != progressive {
             alternateGenerator?.cancelAllCGImageGeneration()
             cachedProgressive = progressive
@@ -377,9 +505,8 @@ private final class ScrubFrames {
             image = cached
             return
         }
-        if image == nil,let nearby = nearestCached(to:bucket) {
-            image = nearby
-        }
+        image = tile(bucket) ?? nearestCached(to:bucket)
+        requestPage(bucket)
         guard pending == nil else { return }
         pending = Task { [weak self] in
             guard let self else { return }
@@ -389,6 +516,10 @@ private final class ScrubFrames {
             var last:Int?
             while let target = self.target,target != last,!Task.isCancelled {
                 last = target
+                if self.tile(target) != nil {
+                    try? await Task.sleep(for:.milliseconds(120))
+                    guard !Task.isCancelled,self.target == target else { continue }
+                }
                 if let cached = self.cache[target] {
                     self.touch(target)
                     self.image = cached
@@ -427,8 +558,8 @@ private final class ScrubFrames {
                 }
                 if self.target == target {
                     if let frame { self.image = frame }
-                } else if let frame,self.target.flatMap({ self.cache[$0] }) == nil {
-                    self.image = frame
+                } else if let current = self.target,self.cache[current] == nil {
+                    self.image = self.tile(current) ?? self.nearestCached(to:current)
                 }
             }
             if !Task.isCancelled {
@@ -439,6 +570,7 @@ private final class ScrubFrames {
     }
 
     func cancelPending() {
+        pageRequest?.cancel(); pageRequest = nil; requestedPage = nil
         pending?.cancel()
         activeGenerator?.cancelAllCGImageGeneration()
         pending = nil
@@ -449,6 +581,8 @@ private final class ScrubFrames {
 
     func stop() {
         cancelPending()
+        warmGenerator?.cancelAllCGImageGeneration(); warmGenerator = nil
+        overview = nil; detail = nil; pages.removeAll(); pageOrder.removeAll(); duration = 0
         originalGenerator?.cancelAllCGImageGeneration()
         alternateGenerator?.cancelAllCGImageGeneration()
         originalGenerator = nil
