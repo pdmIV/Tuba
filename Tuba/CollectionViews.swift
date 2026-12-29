@@ -366,6 +366,7 @@ struct Preferences: View {
                     Section("Appearance") {
                         Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }
                         NavigationLink("Colors") { ColorSettings() }
+                        NavigationLink("Haptics") { HapticSettings() }
                         Toggle("Show Continue Watching",isOn:$showContinue)
                         Toggle("Include Shorts in Explore",isOn:$exploreIncludeShorts)
                         Toggle("Hide Shorts tab",isOn:$hideShorts)
@@ -437,6 +438,33 @@ struct Preferences: View {
                     }
                 }
         }
+    }
+}
+
+private struct HapticSettings:View {
+    @AppStorage(TubaHaptic.buttons.rawValue) private var buttons = false
+    @AppStorage(TubaHaptic.scrolling.rawValue) private var scrolling = false
+    @AppStorage(TubaHaptic.swipes.rawValue) private var swipes = false
+    @AppStorage(TubaHaptic.chapters.rawValue) private var chapters = false
+    @AppStorage(TubaHaptic.strengthKey) private var strength = TubaHaptic.defaultStrength
+
+    var body:some View {
+        Form {
+            Section {
+                Toggle("Buttons and tabs",isOn:$buttons)
+                Toggle("Feed scrolling",isOn:$scrolling)
+                Toggle("Shorts and shelf swipes",isOn:$swipes)
+                Toggle("Chapter snapping",isOn:$chapters)
+            } footer: {
+                Text("Button feedback covers video cards, player controls, ratings and saves. Chapter snapping also works with feedback off.")
+            }
+            Section("Strength") {
+                Slider(value:$strength,in:0.2...1,step:0.1) {
+                    Text("Haptic strength")
+                } minimumValueLabel: { Text("Light") } maximumValueLabel: { Text("Strong") }
+                Button("Try feedback") { TubaHaptic.preview(strength) }
+            }
+        }.navigationTitle("Haptics")
     }
 }
 

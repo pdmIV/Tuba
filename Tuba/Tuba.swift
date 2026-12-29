@@ -248,12 +248,34 @@ private final class AppCloudHost: CloudSyncHost {
     }
 }
 
+enum TubaHaptic:String {
+    case buttons = "haptics.buttons"
+    case scrolling = "haptics.scrolling"
+    case swipes = "haptics.swipes"
+    case chapters = "haptics.chapters"
+
+    static let strengthKey = "haptics.strength"
+    static let defaultStrength = 0.7
+    @MainActor private static let impact = UIImpactFeedbackGenerator(style:.light)
+
+    @MainActor func play() {
+        let settings = UserDefaults.standard
+        guard settings.bool(forKey:rawValue) else { return }
+        let strength = settings.object(forKey:Self.strengthKey) as? Double ?? Self.defaultStrength
+        Self.preview(strength,scale:self == .scrolling ? 0.45 : self == .swipes ? 1 : 0.8)
+    }
+
+    @MainActor static func preview(_ strength:Double,scale:Double = 1) {
+        impact.impactOccurred(intensity:CGFloat(min(1,max(0,strength*scale))))
+    }
+}
+
 struct SaveButton: View {
     @Environment(Library.self) var library
     let clip: Clip
     var body: some View {
         let saved = library.savedIDs.contains(clip.id)
-        Button { library.toggle(clip, in: \.saved) } label: {
+        Button { TubaHaptic.buttons.play(); library.toggle(clip, in: \.saved) } label: {
             Label(saved ? "Saved" : "Watch Later", systemImage: saved ? "bookmark.fill" : "bookmark")
         }
         .accessibilityIdentifier((saved ? "saved-" : "save-") + clip.id)
@@ -279,6 +301,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var p = p
         TabView(selection: Binding(get:{ tab },set:{ selected in
+            TubaHaptic.buttons.play()
             if selected == 0 && tab == 0 {
                 search = false
                 homePath = NavigationPath()
@@ -434,12 +457,12 @@ struct MiniPlayer: View {
             else if p.error != nil {
                 Button("Retry", systemImage: "arrow.clockwise") { p.play(clip, at: p.elapsed) }
             } else {
-                Button(p.wantsPlayback ? "Pause" : "Play",systemImage:p.wantsPlayback ? "pause.fill" : "play.fill") { p.toggle() }
+                Button(p.wantsPlayback ? "Pause" : "Play",systemImage:p.wantsPlayback ? "pause.fill" : "play.fill") { TubaHaptic.buttons.play(); p.toggle() }
             }
             if placement != .inline && p.nextClip != nil {
-                Button("Next", systemImage: "forward.end.fill") { p.next() }
+                Button("Next", systemImage: "forward.end.fill") { TubaHaptic.buttons.play(); p.next() }
             }
-            Button("Close player", systemImage: "xmark") { p.close() }
+            Button("Close player", systemImage: "xmark") { TubaHaptic.buttons.play(); p.close() }
         }.labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal, 14)
     }
 }

@@ -161,6 +161,32 @@ enum Feed: Hashable, Sendable {
 struct Chapter: Identifiable, Sendable {
     let id: Int
     let title: String
+
+    // Only accept an ordered chapter list starting at zero. A timestamp
+    // mentioned in prose or an isolated link is not a chapter.
+    static func fromDescription(_ input:String) -> [Chapter] {
+        let separators = CharacterSet(charactersIn:" \t–—-:|•[]()")
+        var chapters:[Chapter] = []
+        for line in input.prefix(20000).split(whereSeparator:\.isNewline) {
+            let row = String(line.drop(while:{ $0.isWhitespace || "•[(-–—".contains($0) }))
+            let stamp = row.prefix { $0 == ":" || ($0.isASCII && $0.isNumber) }
+            let fields = stamp.split(separator:":",omittingEmptySubsequences:false)
+            guard (2...3).contains(fields.count), (1...3).contains(fields[0].count),
+                  fields.dropFirst().allSatisfy({ $0.count == 2 && (Int($0) ?? 60) < 60 }),
+                  let boundary = row.dropFirst(stamp.count).unicodeScalars.first,
+                  separators.contains(boundary) else { continue }
+            let seconds = fields.reduce(0) { $0*60 + (Int($1) ?? 0) }
+            let name = String(row.dropFirst(stamp.count).drop(while:{
+                $0.isWhitespace || "–—-:|•])".contains($0)
+            })).trimmingCharacters(in:.whitespaces)
+            guard !name.isEmpty,seconds <= 604800 else { continue }
+            if let last = chapters.last {
+                guard seconds > last.id else { break }
+            } else if seconds != 0 { continue }
+            chapters.append(Chapter(id:seconds,title:name))
+        }
+        return chapters.count >= 3 ? chapters : []
+    }
 }
 
 struct ChannelSection: Identifiable, Sendable {
@@ -641,9 +667,12 @@ enum FeedParser {
                     }
                     continue
                 }
-                if let v = d["chapterRenderer"] as? ObjectMap, let ms = v["timeRangeStartMillis"] as? Int,
-                   ms >= 0, ms <= 604800000, !result.chapters.contains(where:{ $0.id == ms / 1000 }) {
-                    result.chapters.append(Chapter(id: ms / 1000, title:text(v["title"])))
+                if let v = d["chapterRenderer"] as? ObjectMap {
+                    let raw = v["timeRangeStartMillis"]
+                    if let ms = (raw as? Int) ?? (raw as? String).flatMap({ Int($0) }),
+                       (0...604800000).contains(ms),!result.chapters.contains(where:{ $0.id == ms/1000 }) {
+                        result.chapters.append(Chapter(id:ms/1000,title:text(v["title"])))
+                    }
                     continue
                 }
                 if d.keys.contains(where: { key in
@@ -1151,6 +1180,9 @@ struct Catalog: Sendable {
                 try Task.checkCancellation()
                 page = (try? FeedParser.initial(html)) ?? Page()
                 page.description = media?.description ?? ""
+                if page.chapters.isEmpty {
+                    page.chapters = Chapter.fromDescription(page.description)
+                }
                 page.tags = media?.tags ?? []
                 page.media = media
             } else {

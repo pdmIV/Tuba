@@ -102,7 +102,7 @@ struct WatchPlayer: View {
             if p.error == nil && !p.loading && !p.picture.active {
                 LinearGradient(colors:[.black.opacity(0.65),.clear,.black.opacity(0.7)],
                                startPoint:.top,endPoint:.bottom).allowsHitTesting(false)
-                Button { p.toggle(); reveal() } label: {
+                Button { TubaHaptic.buttons.play(); p.toggle(); reveal() } label: {
                     Group {
                         if p.buffering { ProgressView().tint(.white) }
                         else { Image(systemName:p.wantsPlayback ? "pause.fill" : "play.fill").font(.title2) }
@@ -158,7 +158,7 @@ struct WatchPlayer: View {
     }
 
     private func tool(_ title:String,_ symbol:String,_ action:@escaping () -> Void) -> some View {
-        Button(action:action) {
+        Button(action:{ TubaHaptic.buttons.play(); action() }) {
             Image(systemName:symbol).font(.system(size:18,weight:.semibold))
                 .frame(width:44,height:44).contentShape(Rectangle())
                 .shadow(color:.black,radius:3)
@@ -181,12 +181,84 @@ struct WatchPlayer: View {
     }
 }
 
+struct ChapterTimeline:Sendable {
+    let chapters:[Chapter]
+    let duration:Double
+
+    init(_ input:[Chapter],duration:Double) {
+        self.duration = duration
+        // Both sources supply ordered starts. Ignore duplicate and out-of-range markers.
+        var valid:[Chapter] = []
+        for chapter in input where chapter.id >= 0 && Double(chapter.id) < duration {
+            guard chapter.id > (valid.last?.id ?? -1) else { continue }
+            let title = chapter.title.trimmingCharacters(in:.whitespacesAndNewlines)
+            valid.append(Chapter(id:chapter.id,title:title.isEmpty ? "Chapter \(valid.count+1)" : title))
+        }
+        chapters = valid
+    }
+
+    // A start belongs to its new chapter, even when approaching from the left.
+    private func upperBound(_ time:Double) -> Int {
+        var low = 0, high = chapters.count
+        while low < high {
+            let mid = low+(high-low)/2
+            if Double(chapters[mid].id) <= time { low = mid+1 } else { high = mid }
+        }
+        return low
+    }
+
+    func title(at time:Double) -> String? {
+        let next = upperBound(time)
+        return next > 0 ? chapters[next-1].title : nil
+    }
+
+    func target(at x:CGFloat,width:CGFloat,holding:Int?) -> (time:Double,snap:Int?) {
+        let raw = WatchTime.position(at:x,width:width,duration:duration)
+        guard !chapters.isEmpty,width > 0,raw > 0,raw < duration else { return (raw,nil) }
+        let next = upperBound(raw)
+        for i in [next-1,next] where chapters.indices.contains(i) {
+            let start = Double(chapters[i].id)
+            guard start > 0 else { continue }
+            let before = i == 0 ? 0 : Double(chapters[i-1].id)
+            let after = i+1 < chapters.count ? Double(chapters[i+1].id) : duration
+            // A wider release zone avoids jitter. Keep space between nearby markers.
+            let points = holding == chapters[i].id ? 7.0 : 4.5
+            let radius = min(10.0,points*duration/Double(width),min(start-before,after-start)*0.3)
+            if abs(raw-start) <= radius { return (start,chapters[i].id) }
+        }
+        return (raw,nil)
+    }
+}
+
+private struct ChapterTrackMask:Shape {
+    let timeline:ChapterTimeline
+    func path(in rect:CGRect) -> Path {
+        var path = Path()
+        var left = rect.minX
+        func segment(to right:CGFloat) {
+            guard right > left else { return }
+            let radius = min(rect.height/2,(right-left)/2)
+            path.addRoundedRect(in:CGRect(x:left,y:rect.minY,width:right-left,height:rect.height),
+                                cornerSize:CGSize(width:radius,height:radius))
+        }
+        for chapter in timeline.chapters where chapter.id > 0 {
+            let x = rect.minX + rect.width*CGFloat(Double(chapter.id)/timeline.duration)
+            guard x-left >= 3,rect.maxX-x >= 3 else { continue }
+            segment(to:x-1)
+            left = x+1
+        }
+        segment(to:rect.maxX)
+        return path
+    }
+}
+
 private struct TimelineControl: View {
     @Environment(Playback.self) private var p
     @AppStorage("progressRGB") private var color = Palette.red
     @Binding var seeking: Bool
     let frames:ScrubFrames
     @State private var preview: Double?
+    @State private var snapped:Int?
 
     private func liveTime(fallback:Double) -> Double {
         guard preview == nil, p.seekTarget == nil, p.playing, !p.buffering,
@@ -204,14 +276,17 @@ private struct TimelineControl: View {
                 Spacer(minLength:0)
             } else if duration > 0 {
                 let labelTime = min(duration,max(0,preview ?? p.seekTarget ?? p.elapsed))
+                let chapters = ChapterTimeline(p.related.chapters,duration:duration)
                 HStack(spacing:10) {
-                    Text(WatchTime.label(labelTime))
+                    Text(WatchTime.label(duration)).hidden()
+                        .overlay(alignment:.leading) { Text(WatchTime.label(labelTime)) }
                     TimelineView(.animation(minimumInterval:ResourcePolicy.shared.progressInterval,
                                             paused:!p.playing || p.buffering || p.seekTarget != nil || seeking)) { _ in
                         let current = liveTime(fallback:labelTime)
-                        track(time:min(max(0,current),duration),duration:duration)
+                        track(time:min(max(0,current),duration),duration:duration,chapters:chapters)
                     }
-                    Text("−" + WatchTime.label(duration - labelTime))
+                    Text("−" + WatchTime.label(duration)).hidden()
+                        .overlay(alignment:.trailing) { Text("−" + WatchTime.label(duration - labelTime)) }
                 }
             } else {
                 Text(WatchTime.label(p.elapsed))
@@ -221,6 +296,7 @@ private struct TimelineControl: View {
         .font(.caption.monospacedDigit().weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.large)
         .onChange(of:p.current?.id) { _,_ in
+            snapped = nil
             preview = nil
             seeking = false
             frames.cancelPending()
@@ -229,34 +305,47 @@ private struct TimelineControl: View {
             if value == nil { frames.cancelPending() }
         }
         .onDisappear {
+            snapped = nil
+            preview = nil
             seeking = false
             frames.cancelPending()
         }
     }
 
-    private func track(time:Double,duration:Double) -> some View {
+    private func track(time:Double,duration:Double,chapters:ChapterTimeline) -> some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let travel = max(1,width-12)
             let x = 6 + travel * CGFloat(time/duration)
             ZStack(alignment:.leading) {
-                Capsule().fill(.white.opacity(0.26)).frame(width:travel,height:4).offset(x:6)
-                ForEach(Array(p.buffered.enumerated()),id:\.offset) { _,range in
-                    let start = min(1,max(0,range.lowerBound/duration))
-                    let end = min(1,max(0,range.upperBound/duration))
-                    Capsule().fill(.white.opacity(0.45)).frame(width:travel * CGFloat(end-start),height:4)
-                        .offset(x:6 + travel * CGFloat(start))
+                ZStack(alignment:.leading) {
+                    Rectangle().fill(.white.opacity(0.3))
+                    ForEach(Array(p.buffered.enumerated()),id:\.offset) { _,range in
+                        let start = min(1,max(0,range.lowerBound/duration))
+                        let end = min(1,max(0,range.upperBound/duration))
+                        Rectangle().fill(.white.opacity(0.45)).frame(width:travel * CGFloat(end-start))
+                            .offset(x:travel * CGFloat(start))
+                    }
+                    Rectangle().fill(Palette.color(color)).frame(width:x-6)
                 }
-                Capsule().fill(Palette.color(color)).frame(width:x-6,height:4).offset(x:6)
-                Circle().fill(.white).frame(width:12,height:12).offset(x:x-6)
+                .frame(width:travel,height:seeking ? 6 : 4)
+                .mask(ChapterTrackMask(timeline:chapters))
+                .offset(x:6)
+                Circle().fill(.white).frame(width:12,height:12)
+                    .scaleEffect(snapped == nil ? 1 : 1.25).offset(x:x-6)
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0).onChanged { value in
                 seeking = true
-                preview = WatchTime.position(at:value.location.x-6,width:travel,duration:duration)
+                let target = chapters.target(at:value.location.x-6,width:travel,holding:snapped)
+                if target.snap != nil && target.snap != snapped { TubaHaptic.chapters.play() }
+                snapped = target.snap
+                preview = target.time
             }.onEnded { value in
-                p.seek(WatchTime.position(at:value.location.x-6,width:travel,duration:duration))
+                let target = chapters.target(at:value.location.x-6,width:travel,holding:snapped)
+                p.seek(target.time)
+                snapped = nil
                 preview = nil
                 seeking = false
             })
@@ -270,10 +359,13 @@ private struct TimelineControl: View {
                                preferAlternate:p.adaptive || p.audioOnly,
                                time:min(preview,max(0,duration-0.05)),
                                label:WatchTime.label(preview),
+                               chapter:chapters.title(at:preview),
                                width:cardWidth) {
                         await p.scrubVideoSource(for:id)
                     }
-                        .position(x:center,y:-cardWidth*9/32-14)
+                        .fixedSize(horizontal:false,vertical:true)
+                        .alignmentGuide(.top) { $0[.bottom] + 2 }
+                        .offset(x:center-cardWidth/2)
                 } else if p.seekFailed {
                     Text("Couldn’t seek to that position").font(.caption2).padding(6)
                         .background(.black.opacity(0.82),in:.rect(cornerRadius:6)).offset(y:-23)
@@ -285,7 +377,7 @@ private struct TimelineControl: View {
         .environment(\.layoutDirection,.leftToRight)
         .accessibilityElement(children:.ignore)
         .accessibilityLabel("Playback position")
-        .accessibilityValue(WatchTime.label(time))
+        .accessibilityValue([WatchTime.label(time),chapters.title(at:time)].compactMap { $0 }.joined(separator:", "))
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: p.skip(10)
@@ -303,6 +395,7 @@ private struct ScrubFrame: View {
     let preferAlternate:Bool
     let time:Double
     let label:String
+    let chapter:String?
     let width:CGFloat
     let alternateSource:@MainActor () async -> URL?
 
@@ -315,7 +408,13 @@ private struct ScrubFrame: View {
                     Image(decorative:frame,scale:1).resizable().scaledToFit()
                 }
             }.frame(width:width,height:width*9/16)
-            Text(label).padding(.vertical,4).frame(maxWidth:.infinity).background(.black)
+            VStack(spacing:2) {
+                if let chapter {
+                    Text(chapter).font(.caption.weight(.semibold)).lineLimit(2)
+                        .multilineTextAlignment(.center).padding(.horizontal,6)
+                }
+                Text(label).foregroundStyle(.white.opacity(0.9))
+            }.padding(.vertical,4).frame(maxWidth:.infinity).background(.black)
         }
         .frame(width:width)
         .clipShape(.rect(cornerRadius:8))

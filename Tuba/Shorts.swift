@@ -420,6 +420,7 @@ struct ShortsPlayer: View {
                 }
                 let delta = raw < 0 ? 1 : -1
                 if clips.indices.contains(index + delta) {
+                    TubaHaptic.swipes.play()
                     advance(delta, fromDragOffset: releasedOffset, height: height)
                 } else {
                     snapBack()
@@ -428,6 +429,7 @@ struct ShortsPlayer: View {
                         Task {
                             await loadMore()
                             if index + 1 == next && clips.indices.contains(next) {
+                                TubaHaptic.swipes.play()
                                 advance(1, height: height)
                             }
                         }

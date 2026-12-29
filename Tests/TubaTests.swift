@@ -27,6 +27,48 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(ScrubSheet.parse(base+"|80#45#100#0#10#2000#M$M#sig",id:id).isEmpty)
     }
 
+    func testChapterSources() throws {
+        let chapters = Chapter.fromDescription("0:00 Intro\n01:05 – Setup\n1:02:03 Results (final)")
+        XCTAssertEqual(chapters.map(\.id),[0,65,3723])
+        XCTAssertEqual(chapters.map(\.title),["Intro","Setup","Results (final)"])
+        XCTAssertTrue(Chapter.fromDescription("0:00 Intro\n0:78 Invalid\n1:00 End").isEmpty)
+        XCTAssertTrue(Chapter.fromDescription("See 0:00\n0:05 One\n0:10 Two\n1:00 End").isEmpty)
+        let root:ObjectMap = ["chapterRenderer":["timeRangeStartMillis":"12000","title":["simpleText":"Setup"]] as ObjectMap]
+        let page = try FeedParser.parse(root:root)
+        XCTAssertEqual(page.chapters.first?.id,12)
+        XCTAssertEqual(page.chapters.first?.title,"Setup")
+    }
+
+    func testChapterScrubbing() {
+        let chapters = [0,30,30,60,100].map { Chapter(id:$0,title:"Start \($0)") }
+        let timeline = ChapterTimeline(chapters,duration:100)
+        XCTAssertEqual(timeline.chapters.map(\.id),[0,30,60])
+        XCTAssertEqual(timeline.title(at:29.99),"Start 0")
+        XCTAssertEqual(timeline.title(at:30),"Start 30")
+        XCTAssertEqual(timeline.target(at:56,width:200,holding:nil).time,30)
+        XCTAssertNil(timeline.target(at:66,width:200,holding:nil).snap)
+        XCTAssertEqual(timeline.target(at:66,width:200,holding:30).snap,30)
+        XCTAssertNil(timeline.target(at:68,width:200,holding:30).snap)
+        XCTAssertEqual(timeline.target(at:200,width:200,holding:60).time,100)
+        let close = ChapterTimeline([Chapter(id:30,title:"A"),Chapter(id:32,title:"B")],duration:100)
+        XCTAssertNil(close.title(at:0))
+        XCTAssertNil(close.target(at:62,width:200,holding:30).snap)
+        let empty = ChapterTimeline([],duration:100)
+        XCTAssertEqual(empty.target(at:50,width:200,holding:nil).time,25)
+    }
+
+    func testScrollFeedbackRequiresDragDistanceAndCooldown() {
+        let scroll = HomeScroll()
+        XCTAssertFalse(scroll.shouldTick(at:300,now:0))
+        scroll.setDragAnchor(0)
+        XCTAssertFalse(scroll.shouldTick(at:149,now:0))
+        XCTAssertTrue(scroll.shouldTick(at:150,now:0))
+        XCTAssertFalse(scroll.shouldTick(at:320,now:0.05))
+        XCTAssertTrue(scroll.shouldTick(at:330,now:0.15))
+        scroll.setDragAnchor(nil)
+        XCTAssertFalse(scroll.shouldTick(at:500,now:1))
+    }
+
     func testWatchLayoutAndTimes() {
         for width in [320,390,430] {
             let columns = WatchLayout.columns(.large)

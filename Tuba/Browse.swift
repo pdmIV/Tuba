@@ -87,6 +87,7 @@ struct VideoCard: View {
     @Environment(Playback.self) var p
     @Environment(Library.self) var store
     private func playClip() {
+        TubaHaptic.buttons.play()
         let saved = store.privateMode ? nil : store.positions[clip.id]
         let offset = clip.live == true ? nil : HomePreview.resolveStartOffset(
             previewTime:preview?.resumeOffset(for:clip.id),
@@ -176,6 +177,20 @@ struct VideoCard: View {
 
 // Track direction without publishing every point of motion to the grid.
 final class HomeScroll {
+    private var tickAnchor:CGFloat?
+    private var lastTick:TimeInterval = -.infinity
+
+    func setDragAnchor(_ y:CGFloat?) {
+        tickAnchor = y
+    }
+
+    func shouldTick(at y:CGFloat,now:TimeInterval) -> Bool {
+        guard let start = tickAnchor,abs(y-start) >= 150,now-lastTick >= 0.12 else { return false }
+        tickAnchor = y
+        lastTick = now
+        return true
+    }
+
     private var anchor:CGFloat = 0
     private var visible = true
     func update(_ y:CGFloat) -> Bool? {
@@ -238,6 +253,7 @@ struct ShelfDismissals:Codable {
 }
 
 struct Browsing: View {
+    @AppStorage(TubaHaptic.scrolling.rawValue) private var scrollFeedback = false
     @AppStorage("showContinue") private var showContinue = true
     @AppStorage("exploreIncludeShorts") private var exploreIncludeShorts = true
     @Environment(YouTubeAccount.self) private var account
@@ -451,15 +467,18 @@ struct Browsing: View {
             position.scrollTo(edge:.top)
         }
         .onScrollGeometryChange(for:CGFloat.self) { geometry in
-            guard feed == .home else { return 0 }
+            guard feed == .home || scrollFeedback else { return 0 }
             let y = geometry.contentOffset.y + geometry.contentInsets.top
             let end = geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
             return max(0,min(y,end))
         } action: { _,y in
-            if let show = scroll.update(y) { headerVisibility?(show) }
+            if scrollFeedback && scroll.shouldTick(at:y,now:ProcessInfo.processInfo.systemUptime) { TubaHaptic.scrolling.play() }
+            if feed == .home,let show = scroll.update(y) { headerVisibility?(show) }
         }
         .onScrollPhaseChange { old,new,context in
             visibility.idle = new == .idle
+            let offset = context.geometry.contentOffset.y + context.geometry.contentInsets.top
+            scroll.setDragAnchor(new == .interacting && scrollFeedback ? max(0,offset) : nil)
             // Require a deliberate drag past the end, never momentum alone.
             guard feed == .home, old == .interacting, new == .idle || new == .decelerating, !busy else { return }
             let g = context.geometry
@@ -534,7 +553,7 @@ struct Browsing: View {
             HStack(spacing:10) {
                 Text(title).font(.headline).lineLimit(2).accessibilityAddTraits(.isHeader)
                 Spacer(minLength:0)
-                Button { setShelfHidden(true,key:shelfKey(shelf)) } label: {
+                Button { TubaHaptic.buttons.play(); setShelfHidden(true,key:shelfKey(shelf)) } label: {
                     Label("Not interested",systemImage:"minus.circle")
                         .font(.caption.weight(.semibold)).fixedSize(horizontal:true,vertical:false)
                         .frame(minHeight:44)
@@ -551,6 +570,9 @@ struct Browsing: View {
                     }
                 }.scrollTargetLayout()
             }.scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
+            .onScrollPhaseChange { old,new in
+                if old == .interacting && new == .decelerating { TubaHaptic.swipes.play() }
+            }
         }
     }
 

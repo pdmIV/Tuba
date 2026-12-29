@@ -152,6 +152,7 @@ struct RatingButton<Content:View>: View {
                 (library.data.liked.contains { $0.id == clip.id } ? .like : VideoRating.none))
         let active = current == rating
         Button {
+            TubaHaptic.buttons.play()
             let next:VideoRating = active ? .none : rating
             let item = player.current.flatMap { $0.id == clip.id ? $0 : nil } ?? clip
             let details = player.current?.id == clip.id ? player.related : Page()
