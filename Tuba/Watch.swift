@@ -143,7 +143,7 @@ struct WatchView: View {
                         p.seek(time)
                     }.buttonStyle(.glass)
                 }
-                Button { details = true } label: {
+                Button { TubaHaptic.buttons.play(); details = true } label: {
                     HStack(alignment:.top,spacing:8) {
                         VStack(alignment:.leading,spacing:4) {
                             Text(clip.title).font(.headline).lineLimit(2)
@@ -183,7 +183,7 @@ struct WatchView: View {
                 Divider()
                 UpNext(queue:$queue)
             }.padding(.horizontal,16).padding(.vertical,12)
-        }.id(clip.id)
+        }.modifier(FeedScrollFeedback()).id(clip.id)
     }
 
     private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString + (p.isLive ? "-live" : "") }
@@ -223,6 +223,7 @@ struct WatchView: View {
                 action(disliked ? "Disliked" : "Dislike",disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown",active:disliked)
             }
             Button {
+                TubaHaptic.buttons.play()
                 focusComment = nil
                 withAnimation(.easeOut(duration:0.2)) { comments.toggle() }
             } label: {
@@ -231,7 +232,7 @@ struct WatchView: View {
                        active:comments)
             }
             ShareLink(item:clip.link) { action("Share","square.and.arrow.up") }
-            Button { library.toggle(clip,in:\.saved) } label: {
+            Button { TubaHaptic.buttons.play(); library.toggle(clip,in:\.saved) } label: {
                 action(saved ? "Saved" : "Save",saved ? "bookmark.fill" : "bookmark",active:saved)
             }
             .accessibilityHint("Toggle Watch Later")
@@ -277,14 +278,14 @@ private struct FeaturedComment: View {
     var body:some View {
         if let row = discussion.featured(at:playback.elapsed,duration:playback.duration,keeping:selectedID) {
             VStack(alignment:.leading,spacing:7) {
-                Button { open(row.id) } label: {
+                Button { TubaHaptic.buttons.play(); open(row.id) } label: {
                     HStack {
                         Text("Top comment").font(.subheadline.bold())
                         Spacer()
                         Image(systemName:"chevron.right").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                Button { open(row.id) } label: {
+                Button { TubaHaptic.buttons.play(); open(row.id) } label: {
                     HStack {
                         Text(row.author).fontWeight(.semibold)
                         Spacer()
@@ -306,7 +307,7 @@ private struct FeaturedComment: View {
                             return .discarded
                         })
                 } else if row.imageURL != nil {
-                    Button { open(row.id) } label: {
+                    Button { TubaHaptic.buttons.play(); open(row.id) } label: {
                         Text("GIF / Image").font(.callout).lineLimit(3,reservesSpace:true).foregroundStyle(.secondary)
                     }.buttonStyle(.plain)
                 }
@@ -337,7 +338,7 @@ private struct UpNext: View {
             Text("Up next").font(.headline)
             if typeSize <= .large { Spacer(minLength:0) }
             if !items.isEmpty {
-                Button { queue = true } label: {
+                Button { TubaHaptic.buttons.play(); queue = true } label: {
                     Label("Queue \(items.count)",systemImage:"list.bullet")
                         .font(.caption.bold()).frame(minHeight:44)
                 }.accessibilityLabel("Queue \(items.count)")
@@ -345,7 +346,7 @@ private struct UpNext: View {
             Toggle("Autoplay",isOn:$p.autoplay).font(.caption).controlSize(.small).fixedSize()
         }
         if let first = items.first {
-            Button { p.next() } label: {
+            Button { TubaHaptic.buttons.play(); p.next() } label: {
                 Label(first.title,systemImage:"forward.end.fill").lineLimit(2)
                     .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).multilineTextAlignment(.leading)
             }
@@ -382,6 +383,7 @@ private struct VideoDetails: View {
                         Section("Chapters") {
                             ForEach(p.related.chapters) { chapter in
                                 Button {
+                                    TubaHaptic.buttons.play()
                                     p.seek(Double(chapter.id))
                                     dismiss()
                                 } label: {

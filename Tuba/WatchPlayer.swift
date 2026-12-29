@@ -49,7 +49,7 @@ struct WatchPlayer: View {
                 Poster(clip:clip).opacity(0.55).allowsHitTesting(false)
                 ProgressView().tint(.white).allowsHitTesting(false)
             } else if p.picture.active {
-                Button("Return to video",systemImage:"pip.exit") { p.picture.stop() }.buttonStyle(.glass)
+                Button("Return to video",systemImage:"pip.exit") { TubaHaptic.buttons.play(); p.picture.stop() }.buttonStyle(.glass)
             }
             if visible || voiceOver || p.error != nil || p.loading || p.buffering || p.picture.active {
                 controls.transition(.opacity)
@@ -271,7 +271,7 @@ private struct TimelineControl: View {
         let duration = max(0,p.duration)
         Group {
             if p.isLive {
-                Button("Live",systemImage:"dot.radiowaves.left.and.right") { p.goLive() }
+                Button("Live",systemImage:"dot.radiowaves.left.and.right") { TubaHaptic.buttons.play(); p.goLive() }
                     .foregroundStyle(.red).accessibilityLabel("Go live")
                 Spacer(minLength:0)
             } else if duration > 0 {
@@ -349,7 +349,7 @@ private struct TimelineControl: View {
                 preview = nil
                 seeking = false
             })
-            .overlay(alignment:.topLeading) {
+            .overlay(alignment:.bottomLeading) {
                 if let preview,let item = p.player.currentItem,let id = p.current?.id {
                     let cardWidth = min(144,max(88,width))
                     let center = min(max(x,cardWidth/2),max(cardWidth/2,width-cardWidth/2))
@@ -364,11 +364,11 @@ private struct TimelineControl: View {
                         await p.scrubVideoSource(for:id)
                     }
                         .fixedSize(horizontal:false,vertical:true)
-                        .alignmentGuide(.top) { $0[.bottom] + 2 }
-                        .offset(x:center-cardWidth/2)
+                        // The whole card grows upward, including wrapped chapter titles.
+                        .offset(x:center-cardWidth/2,y:-geometry.size.height-2)
                 } else if p.seekFailed {
                     Text("Couldn’t seek to that position").font(.caption2).padding(6)
-                        .background(.black.opacity(0.82),in:.rect(cornerRadius:6)).offset(y:-23)
+                        .background(.black.opacity(0.82),in:.rect(cornerRadius:6)).offset(y:-geometry.size.height-2)
                         .allowsHitTesting(false)
                 }
             }

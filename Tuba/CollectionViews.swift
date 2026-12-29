@@ -25,7 +25,7 @@ struct Following: View {
                                 }.buttonStyle(.plain)
                             }
                         }
-                    }.scrollIndicators(.hidden)
+                    }.scrollIndicators(.hidden).modifier(FeedScrollFeedback(horizontal:true))
                     Picker("Uploads",selection:$filter) {
                         ForEach(["All","Unwatched","Live"],id:\.self) { Text($0) }
                     }.pickerStyle(.segmented)
@@ -38,7 +38,7 @@ struct Following: View {
                     }) { clip in VideoCard(clip:clip) }
                 }
             }.padding(.horizontal)
-        }.oledCanvas().navigationTitle("Following").task(id:store.data.follows) { await refresh() }.refreshable { await refresh() }
+        }.modifier(FeedScrollFeedback()).oledCanvas().navigationTitle("Following").task(id:store.data.follows) { await refresh() }.refreshable { await refresh() }
     }
 
     func refresh() async {
@@ -139,6 +139,7 @@ struct LikedView: View {
                     }
                 }.tubaRowBackground()
             }
+            .modifier(FeedScrollFeedback())
             .oledList()
             .listStyle(.plain)
             .navigationTitle("Liked")
@@ -185,7 +186,7 @@ struct ClipList: View {
                     .onDelete { clips.remove(atOffsets:$0) }
                     .onMove { clips.move(fromOffsets:$0,toOffset:$1) }
             }.tubaRowBackground()
-        }.oledList().listStyle(.plain).navigationTitle(name)
+        }.modifier(FeedScrollFeedback()).oledList().listStyle(.plain).navigationTitle(name)
             .toolbar { EditButton() }
             .overlay { if clips.isEmpty { ContentUnavailableView("No videos",systemImage:"rectangle.stack") } }
     }
@@ -289,6 +290,7 @@ private struct LibraryHistory: View {
                 }
             }.tubaRowBackground()
         }
+        .modifier(FeedScrollFeedback())
         .oledList()
         .navigationTitle("History")
         .searchable(text:$query,prompt:"Search watch history")
@@ -453,15 +455,19 @@ private struct HapticSettings:View {
             Section {
                 Toggle("Buttons and tabs",isOn:$buttons)
                 Toggle("Feed scrolling",isOn:$scrolling)
-                Toggle("Shorts and shelf swipes",isOn:$swipes)
+                Toggle("Swipes",isOn:$swipes)
                 Toggle("Chapter snapping",isOn:$chapters)
             } footer: {
-                Text("Button feedback covers video cards, player controls, ratings and saves. Chapter snapping also works with feedback off.")
+                Text("Swipe feedback covers Shorts, horizontal rows and swiping down to minimize. Chapter snapping works with feedback off.")
             }
             Section("Strength") {
-                Slider(value:$strength,in:0.2...1,step:0.1) {
-                    Text("Haptic strength")
-                } minimumValueLabel: { Text("Light") } maximumValueLabel: { Text("Strong") }
+                HStack {
+                    Text("Light")
+                    Slider(value:$strength,in:0.2...1,step:0.1,onEditingChanged:{ editing in
+                        if !editing { TubaHaptic.preview(strength) }
+                    }).accessibilityLabel("Haptic strength")
+                    Text("Strong")
+                }
                 Button("Try feedback") { TubaHaptic.preview(strength) }
             }
         }.navigationTitle("Haptics")

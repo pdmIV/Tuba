@@ -124,12 +124,13 @@ struct ShortsPlayer: View {
                             Button("Try loading more") { Task { await loadMore() } }.buttonStyle(.glass)
                         }
                         HStack(spacing: 10) {
-                            Button { dismiss() } label: {
+                            Button { TubaHaptic.buttons.play(); dismiss() } label: {
                                 Label("Home", systemImage: "house.fill").font(.subheadline.weight(.semibold))
                                     .frame(minWidth: 76, minHeight: 26)
                             }.accessibilityIdentifier("shorts-home")
                             Button(immersive ? "Fit video" : "Fill screen",
                                    systemImage: immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+                                TubaHaptic.buttons.play()
                                 immersive.toggle()
                             }.labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 36)
                         }.buttonStyle(.glass)
@@ -150,6 +151,7 @@ struct ShortsPlayer: View {
             let sidePadding:CGFloat = topInset >= 44 ? 22 : 12
             HStack(alignment:.center) {
                 Button {
+                    TubaHaptic.buttons.play()
                     openGallery()
                     dismiss()
                 } label: {
@@ -291,10 +293,10 @@ struct ShortsPlayer: View {
             .padding(.top, topClearance)
             .frame(width: width, height: height, alignment: .top)
             .contentShape(Rectangle())
-            .onTapGesture { p.toggle() }
+            .onTapGesture { TubaHaptic.buttons.play(); p.toggle() }
             .accessibilityElement()
             .accessibilityLabel(p.wantsPlayback ? "Pause Short" : "Play Short")
-            .accessibilityAction { p.toggle() }
+            .accessibilityAction { TubaHaptic.buttons.play(); p.toggle() }
             .accessibilityAdjustableAction { direction in
                 guard !commentsOpen else { return }
                 advance(direction == .increment ? 1 : -1)
@@ -322,7 +324,7 @@ struct ShortsPlayer: View {
                                     let target = entry.ownerClip
                                     HStack(spacing: 8) {
                                         if !target.channelID.isEmpty {
-                                            Button { channelClip = target } label: {
+                                            Button { TubaHaptic.buttons.play(); channelClip = target } label: {
                                                 ChannelIdentity(clip: target, compact: true).contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
@@ -339,7 +341,7 @@ struct ShortsPlayer: View {
                             }
                         } else if !current.channel.isEmpty {
                             if !current.channelID.isEmpty {
-                                Button { channelClip = current } label: {
+                                Button { TubaHaptic.buttons.play(); channelClip = current } label: {
                                     ChannelIdentity(clip: current).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -365,7 +367,7 @@ struct ShortsPlayer: View {
                         }.id(clip.id)
                         let isLive = clip.live == true || (p.current?.id == clip.id && p.isLive)
                         Button(isLive ? "Live chat" : "Comments",
-                               systemImage: isLive ? "bubble.left.and.text.bubble.right" : "bubble.left") { discussion = clip }
+                               systemImage: isLive ? "bubble.left.and.text.bubble.right" : "bubble.left") { TubaHaptic.buttons.play(); discussion = clip }
                         SaveButton(clip: clip)
                         ShareLink(item: clip.link)
                     }.labelStyle(.iconOnly).buttonStyle(ShortActionStyle())

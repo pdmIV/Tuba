@@ -58,15 +58,25 @@ final class TubaTests: XCTestCase {
     }
 
     func testScrollFeedbackRequiresDragDistanceAndCooldown() {
-        let scroll = HomeScroll()
+        let scroll = ScrollTicks()
         XCTAssertFalse(scroll.shouldTick(at:300,now:0))
         scroll.setDragAnchor(0)
-        XCTAssertFalse(scroll.shouldTick(at:149,now:0))
-        XCTAssertTrue(scroll.shouldTick(at:150,now:0))
+        XCTAssertFalse(scroll.shouldTick(at:79,now:0))
+        XCTAssertTrue(scroll.shouldTick(at:80,now:0))
         XCTAssertFalse(scroll.shouldTick(at:320,now:0.05))
         XCTAssertTrue(scroll.shouldTick(at:330,now:0.15))
         scroll.setDragAnchor(nil)
         XCTAssertFalse(scroll.shouldTick(at:500,now:1))
+    }
+
+    func testShelfFeedbackOncePerDragWithoutMomentum() {
+        let ticks = ScrollTicks()
+        ticks.setDragAnchor(100)
+        XCTAssertFalse(ticks.shouldTick(at:120,now:0,horizontal:true))
+        XCTAssertTrue(ticks.shouldTick(at:124,now:0.1,horizontal:true))
+        XCTAssertFalse(ticks.shouldTick(at:200,now:0.3,horizontal:true))
+        ticks.setDragAnchor(200)
+        XCTAssertTrue(ticks.shouldTick(at:150,now:0.5,horizontal:true))
     }
 
     func testWatchLayoutAndTimes() {

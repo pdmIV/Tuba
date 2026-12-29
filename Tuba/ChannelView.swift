@@ -61,13 +61,13 @@ struct ChannelHeader: View {
             ScrollView(.horizontal) {
                 HStack(spacing:8) {
                     ForEach(ChannelTab.allCases,id:\.self) { choice in
-                        Button(choice.rawValue) { tab = choice }
+                        Button(choice.rawValue) { TubaHaptic.buttons.play(); tab = choice }
                             .font(.subheadline.weight(.semibold)).buttonStyle(.bordered)
                             .buttonBorderShape(.capsule).tint(tab == choice ? Color.accentColor : .secondary)
                             .accessibilityAddTraits(tab == choice ? .isSelected : [])
                     }
                 }
-            }.scrollIndicators(.hidden)
+            }.scrollIndicators(.hidden).modifier(FeedScrollFeedback(horizontal:true))
         }
     }
 }

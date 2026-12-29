@@ -100,7 +100,7 @@ struct Cinema: UIViewRepresentable {
         var toggleControls: (() -> Void)?
         var minimize: (() -> Void)?
         @objc private func singleTap() { toggleControls?() }
-        @objc private func swipeDown() { finish(); minimize?() }
+        @objc private func swipeDown() { TubaHaptic.swipes.play(); finish(); minimize?() }
 
         func install(on overlay: UIView) {
             let tap = UITapGestureRecognizer(target:self,action:#selector(doubleTap(_:)))
@@ -145,6 +145,7 @@ struct Cinema: UIViewRepresentable {
         @objc private func doubleTap(_ tap: UITapGestureRecognizer) {
             guard let view = tap.view, playback.duration > 0 else { return }
             let forward = tap.location(in:view).x >= view.bounds.width * 0.35
+            TubaHaptic.buttons.play()
             playback.skip(forward ? 10 : -10)
             hide?.cancel()
             feedback.text = forward ? "+10 seconds" : "−10 seconds"
@@ -158,6 +159,7 @@ struct Cinema: UIViewRepresentable {
             switch hold.state {
             case .began:
                 guard playback.beginBoost() else { return }
+                TubaHaptic.buttons.play()
                 hide?.cancel()
                 feedback.text = "2× speed"
                 feedback.isHidden = false

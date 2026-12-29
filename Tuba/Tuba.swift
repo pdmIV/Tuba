@@ -256,17 +256,22 @@ enum TubaHaptic:String {
 
     static let strengthKey = "haptics.strength"
     static let defaultStrength = 0.7
-    @MainActor private static let impact = UIImpactFeedbackGenerator(style:.light)
+    @MainActor private static let light = UIImpactFeedbackGenerator(style:.light)
+    @MainActor private static let medium = UIImpactFeedbackGenerator(style:.medium)
+    @MainActor private static let heavy = UIImpactFeedbackGenerator(style:.heavy)
 
     @MainActor func play() {
         let settings = UserDefaults.standard
         guard settings.bool(forKey:rawValue) else { return }
         let strength = settings.object(forKey:Self.strengthKey) as? Double ?? Self.defaultStrength
-        Self.preview(strength,scale:self == .scrolling ? 0.45 : self == .swipes ? 1 : 0.8)
+        Self.preview(strength,scale:self == .scrolling ? 0.7 : 1)
     }
 
     @MainActor static func preview(_ strength:Double,scale:Double = 1) {
-        impact.impactOccurred(intensity:CGFloat(min(1,max(0,strength*scale))))
+        let intensity = min(1,max(0.2,strength*scale))
+        let generator = intensity < 0.45 ? light : (intensity < 0.8 ? medium : heavy)
+        generator.impactOccurred(intensity:CGFloat(intensity))
+        generator.prepare()
     }
 }
 
@@ -328,7 +333,7 @@ struct RootView: View {
                             if showHeader {
                                 HStack(spacing:10) {
                                     Spacer()
-                                    Button { notifications = true } label: {
+                                    Button { TubaHaptic.buttons.play(); notifications = true } label: {
                                         ZStack(alignment:.topTrailing) {
                                             homeIcon("Notifications",symbol:"bell")
                                             if library.notifications.unreadCount > 0 {
@@ -338,8 +343,8 @@ struct RootView: View {
                                         }
                                     }
                                     .accessibilityIdentifier("home-notifications")
-                                    Button { search = true } label: { homeIcon("Search",symbol:"magnifyingglass") }
-                                    Button { settings = true } label: { homeIcon("Settings",symbol:"gearshape") }
+                                    Button { TubaHaptic.buttons.play(); search = true } label: { homeIcon("Search",symbol:"magnifyingglass") }
+                                    Button { TubaHaptic.buttons.play(); settings = true } label: { homeIcon("Settings",symbol:"gearshape") }
                                 }.buttonStyle(.plain)
                                 .frame(height:56).padding(.horizontal)
                                 .transition(.move(edge:.top).combined(with:.opacity))
@@ -440,7 +445,7 @@ struct MiniPlayer: View {
     @Environment(\.tabViewBottomAccessoryPlacement) var placement
     var body: some View {
         HStack(spacing: 12) {
-            Button { p.expanded = true } label: {
+            Button { TubaHaptic.buttons.play(); p.expanded = true } label: {
                 HStack {
                     Poster(clip: clip,size:.compact).frame(width: 55, height: 34).clipShape(.rect(cornerRadius: 7))
                     VStack(alignment: .leading) {

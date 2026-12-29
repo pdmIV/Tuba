@@ -157,6 +157,7 @@ struct MusicFeed: View {
                 }
             }.padding(.horizontal).padding(.bottom, 24)
         }
+        .modifier(FeedScrollFeedback())
         .navigationTitle("Music")
         .oledCanvas()
         .task(id: pendingImpressions.isEmpty) {
@@ -247,11 +248,12 @@ struct MusicFeed: View {
                     seedChip(title: artist, value: artist, active: selection == artist)
                 }
             }
-        }
+        }.modifier(FeedScrollFeedback(horizontal:true))
     }
 
     private func seedChip(title: String, value: String, active: Bool) -> some View {
         return Button {
+            TubaHaptic.buttons.play()
             radioSeed = value
         } label: {
             Text(title)

@@ -202,6 +202,7 @@ struct ChannelButton: View {
             library.data.follows.contains { $0.channelID == id }
         if !id.isEmpty && (!remote || account.channel?.id != id) {
             Button(remote ? (active ? "Subscribed" : "Subscribe") : (active ? "Following" : "Follow")) {
+                TubaHaptic.buttons.play()
                 if !remote { library.toggle(clip,in:\.follows) }
                 else if active { confirm = true }
                 else { update(false) }

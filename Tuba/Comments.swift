@@ -557,6 +557,7 @@ private struct CommentsPanelContent: View {
                         .padding(.vertical,16)
                 }
             }
+            .modifier(FeedScrollFeedback())
             .scrollDismissesKeyboard(.interactively)
             .scrollContentBackground(translucent ? .hidden : .automatic)
             .modifier(CommentsCanvasModifier(translucent:translucent))
