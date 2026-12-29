@@ -176,6 +176,47 @@ struct ChannelShowcaseLink: Identifiable, Sendable {
     let url:URL
 }
 
+struct HomeShelf:Sendable {
+    let title:String
+    var ids:[String] = []
+
+    // Use the heading rather than opaque tracking or continuation tokens.
+    // Unnamed carousels must not all share one dismissal.
+    var key:String {
+        let name = title.lowercased().split(whereSeparator:\.isWhitespace).joined(separator:" ")
+        return name.isEmpty ? "items:" + ids.prefix(4).joined(separator:",") : "title:" + name
+    }
+
+    struct Block:Identifiable {
+        let shelf:HomeShelf?
+        var clips:[Clip]
+        var id:String { (shelf == nil ? "grid:" : "row:") + (clips.first?.id ?? "") }
+    }
+
+    // The first surviving card anchors the shelf. Preserve the ranked order
+    // within it and never restore a video discarded by eligibility or ranking.
+    static func layout(_ clips:[Clip],shelves:[HomeShelf]) -> [Block] {
+        var membership = [String:Int]()
+        for (index,shelf) in shelves.enumerated() {
+            for id in shelf.ids where membership[id] == nil { membership[id] = index }
+        }
+        var blocks = [Block](), positions = [Int:Int]()
+        for clip in clips {
+            if let index = membership[clip.id] {
+                if let position = positions[index] { blocks[position].clips.append(clip) }
+                else {
+                    positions[index] = blocks.count
+                    blocks.append(Block(shelf:shelves[index],clips:[clip]))
+                }
+            } else if !blocks.isEmpty,blocks[blocks.count-1].shelf == nil {
+                let last = blocks.count-1
+                blocks[last].clips.append(clip)
+            } else { blocks.append(Block(shelf:nil,clips:[clip])) }
+        }
+        return blocks
+    }
+}
+
 struct Page: Sendable {
     var description = ""
     var tags:[String] = []
@@ -201,6 +242,7 @@ struct Page: Sendable {
     var discussion: [DiscussionItem] = []
     var banner:URL?
     var sections:[ChannelSection] = []
+    var homeShelves:[HomeShelf] = []
 }
 
 enum CatalogError: LocalizedError {
@@ -465,11 +507,11 @@ enum FeedParser {
         return (officialArtist, verified)
     }
 
-    static func parse(_ data: Data, showcase:Bool = false) throws -> Page {
-        try parse(root: JSONSerialization.jsonObject(with: data), showcase: showcase)
+    static func parse(_ data: Data, showcase:Bool = false,home:Bool = false) throws -> Page {
+        try parse(root: JSONSerialization.jsonObject(with: data), showcase: showcase,home:home)
     }
 
-    static func parse(root: Any, showcase:Bool = false) throws -> Page {
+    static func parse(root: Any, showcase:Bool = false,home:Bool = false) throws -> Page {
         var result = Page()
         if let watch = root as? ObjectMap,let panels = watch["engagementPanels"] {
             let current = watch["currentVideoEndpoint"] as? ObjectMap
@@ -508,6 +550,9 @@ enum FeedParser {
         }
         let types = ["videoRenderer","compactVideoRenderer","gridVideoRenderer","videoWithContextRenderer",
                      "reelItemRenderer","shortsLockupViewModel","lockupViewModel","playlistVideoRenderer","videoViewModel"]
+        let shelfTypes:Set<String> = ["richShelfRenderer","shelfRenderer","horizontalListRenderer",
+            "horizontalCardListRenderer","carouselShelfViewModel","horizontalListViewModel",
+            "shelfViewModel","videoCarouselViewModel","horizontalCarouselViewModel"]
         func count(_ value:Any?) -> Int? {
             if let value = value as? Int { return value >= 0 ? value : nil }
             let label = text(value).trimmingCharacters(in:.whitespacesAndNewlines).uppercased()
@@ -564,11 +609,11 @@ enum FeedParser {
             return links
         }
         func walk(_ rootItem: Any, comments initialComments: Bool = false) {
-            var stack: [(item: Any, comments: Bool)] = [(rootItem, initialComments)]
-            outer: while let (item, comments) = stack.popLast() {
+            var stack: [(item: Any, comments: Bool, shelf:Int?)] = [(rootItem, initialComments,nil)]
+            outer: while let (item, comments, shelfIndex) = stack.popLast() {
                 if let array = item as? [Any] {
                     for child in array.reversed() where child is ObjectMap || child is [Any] {
-                        stack.append((child, comments))
+                        stack.append((child, comments,shelfIndex))
                     }
                     continue
                 }
@@ -634,7 +679,7 @@ enum FeedParser {
                         }
                     }
                     if let comment = thread["comment"], comment is ObjectMap || comment is [Any] {
-                        stack.append((comment, true))
+                        stack.append((comment, true,shelfIndex))
                     }
                     // Reply cursors belong to the thread, never the main page.
                     continue
@@ -686,7 +731,7 @@ enum FeedParser {
                 if let c = d["continuationItemRenderer"], let cmd = first("continuationCommand", in: c) as? ObjectMap,
                    let token = cmd["token"] as? String {
                     if comments { result.commentsToken = result.commentsToken ?? token }
-                    else { result.token = token }
+                    else if shelfIndex == nil { result.token = token }
                     continue
                 }
                 for key in types {
@@ -744,6 +789,7 @@ enum FeedParser {
                         detail = [detail,age].filter { !$0.isEmpty }.joined(separator:" · ")
                     }
                     seen.insert(id)
+                    if let shelfIndex { result.homeShelves[shelfIndex].ids.append(id) }
                     result.clips.append(Clip(id: id, title: title, channel: channel,
                         channelID: resolvedBrowse, length:length,detail:detail,
                         short:short && !live,creator:creator,collaborators:collaborators,live:live ? true : nil,
@@ -755,7 +801,15 @@ enum FeedParser {
                     || (d["sectionIdentifier"] as? String)?.contains("comment") == true
                 for k in d.keys.sorted().reversed() where !["trackingParams","header","topbar","sidebar"].contains(k) {
                     if let value = d[k], value is ObjectMap || value is [Any] {
-                        stack.append((value, isComments || k.lowercased().contains("comment")))
+                        var group = shelfIndex
+                        if home,group == nil,!isComments,shelfTypes.contains(k),let node = value as? ObjectMap {
+                            let header = node["header"]
+                            let heading = node["title"] ?? node["headline"] ?? first("title",in:header) ?? first("headline",in:header)
+                            let label = text(heading).trimmingCharacters(in:.whitespacesAndNewlines)
+                            group = result.homeShelves.count
+                            result.homeShelves.append(HomeShelf(title:String(label.prefix(180))))
+                        }
+                        stack.append((value, isComments || k.lowercased().contains("comment"),group))
                     }
                 }
             }
@@ -833,6 +887,7 @@ enum FeedParser {
                 result.discussion[index].isHeartedByCreator = true
             }
         }
+        result.homeShelves.removeAll { $0.ids.isEmpty }
         result.chapters.sort { $0.id < $1.id }
         return result
     }
@@ -907,8 +962,8 @@ enum FeedParser {
         return nil
     }
 
-    static func initial(_ html: String,showcase:Bool = false) throws -> Page {
-        if let data = scriptObject("ytInitialData",in:html),var page = try? parse(data,showcase:showcase) {
+    static func initial(_ html: String,showcase:Bool = false,home:Bool = false) throws -> Page {
+        if let data = scriptObject("ytInitialData",in:html),var page = try? parse(data,showcase:showcase,home:home) {
             page.version = jsonString(forKey:"INNERTUBE_CLIENT_VERSION",in:html)
             page.visitor = jsonString(forKey:"VISITOR_DATA",in:html)
             let apiKey = jsonString(forKey:"INNERTUBE_API_KEY",in:html)
@@ -1085,7 +1140,7 @@ struct Catalog: Sendable {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CatalogError.restricted }
         var page: Page
         if let last = previous {
-            page = try FeedParser.parse(data)
+            page = try FeedParser.parse(data,home:feed == .home || feed == .explore)
             page.version = last.version
             page.visitor = last.visitor
             if comments && page.commentsToken == nil { page.commentsToken = page.token }
@@ -1101,7 +1156,7 @@ struct Catalog: Sendable {
             } else {
                 let showcase:Bool
                 if case .channelHome = feed { showcase = true } else { showcase = false }
-                page = try FeedParser.initial(html,showcase:showcase)
+                page = try FeedParser.initial(html,showcase:showcase,home:feed == .home || feed == .explore)
                 if showcase { page.token = nil }
             }
         }

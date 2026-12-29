@@ -41,7 +41,13 @@ struct FeedWindow {
         var next = incoming
         if more {
             var ids = Set(page.clips.map(\.id))
-            next.page.clips = page.clips + incoming.page.clips.filter { ids.insert($0.id).inserted }
+            let additions = incoming.page.clips.filter { ids.insert($0.id).inserted }
+            next.page.clips = page.clips + additions
+            let added = Set(additions.map(\.id))
+            next.page.homeShelves = page.homeShelves + incoming.page.homeShelves.compactMap { shelf in
+                let members = shelf.ids.filter { added.contains($0) }
+                return members.isEmpty ? nil : HomeShelf(title:shelf.title,ids:members)
+            }
             if !incoming.fromReserve && page.token == next.page.token { next.page.token = nil }
         }
         self = next

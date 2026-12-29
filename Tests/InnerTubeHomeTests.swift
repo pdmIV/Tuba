@@ -2,6 +2,65 @@ import XCTest
 @testable import Tuba
 
 final class InnerTubeHomeTests: XCTestCase {
+    func testHomeShelvesKeepHeadingsAndSeparateCursors() throws {
+        let data = Data(#"""
+        {"contents":[
+          {"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"Outside"}},
+          {"richSectionRenderer":{"content":{"richShelfRenderer":{
+            "title":{"runs":[{"text":"Current events"}]},
+            "contents":[
+              {"richItemRenderer":{"content":{"videoRenderer":{"videoId":"bbbbbbbbbbb","title":"One"}}}},
+              {"videoRenderer":{"videoId":"ccccccccccc","title":"Two"}},
+              {"videoRenderer":{"videoId":"ddddddddddd","title":"Private","isMembersOnly":true}},
+              {"reelItemRenderer":{"videoId":"eeeeeeeeeee","title":"Short"}}
+            ]}}}},
+          {"videoRenderer":{"videoId":"fffffffffff","title":"Outside again"}},
+          {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"home-next"}}}},
+          {"shelfRenderer":{"title":{"simpleText":"Sports"},"content":{"horizontalListRenderer":{"items":[
+            {"compactVideoRenderer":{"videoId":"ggggggggggg","title":"Game"}},
+            {"videoRenderer":{"videoId":"bbbbbbbbbbb","title":"Duplicate"}},
+            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"shelf-next"}}}}
+          ]}}}}
+        ]}
+        """#.utf8)
+        let page = try InnerTubeHome.parse(data,previous:nil)
+        XCTAssertEqual(page.token,"home-next")
+        XCTAssertEqual(page.homeShelves.map(\.title),["Current events","Sports"])
+        let blocks = HomeShelf.layout(page.clips,shelves:page.homeShelves)
+        XCTAssertEqual(blocks.map { $0.clips.map(\.title) },[["Outside"],["One","Two"],["Outside again"],["Game"]])
+        let ranked = page.clips.filter { $0.title != "Game" }.reversed()
+        let hybrid = HomeShelf.layout(Array(ranked),shelves:page.homeShelves)
+        XCTAssertEqual(hybrid.map { $0.clips.map(\.title) },[["Outside again"],["Two","One"],["Outside"]])
+        XCTAssertTrue(try InnerTubeHome.parse(data,previous:nil,surface:.shortShelves).homeShelves.isEmpty)
+        XCTAssertTrue(try FeedParser.parse(data).homeShelves.isEmpty)
+    }
+
+    func testHomeShelfContinuationAndUndo() throws {
+        let data = Data(#"""
+        {"responseContext":{"mainAppWebResponseContext":{"loggedOut":false}},
+         "onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[
+           {"horizontalCardListRenderer":{"header":{"richListHeaderRenderer":{"title":{"content":"Latest news"}}},
+            "cards":[{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"Repeat"}},
+                     {"videoRenderer":{"videoId":"bbbbbbbbbbb","title":"New"}}]}}
+         ]}}]}
+        """#.utf8)
+        let more = try InnerTubeHome.parse(data,previous:"next")
+        var window = FeedWindow(page:Page(clips:[Clip(id:"aaaaaaaaaaa",title:"Original")],token:"next"))
+        XCTAssertTrue(window.commit(FeedWindow(page:more),more:true,hasVisibleRows:true))
+        let shelf = try XCTUnwrap(window.page.homeShelves.first)
+        XCTAssertEqual(shelf.title,"Latest news")
+        XCTAssertEqual(shelf.ids,["bbbbbbbbbbb"])
+        XCTAssertEqual(window.page.clips.map(\.title),["Original","New"])
+        var hidden = ShelfDismissals()
+        let now = Date(timeIntervalSince1970:1_800_000_000)
+        hidden.dismiss(shelf.key,now:now)
+        let restored = try JSONDecoder().decode(ShelfDismissals.self,from:JSONEncoder().encode(hidden))
+        XCTAssertTrue(restored.hidden(HomeShelf(title:" LATEST  news ").key,now:now))
+        XCTAssertFalse(restored.hidden(shelf.key,now:now.addingTimeInterval(7*86400)))
+        hidden.undo(shelf.key)
+        XCTAssertFalse(hidden.hidden(shelf.key,now:now))
+    }
+
     func testModeScopeAndHybridOrder() {
         XCTAssertEqual(HomeMode.active(.hybrid,feed:.home,connected:true,paused:false),.hybrid)
         XCTAssertNil(HomeMode.active(.hybrid,feed:.home,connected:false,paused:false))

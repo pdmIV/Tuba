@@ -221,6 +221,22 @@ private struct PreviewSelection:ViewModifier {
     }
 }
 
+// Shelf feedback belongs to this Home profile, independently of video dislikes.
+struct ShelfDismissals:Codable {
+    private var until:[String:Date] = [:]
+    func hidden(_ key:String,now:Date = Date()) -> Bool {
+        (until[key] ?? .distantPast) > now
+    }
+    mutating func dismiss(_ key:String,now:Date = Date()) {
+        until = until.filter { $0.value > now }
+        until[key] = now.addingTimeInterval(7*86400)
+        if until.count > 100,let oldest = until.min(by:{ $0.value < $1.value }) {
+            until.removeValue(forKey:oldest.key)
+        }
+    }
+    mutating func undo(_ key:String) { until.removeValue(forKey:key) }
+}
+
 struct Browsing: View {
     @AppStorage("showContinue") private var showContinue = true
     @AppStorage("exploreIncludeShorts") private var exploreIncludeShorts = true
@@ -230,6 +246,31 @@ struct Browsing: View {
     @AppStorage("signedInHomeMode") private var homeMode = HomeMode.hybrid
     @State private var personalized = true
     @State private var window = FeedWindow()
+    @AppStorage("homeShelfDismissalsV1") private var dismissedData = Data()
+    @State private var privateDismissals = ShelfDismissals()
+    @State private var undoShelf:String?
+    private var dismissals:ShelfDismissals {
+        if library.privateMode { return privateDismissals }
+        return (try? JSONDecoder().decode(ShelfDismissals.self,from:dismissedData)) ?? ShelfDismissals()
+    }
+    private func shelfKey(_ shelf:HomeShelf) -> String {
+        let scope = account.channel?.id ?? key.homeProfile?.uuidString ?? "local"
+        return scope + "|" + shelf.key
+    }
+    private func setShelfHidden(_ hidden:Bool,key:String) {
+        var next = dismissals
+        if hidden { next.dismiss(key) } else { next.undo(key) }
+        withAnimation(.easeInOut(duration:0.2)) {
+            if library.privateMode { privateDismissals = next }
+            else if let data = try? JSONEncoder().encode(next) { dismissedData = data }
+            undoShelf = hidden ? key : nil
+        }
+    }
+    private func dismissedIDs(_ page:Page) -> Set<String> {
+        guard feed == .home,!page.homeShelves.isEmpty else { return [] }
+        let state = dismissals
+        return Set(page.homeShelves.filter { state.hidden(shelfKey($0)) }.flatMap(\.ids))
+    }
     @State private var loadedKey:FeedKey?
     private var page:Page { window.page }
     private var hasReserve:Bool {
@@ -287,7 +328,7 @@ struct Browsing: View {
     private var history:WatchIndex { WatchIndex(local:library.watched,imported:account.importedIDs) }
     private var usesRatingFilter:Bool { feed == .home || feed == .shorts || channelHeader?.tab == .recommended }
     var visible:[Clip] {
-        let hidden = library.excluded
+        let hidden = library.excluded.union(dismissedIDs(page))
         let members = library.membersOnly
         let disliked = library.disliked
         let ratings = account.ratings
@@ -358,21 +399,7 @@ struct Browsing: View {
                         }
                     }
                 } else {
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum: 310), spacing: 18, alignment: .top)], spacing: 22) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, clip in
-                            VideoCard(clip:clip,preview:feed == .home ? preview : nil,visibility:feed == .home ? { shown in
-                                if shown { visibility.ids.insert(clip.id) } else { visibility.ids.remove(clip.id) }
-                            } : nil)
-                            .modifier(FeedImpression(enabled: source == .home && !library.privateMode) { impression(clip) })
-                            .onAppear {
-                                if feed == .home, canLoadMore, !busy, message == nil,
-                                   rows.count >= 4, index >= rows.count - 3 {
-                                    Task { await load(more: true) }
-                                }
-                            }
-                            .onDisappear { if feed == .home { visibility.ids.remove(clip.id) } }
-                        }
-                    }
+                    feedBlocks(rows)
                 }
                 if busy { ProgressView().frame(maxWidth:.infinity) }
                 else if let message {
@@ -393,6 +420,22 @@ struct Browsing: View {
             }.padding(.horizontal).padding(.bottom,30)
         }
         .oledCanvas()
+        .safeAreaInset(edge:.bottom) {
+            if let undoShelf {
+                HStack {
+                    Text("Shelf hidden for 7 days").font(.subheadline)
+                    Spacer()
+                    Button("Undo") { setShelfHidden(false,key:undoShelf) }.bold()
+                }
+                .padding(.horizontal,16).padding(.vertical,12)
+                .background(.regularMaterial,in:.rect(cornerRadius:18)).padding(.horizontal)
+                .task(id:undoShelf) {
+                    do { try await Task.sleep(for:.seconds(7)) } catch { return }
+                    if self.undoShelf == undoShelf { self.undoShelf = nil }
+                }
+            }
+        }
+        .onChange(of:library.privateMode) { _,_ in privateDismissals = ShelfDismissals(); undoShelf = nil }
         .contentMargins(.top,feed == .home ? 60 : 0,for:.scrollContent)
         .scrollPosition($position)
         .onChange(of:personalized) { _,_ in
@@ -438,7 +481,7 @@ struct Browsing: View {
                 ZStack { Color.black.ignoresSafeArea(); ProgressView().tint(.white) }
             }
         }
-        .onChange(of:key) { _,_ in discoveryTask?.cancel(); shortMetadataTask?.cancel() }
+        .onChange(of:key) { _,_ in undoShelf = nil; discoveryTask?.cancel(); shortMetadataTask?.cancel() }
         .onChange(of:feed) { _,_ in if channelHeader != nil { position.scrollTo(edge:.top) } }
         .modifier(PreviewSelection(rows:rows,visibility:visibility,preview:preview,enabled:allowPreviews && !busy))
         .onDisappear {
@@ -452,6 +495,62 @@ struct Browsing: View {
         .refreshable {
             let task = Task { await load() }
             await task.value
+        }
+    }
+
+    @ViewBuilder private func feedBlocks(_ rows:[Clip]) -> some View {
+        let shelves = feed == .home ? page.homeShelves : []
+        let blocks = shelves.isEmpty ? [HomeShelf.Block(shelf:nil,clips:rows)] : HomeShelf.layout(rows,shelves:shelves)
+        let tail = blocks.last?.id ?? ""
+        ForEach(blocks) { block in
+            if let shelf = block.shelf {
+                shelfRow(shelf,clips:block.clips)
+                    .onAppear { if block.id == tail { loadTail() } }
+            } else {
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:310),spacing:18,alignment:.top)],spacing:22) {
+                    ForEach(Array(block.clips.enumerated()),id:\.element.id) { index,clip in
+                        VideoCard(clip:clip,preview:feed == .home ? preview : nil,visibility:feed == .home ? { shown in
+                            if shown { visibility.ids.insert(clip.id) } else { visibility.ids.remove(clip.id) }
+                        } : nil)
+                        .modifier(FeedImpression(enabled:source == .home && !library.privateMode) { impression(clip) })
+                        .onAppear {
+                            if block.id == tail,rows.count >= 4,index >= block.clips.count-3 { loadTail() }
+                        }
+                        .onDisappear { if feed == .home { visibility.ids.remove(clip.id) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func loadTail() {
+        guard feed == .home,canLoadMore,!busy,message == nil else { return }
+        Task { await load(more:true) }
+    }
+
+    private func shelfRow(_ shelf:HomeShelf,clips:[Clip]) -> some View {
+        let title = shelf.title.isEmpty ? "More videos" : shelf.title
+        return VStack(alignment:.leading,spacing:10) {
+            HStack(spacing:10) {
+                Text(title).font(.headline).lineLimit(2).accessibilityAddTraits(.isHeader)
+                Spacer(minLength:0)
+                Button { setShelfHidden(true,key:shelfKey(shelf)) } label: {
+                    Label("Not interested",systemImage:"minus.circle")
+                        .font(.caption.weight(.semibold)).fixedSize(horizontal:true,vertical:false)
+                        .frame(minHeight:44)
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .accessibilityLabel("Not interested in " + title)
+                .accessibilityHint("Hides this shelf in Tuba for seven days")
+            }
+            ScrollView(.horizontal) {
+                LazyHStack(alignment:.top,spacing:12) {
+                    ForEach(clips) { clip in
+                        VideoCard(clip:clip).frame(width:232)
+                            .modifier(FeedImpression(enabled:source == .home && !library.privateMode) { impression(clip) })
+                    }
+                }.scrollTargetLayout()
+            }.scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
         }
     }
 
@@ -741,9 +840,14 @@ struct Browsing: View {
                             !watched.seen(clip.id) && !blocked.contains(clip.id) && ratings[clip.id] != .dislike
                         } fetch: { cursor in
                             guard key == requested else { throw CancellationError() }
-                            return try await account.homeSession.page(profile:profile,channel:account.channel?.id,
+                            var batch = try await account.homeSession.page(profile:profile,channel:account.channel?.id,
                                                                       after:cursor,surface:surface,
                                                                       firstShortOnly:autoPlayShorts && !more && surface == .shorts)
+                            if surface == .home {
+                                let muted = dismissedIDs(batch)
+                                batch.clips.removeAll { muted.contains($0.id) }
+                            }
+                            return batch
                         }
                     }
                     let token = more ? page.token : nil
@@ -905,6 +1009,11 @@ struct Browsing: View {
                     let unseen = (additions + result.clips).filter { !old.contains($0.id) }
                     let prior = (result.clips + additions).filter { old.contains($0.id) }
                     result.clips = unseen + prior
+                    let addedIDs = Set(additions.map(\.id))
+                    result.homeShelves += extra.homeShelves.compactMap { shelf in
+                        let members = shelf.ids.filter { addedIDs.contains($0) }
+                        return members.isEmpty ? nil : HomeShelf(title:shelf.title,ids:members)
+                    }
                     result.token = extra.token == cursor.token ? nil : extra.token
                     result.version = extra.version
                     result.visitor = extra.visitor
@@ -918,8 +1027,10 @@ struct Browsing: View {
             var known = Set(page.clips.map(\.id))
             var tokens = Set([page.token].compactMap { $0 })
             var held:[Clip] = []
+            var heldShelves:[HomeShelf] = []
             for attempt in 1...FlowPagination.attempts {
                 try Task.checkCancellation()
+                heldShelves += result.homeShelves
                 let index = history, hidden = library.data.hidden
                 for c in result.clips where !c.short && !hidden.contains(c.id) &&
                     index.allows(c.id,personal:personal) && known.insert(c.id).inserted { held.append(c) }
@@ -930,6 +1041,7 @@ struct Browsing: View {
                 result = try await Catalog.shared.page(request,after:result)
             }
             result.clips = held
+            result.homeShelves = heldShelves
         }
         if account.connected && !library.privateMode && notice == nil {
             result.clips = await account.dates(result.clips,includeRelative:request == .shorts)
