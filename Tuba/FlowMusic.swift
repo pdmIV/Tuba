@@ -301,6 +301,8 @@ struct FlowMusic:Codable,Sendable {
     var graph:[String:Double] = [:]
     var related:[String:[String]]?
     var skips:[String:Int]?
+    var skipArtists:[String:String]?
+    var skippedAt:[String:Date]?
     var shown:[String:Date]?
     var backfilled:Bool?
     var thumbnails:[String:String]?
@@ -751,18 +753,25 @@ struct FlowMusic:Codable,Sendable {
     mutating func skip(_ clip:Clip,now:Date) {
         let key = clip.artistKey
         guard !key.isEmpty,!blocked.contains(key) else { return }
-        var counts = skips ?? [:]
+        let recent = (skippedAt ?? [:]).filter { now.timeIntervalSince($0.value) < 14*86400 }
+        var counts = (skips ?? [:]).filter { recent[$0.key] != nil }
+        var owners = skipArtists ?? [:]
+        owners[clip.id] = key
+        var dates = recent
+        dates[clip.id] = now
         counts[clip.id] = min(100,(counts[clip.id] ?? 0) + 1)
         if counts.count > 400 {
             counts = Dictionary(uniqueKeysWithValues:counts.sorted { $0.value > $1.value }.prefix(300).map { ($0.key,$0.value) })
         }
         skips = counts
-        let artistSkips = counts.filter { id,_ in tracks[id]?.artistKey == key }.values.reduce(0,+)
+        skippedAt = dates.filter { counts[$0.key] != nil }
+        skipArtists = owners.filter { counts[$0.key] != nil }
+        let artistSkips = counts.filter { id,_ in owners[id] == key }.values.reduce(0,+)
         if let weight = rotation[key] {
             rotation[key] = max(0.02,weight * 0.80)
         }
         if artistSkips >= 2,var artist = artists[key],!artist.liked {
-            artist.score = max(0.15,artist.score * 0.92)
+            artist.score = min(artist.score,max(0.15,artist.score * 0.92))
             artists[key] = artist
         }
         if let last = lastListen,now.timeIntervalSince(last) < 120,lastArtist == key {
@@ -790,7 +799,7 @@ struct FlowMusic:Codable,Sendable {
         var repeated = [Clip]()
         for clip in clips {
             let recentlyShown = shown?[clip.id].map { now.timeIntervalSince($0) < recentCutoff } ?? false
-            let wasSkipped = (skips?[clip.id] ?? 0) >= 1
+            let wasSkipped = skippedAt?[clip.id].map { now.timeIntervalSince($0) < 14*86400 } ?? ((skips?[clip.id] ?? 0) >= 1)
             if recentlyShown || wasSkipped { repeated.append(clip) }
             else { fresh.append(clip) }
         }
@@ -806,25 +815,31 @@ struct FlowMusic:Codable,Sendable {
         if genreAffinity.count > 200 { genreAffinity = genreAffinity.strongest(200) }
     }
 
+    private static let genreAliases = ["hip-hop":"hip hop","hiphop":"hip hop","rnb":"r&b","rhythm and blues":"r&b",
+        "lofi":"lo-fi","lo fi":"lo-fi","dnb":"drum and bass","drum & bass":"drum and bass","retrowave":"synthwave"]
+    private static let genreList = (FlowText.table.categories["Music"] ?? []).map { $0.lowercased() }
+        .filter { $0 != "music" && $0.count >= 3 } + ["drum and bass","synthwave"]
+    private static let genreSet = Set(genreList)
+    private static let genrePatterns:[(String,NSRegularExpression)] = (genreList + genreAliases.keys.sorted()).compactMap { name in
+        let pattern = #"(?<![a-z0-9])"# + NSRegularExpression.escapedPattern(for:name) + #"(?![a-z0-9])"#
+        guard let regex = try? NSRegularExpression(pattern:pattern) else { return nil }
+        return (genreAliases[name] ?? name,regex)
+    }
     static func extractGenres(tags:[String],title:String) -> [String] {
-        let catalog = (FlowText.table.categories["Music"] ?? [])
-            .map { $0.lowercased() }
-            .filter { $0 != "music" && $0.count >= 3 }
-        guard !catalog.isEmpty else { return [] }
-        let catalogSet = Set(catalog)
         var found = [String]()
         var seen = Set<String>()
         for tag in tags {
-            let clean = tag.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-            if catalogSet.contains(clean),seen.insert(clean).inserted {
+            let raw = tag.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            let clean = genreAliases[raw] ?? raw
+            if genreSet.contains(clean),seen.insert(clean).inserted {
                 found.append(clean)
                 if found.count >= 3 { return found }
             }
         }
         let lowerTitle = title.lowercased()
-        for genre in catalog where !seen.contains(genre) {
-            let escaped = NSRegularExpression.escapedPattern(for:genre)
-            if lowerTitle.range(of:#"(?<![a-z0-9])"# + escaped + #"(?![a-z0-9])"#,options:.regularExpression) != nil {
+        let range = NSRange(lowerTitle.startIndex...,in:lowerTitle)
+        for (genre,regex) in genrePatterns where !seen.contains(genre) {
+            if regex.firstMatch(in:lowerTitle,range:range) != nil {
                 seen.insert(genre)
                 found.append(genre)
                 if found.count >= 3 { break }
@@ -838,9 +853,10 @@ struct FlowMusic:Codable,Sendable {
         return log(max(1,sum))
     }
     func heavy(now:Date) -> [Clip] {
-        history.keys.compactMap { tracks[$0] }.filter { !blocked.contains($0.artistKey) && activation($0.id,now) > 0 }
+        let weights = Dictionary(uniqueKeysWithValues:history.keys.map { ($0,activation($0,now)) })
+        return history.keys.compactMap { tracks[$0] }.filter { !blocked.contains($0.artistKey) && weights[$0.id,default:0] > 0 }
             .sorted { a,b in
-                let x = activation(a.id,now), y = activation(b.id,now)
+                let x = weights[a.id,default:0], y = weights[b.id,default:0]
                 return x == y ? a.id < b.id : x > y
             }
     }
@@ -850,8 +866,9 @@ struct FlowMusic:Codable,Sendable {
                 now.timeIntervalSince(a.lastPlayed) > 1814400 && !blocked.contains(k) &&
                 (dislikes[k].map { now.timeIntervalSince($0) >= 1209600 } ?? true)
         }
+        let byArtist = Dictionary(grouping:tracks.values.filter { history[$0.id]?.isEmpty == false },by:\.artistKey)
         return candidates.sorted { $0.value.score > $1.value.score }.compactMap { key,_ in
-            tracks.values.filter { $0.artistKey == key && history[$0.id]?.isEmpty == false }.max { a,b in
+            byArtist[key]?.max { a,b in
                 let x = history[a.id,default:[]], y = history[b.id,default:[]]
                 return x.count == y.count ? (x.max() ?? .distantPast) < (y.max() ?? .distantPast) : x.count < y.count
             }
@@ -900,8 +917,11 @@ struct FlowMusic:Codable,Sendable {
     func mix(_ input:[Clip],surface:Surface,now:Date,calendar:Calendar = .current,radio:RadioConsensus = .init()) -> [Clip] {
         let anchors = artists.sorted { $0.value.score > $1.value.score }.prefix(12).map(\.key)
         let target = surface == .quick ? 0.15 : min(0.95,max(0.05,(surface == .radio ? 0.35 : 0.75)+(appetite-0.3)*0.5))
+        var affinities = [String:Double]()
         func affinity(_ key:String) -> Double {
+            if let cached = affinities[key] { return cached }
             let n = anchors.map { graph[pair(key,$0),default:0] }.max() ?? 0
+            affinities[key] = n/(1+n)
             return n/(1+n)
         }
         func cooled(_ c:Clip) -> Bool { dislikes[c.artistKey].map { now.timeIntervalSince($0) < 1209600 } ?? false }

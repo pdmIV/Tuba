@@ -13,6 +13,9 @@
  */
 // Swift port for Tuba. Flow Android Client https://github.com/Flow-Tube/Flow
 import Foundation
+#if canImport(Accelerate)
+import Accelerate
+#endif
 
 struct HomeRanking:Sendable {
     let refresh:UInt64
@@ -92,7 +95,7 @@ enum FlowDiversity {
         let common = a.intersection(b).count
         return Double(common)/Double(a.count+b.count-common)
     }
-    static func order(_ input:[FlowCandidate],extraSlots:Int = 0,dropUnrelated:Bool = false) -> [Clip] {
+    static func order(_ input:[FlowCandidate],extraSlots:Int = 0,dropUnrelated:Bool = false,corpus:FlowCorpus? = nil) -> [Clip] {
         let distinct = Set(input.map(\.topic).filter { !$0.isEmpty }).count
         let limit = distinct <= 2 ? 6 : distinct <= 4 ? 4 : 3
         let slots = (distinct <= 4 ? 2 : 1) + extraSlots
@@ -107,7 +110,7 @@ enum FlowDiversity {
         var explored = 0
         func tokens(_ title:String) -> Set<String> {
             if let hit = titles[title] { return hit }
-            let words = Set(FlowText.table.words(title))
+            let words = Set(FlowText.table.words(title,corpus:corpus))
             titles[title] = words
             return words
         }
@@ -143,6 +146,7 @@ struct FlowEmbedding:Sendable {
     let bytes:[UInt8]
     let scales:[Float]
     let longest:Int
+    let initialLengths:[Unicode.Scalar:Int]
     let unknown:Double
     static let shared:Self? = {
         #if FLOW_PORTABLE
@@ -153,20 +157,31 @@ struct FlowEmbedding:Sendable {
         guard let data = try? Data(contentsOf:url),let assets = try? JSONDecoder().decode([String:Data].self,from:data),
               let tsv = assets["pieces.tsv"],let table = assets["table.int4"],let scale = assets["scales.f32"],scale.count == 512 else { return nil }
         var rows:[String:Int] = [:], scores:[Double] = [], longest = 1
+        var lengths = [Unicode.Scalar:Int]()
         for line in String(decoding:tsv,as:UTF8.self).split(separator:"\n") {
             guard let tab = line.lastIndex(of:"\t"),let score = Double(line[line.index(after:tab)...]) else { continue }
             let piece = String(line[..<tab])
             rows[piece] = scores.count
             scores.append(score)
             longest = max(longest,piece.unicodeScalars.count)
+            if let first = piece.unicodeScalars.first {
+                lengths[first] = max(lengths[first,default:0],piece.unicodeScalars.count)
+            }
         }
         guard let low = scores.min(),table.count == scores.count * 64 else { return nil }
         let scales = scale.withUnsafeBytes { raw in
             (0..<128).map { Float(bitPattern:UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:4*$0,as:UInt32.self))) }
         }
-        return Self(rows:rows,scores:scores,bytes:Array(table),scales:scales,longest:longest,unknown:low-10)
+        return Self(rows:rows,scores:scores,bytes:Array(table),scales:scales,longest:longest,initialLengths:lengths,unknown:low-10)
     }()
+    private static let vectors = FlowMemo<[Float]?>(1024)
+    private static let decoded = FlowMemo<[Float]?>(512)
+    static func clearCaches() { vectors.clear(); decoded.clear() }
     func vector(_ title:String) -> [Float]? {
+        guard title.utf8.count <= 512 else { return compute(title) }
+        return Self.vectors.get(title) { compute(title) }
+    }
+    private func compute(_ title:String) -> [Float]? {
         var points:[Unicode.Scalar] = [], inside = false
         for p in title.precomposedStringWithCompatibilityMapping.unicodeScalars {
             switch p.properties.generalCategory {
@@ -183,7 +198,8 @@ struct FlowEmbedding:Sendable {
         best[0] = 0
         for start in points.indices {
             var piece = "", single = false
-            for i in start..<min(n,start+longest) {
+            let bound = points[start].isASCII ? (initialLengths[points[start]] ?? 1) : longest
+            for i in start..<min(n,start+bound) {
                 piece.unicodeScalars.append(points[i])
                 guard let found = rows[piece] else { continue }
                 if i == start { single = true }
@@ -216,6 +232,9 @@ struct FlowEmbedding:Sendable {
     }
     static func unpack(_ data:Data) -> [Float]? {
         guard data.count == 128 else { return nil }
+        return decoded.get(data.base64EncodedString()) { decodeVector(data) }
+    }
+    private static func decodeVector(_ data:Data) -> [Float]? {
         let values = data.map { Float(Int8(bitPattern:$0)) }
         let length = Float(sqrt(values.reduce(0.0){$0+Double($1*$1)}))
         return length > 0 ? values.map { $0/length } : nil
@@ -226,6 +245,7 @@ struct FlowPlay:Codable,Sendable {
     let id:String
     let at:Date
     let vector:Data
+    var influence:Double? = nil
 }
 struct FlowLive {
     let weighted:[([Float],Double)]
@@ -235,15 +255,24 @@ struct FlowLive {
         weighted = plays.sorted { $0.at > $1.at }.prefix(400).compactMap { play -> ([Float],Double)? in
             guard let age = ages[Int(play.at.timeIntervalSince1970/86400)],age <= 40,
                   let v = FlowEmbedding.unpack(play.vector) else { return nil }
-            return (v,exp2(-Double(age)/21))
+            return (v,exp2(-Double(age)/21) * min(1.2,max(0,play.influence ?? 1)))
         }
     }
     func strength(_ clip:Clip) -> Double? {
         guard weighted.count >= 40,let v = FlowEmbedding.shared?.vector(clip.title) else { return nil }
         var best = -1.0
+        #if canImport(Accelerate)
+        var products = [Float](repeating:0,count:v.count)
+        #endif
         for (previous,weight) in weighted {
             var dot = 0.0
+            #if canImport(Accelerate)
+            // Keep the reference's Double reduction order and Float products.
+            vDSP_vmul(previous,1,v,1,&products,1,vDSP_Length(v.count))
+            for value in products { dot += Double(value) }
+            #else
             for i in v.indices { dot += Double(previous[i]*v[i]) }
+            #endif
             best = max(best,dot*weight)
         }
         return best

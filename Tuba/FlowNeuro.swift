@@ -64,14 +64,14 @@ struct FlowFeatures:Sendable {
                 if title.contains(prev) { documentTerms.insert(prev+" "+word) }
             }
         }
-        let owner = table.words(clip.channel).filter { table.channels.contains($0) }
+        let owner = table.words(clip.channel,corpus:corpus).filter { table.channels.contains($0) }
         let lines = description.split(separator:"\n").map { $0.trimmingCharacters(in:.whitespaces).lowercased() }
         language = lines.first(where:{ !$0.isEmpty }).map { table.detect(clip.title+"\n"+$0) } ?? detected
         let clean = lines.filter { line in
             line.count > 15 && !line.contains("http") && !line.hasPrefix("#") && !table.sponsor.contains(where:line.contains)
         }.prefix(5).joined(separator:" ")
-        let words = Array(table.words(clean).prefix(15))
-        let tagLists = tags.prefix(15).filter { $0.count <= 40 && !table.spam.contains($0.lowercased()) }.map(table.words)
+        let words = Array(table.words(clean,corpus:corpus).prefix(15))
+        let tagLists = tags.prefix(15).filter { $0.count <= 40 && !table.spam.contains($0.lowercased()) }.map { table.words($0,corpus:corpus) }
         let confirmed = Set(tagLists.filter { (2...3).contains($0.count) }.map { $0.joined(separator:" ") })
         // Keep caption evidence separate from the 15 publisher tags. It can
         // disambiguate a title but cannot set a format or replace a real tag.
@@ -319,6 +319,15 @@ enum FlowAction:Equatable,Sendable {
     case open, like, hide, search, skip, save
     case watch(Double,Double) // fraction, played minutes
 
+    var interestWeight:Double {
+        switch self {
+        case .open: 0.05
+        case .like: 1.2
+        case .save: 1.1
+        case .watch(let fraction,_): fraction >= 0.85 ? 1 : fraction >= 0.4 ? 0.75 : 0.35
+        case .skip,.hide,.search: 0
+        }
+    }
     var weight:Double {
         switch self {
         case .open: 0.03
@@ -610,7 +619,7 @@ struct FlowProfile:Codable,Sendable {
             if excludes(clip,now:date) { continue }
             guard preferences?.blockedChannels.contains(clip.channelID) != true else { continue }
             let features = FlowFeatures(clip,corpus:corpus ?? FlowCorpus())
-            if let prefs = preferences, !prefs.blocked.isDisjoint(with:features.topics.keys.map(FlowText.base)) { continue }
+            guard allowsRecommendation(clip,now:date,features:features) else { continue }
             let norm = sqrt(features.topics.values.reduce(0) { $0 + $1 * $1 })
             var unrelated = false
             if interactions >= 30 && !subscribed.contains(clip.channelID) && channelScores[clip.channelID,default:0] < 0.6 {
@@ -706,7 +715,7 @@ struct FlowProfile:Codable,Sendable {
                                         unrelated:unrelated,weights:features.topics))
         }
         scored.sort { $0.score > $1.score }
-        return FlowDiversity.order(scored,extraSlots:skips >= 5 ? 1 : 0,dropUnrelated:relevant)
+        return FlowDiversity.order(scored,extraSlots:skips >= 5 ? 1 : 0,dropUnrelated:relevant,corpus:corpus)
     }
 
     static func ageFactor(_ seconds:Double,live:Bool) -> Double {
@@ -739,6 +748,12 @@ extension FlowProfile {
     }
     private static func specific(_ term:String) -> Bool {
         sized(term) && !FlowText.table.broad.contains(term)
+    }
+    func allowsRecommendation(_ clip:Clip,now:Date,features:FlowFeatures? = nil) -> Bool {
+        if excludes(clip,now:now) || preferences?.blockedChannels.contains(clip.channelID) == true { return false }
+        guard let blocked = preferences?.blocked,!blocked.isEmpty else { return true }
+        let f = features ?? FlowFeatures(clip,corpus:corpus ?? FlowCorpus())
+        return blocked.isDisjoint(with:f.topics.keys.map(FlowText.base))
     }
     func excludes(_ clip:Clip,now:Date) -> Bool {
         if suppressedVideos?[clip.id] != nil { return true }
@@ -840,11 +855,15 @@ struct FlowState:Codable,Sendable {
             }
         }
         home.learn(event,clip:clip,features:features,date:date,calendar:calendar)
-        if event != .hide && event != .search && !clip.short && home.preferences?.followRecent != false,
+        if !clip.short && (event == .hide || event == .skip) {
+            home.plays?.removeAll { $0.id == clip.id && (event == .hide || ($0.influence ?? 1) <= 0.05) }
+        }
+        if event.interestWeight > 0 && !clip.short && home.preferences?.followRecent != false,
+           (home.plays?.first(where:{ $0.id == clip.id }).map { $0.influence ?? 1 } ?? 0) <= event.interestWeight,
            let vector = FlowEmbedding.shared?.vector(clip.title) {
             var plays = home.plays ?? []
             plays.removeAll { $0.id == clip.id }
-            plays.insert(FlowPlay(id:clip.id,at:date,vector:FlowEmbedding.pack(vector)),at:0)
+            plays.insert(FlowPlay(id:clip.id,at:date,vector:FlowEmbedding.pack(vector),influence:event.interestWeight),at:0)
             home.plays = Array(plays.prefix(400))
         }
         if clip.musicTrack && (event == .like || event == .hide) {
@@ -856,16 +875,34 @@ struct FlowState:Codable,Sendable {
 }
 
 struct FlowWatch {
-    var peak = 0.0
+    private(set) var peak = 0.0 // Unique media seconds covered in this session.
+    private var cursor = 0.0
+    private var intervals:[Range<Double>] = []
+    mutating func anchor(_ position:Double) {
+        if position.isFinite { cursor = max(0,position) }
+    }
     var opened = false
     var terminal = false
     var stoppedAt:Double?
     mutating func stop() { stoppedAt = peak }
     mutating func sample(_ position:Double) {
-        if position.isFinite {
-            if let stoppedAt,position > stoppedAt + 1 { self.stoppedAt = nil }
-            peak = max(position,peak)
+        guard position.isFinite,position >= 0 else { return }
+        defer { cursor = position }
+        guard position > cursor else { return }
+        var lo = cursor, hi = position
+        var i = intervals.count
+        while i > 0 && intervals[i-1].lowerBound > hi { i -= 1 }
+        let end = i
+        while i > 0 && intervals[i-1].upperBound >= lo {
+            i -= 1
+            let old = intervals[i]
+            lo = min(lo,old.lowerBound)
+            hi = max(hi,old.upperBound)
+            peak -= old.upperBound-old.lowerBound
         }
+        intervals.replaceSubrange(i..<end,with:[lo..<hi])
+        peak += hi-lo
+        if let stoppedAt,peak > stoppedAt + 1 { self.stoppedAt = nil }
     }
 
     mutating func completeShort(duration:Double) -> FlowAction? {
@@ -911,11 +948,17 @@ final class FlowEngine {
     // nil means analysis is disabled. An empty list can still receive a late result.
     private let transcriptTopics:@MainActor (String) -> [String]?
     @ObservationIgnored private var recentFeedback:(clip:Clip,event:FlowAction,description:String,tags:[String],date:Date)?
+    private static func freshState() -> FlowState {
+        var result = FlowState()
+        let language = Locale.current.language.languageCode?.identifier ?? "en"
+        result.home.corpus = FlowCorpus(languageProfile:language,keyLanguage:language)
+        return result
+    }
     init(ephemeral:Bool,storage:UserDefaults = .standard,
          transcriptTopics:@escaping @MainActor (String) -> [String]? = { _ in nil }) {
         self.transcriptTopics = transcriptTopics
         defaults = ephemeral ? nil : storage
-        state = FlowState()
+        state = Self.freshState()
         paused = storage.bool(forKey:"private")
         do {
             if let data = defaults?.data(forKey:Self.key) {
@@ -1201,7 +1244,8 @@ final class FlowEngine {
         exposureTask?.cancel(); exposureTask = nil; pendingExposures.removeAll()
         epoch += 1
         work?.cancel(); work = nil; persistence?.cancel()
-        state = FlowState(); session = nil; origins = [:]; revision &+= 1
+        FlowText.clearCaches(); FlowEmbedding.clearCaches()
+        state = Self.freshState(); session = nil; origins = [:]; revision &+= 1
         defaults?.removeObject(forKey:Self.key)
         defaults?.removeObject(forKey:Self.legacy)
         storageError = false

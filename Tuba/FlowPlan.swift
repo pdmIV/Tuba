@@ -286,9 +286,9 @@ extension FlowProfile {
         let year = String(yearValue)
         for (i,base) in fresh.enumerated() {
             let qualifier = i == 0 ? year : rng.freshness(year:yearValue)
-            let tokens = Set(FlowText.table.words(base))
+            let tokens = Set(FlowText.table.words(base,corpus:corpus))
             let duplicate = tiers.flatMap{$0}.contains {
-                FlowDiversity.overlap(tokens,Set(FlowText.table.words($0))) > 0.4
+                FlowDiversity.overlap(tokens,Set(FlowText.table.words($0,corpus:corpus))) > 0.4
             }
             if !duplicate { tiers[1].append(base+" "+qualifier) }
         }
@@ -301,7 +301,7 @@ extension FlowProfile {
         }
         if let staleQueries,!staleQueries.isEmpty {
             let fresh = candidates.filter { query in
-                let key = FlowText.table.words(query).sorted().joined(separator:"|")
+                let key = FlowText.table.words(query,corpus:corpus).sorted().joined(separator:"|")
                 guard let stamp = staleQueries[key] else { return true }
                 return now.timeIntervalSince(stamp) >= 86400
             }
@@ -530,12 +530,7 @@ extension FlowState {
             for (lane,list) in pools { pager.offer(list,lane:lane) }
             var page = pager.take(subs:!subscribed.isEmpty,cold:shorts.interactions < 10,
                                   watched:watched,seen:seen) { clip in
-                if suppressed.contains(clip.id) || home.excludes(clip,now:now) { return false }
-                guard let prefs = home.preferences else { return true }
-                if prefs.blockedChannels.contains(clip.channelID) { return false }
-                if prefs.blocked.isEmpty { return true }
-                let features = FlowFeatures(clip,corpus:home.corpus ?? FlowCorpus())
-                return prefs.blocked.isDisjoint(with:features.topics.keys.map(FlowText.base))
+                !suppressed.contains(clip.id) && home.allowsRecommendation(clip,now:now)
             }
             page.reserve = pager
             return page
@@ -624,7 +619,7 @@ extension FlowState {
         if !plan.novelty.isEmpty {
             var stale = (home.staleQueries ?? [:]).filter { now.timeIntervalSince($0.value) <= 86400 }
             for (query,ratio) in plan.novelty {
-                let key = FlowText.table.words(query).sorted().joined(separator:"|")
+                let key = FlowText.table.words(query,corpus:home.corpus).sorted().joined(separator:"|")
                 if !key.isEmpty { stale[key] = ratio < 0.4 ? now : nil }
             }
             home.staleQueries = stale.strongest(40)
@@ -634,7 +629,7 @@ extension FlowState {
             var recent = home.corpus?.recentQueries ?? []
             var rotation = home.rotations ?? [:]
             for q in plan.queries {
-                let tokens = FlowText.table.words(q)
+                let tokens = FlowText.table.words(q,corpus:home.corpus)
                 if !tokens.isEmpty { recent.insert(Set(tokens),at:0) }
                 if let first = tokens.first { rotation[first] = now }
             }

@@ -504,6 +504,29 @@ private struct Replay:Decodable {
           results.map { $0.1.count } == [1,0,1,0],"partial failure and stable source order")
     let retry = await FlowDiscovery.candidates(plan,shorts:true) { _ in [other] }
     check(retry.allSatisfy { $0.1.count == 1 } && retry.count == 4,"retry")
+    let tokenizer = FlowText.table
+    for (alias,canonical) in tokenizer.expressions where FlowText.formatMap[canonical] == nil {
+        check(tokenizer.words(alias) == [canonical],"expression "+alias)
+    }
+    check(tokenizer.words("C++ C# Node.js") == ["c++","c#","node.js"],"technical terms")
+    check(tokenizer.words("Call | of Duty") != ["call of duty"],"phrase boundary")
+    var blockedProfile = FlowProfile()
+    blockedProfile.general.terms = ["art":0.5,"earth":0.6,"martial":0.4]
+    blockedProfile.block("art")
+    check(blockedProfile.general.terms.count == 2 && blockedProfile.general.terms["art"] == nil,"token block")
+    blockedProfile.tastes { $0.blockedChannels.insert(video.channelID) }
+    check(!blockedProfile.allowsRecommendation(video,now:Date()),"consensus block")
+    var musicHistory = FlowMusic()
+    let stamp = Date()
+    musicHistory.skip(video,now:stamp)
+    check(musicHistory.skipArtists?[video.id] == video.artistKey && musicHistory.tracks.isEmpty,"early artist skip")
+    check(FlowMusic.extractGenres(tags:["RnB","Hip-Hop"],title:"DnB") == ["r&b","hip hop","drum and bass"],"genre aliases")
+    var coverage = FlowWatch()
+    coverage.anchor(540)
+    coverage.sample(550)
+    coverage.anchor(545)
+    coverage.sample(555)
+    check(coverage.peak == 15 && coverage.signal(duration:600,short:false) == .skip,"unique coverage after resume")
     var watch = FlowWatch()
     watch.sample(12); watch.stop()
     check(watch.signal(duration:100,short:false) == nil,"interruption")

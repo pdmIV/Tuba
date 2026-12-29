@@ -264,6 +264,23 @@ extension Dictionary where Key == String,Value:Comparable {
     }
 }
 
+// NSCache synchronizes access. Values are immutable and evictable under pressure.
+final class FlowMemo<Value:Sendable>:@unchecked Sendable {
+    private final class Box:NSObject {
+        let value:Value
+        init(_ value:Value) { self.value = value }
+    }
+    private let cache = NSCache<NSString,Box>()
+    init(_ limit:Int) { cache.countLimit = limit }
+    func get(_ key:String,_ build:()->Value) -> Value {
+        if let hit = cache.object(forKey:key as NSString) { return hit.value }
+        let value = build()
+        cache.setObject(Box(value),forKey:key as NSString)
+        return value
+    }
+    func clear() { cache.removeAllObjects() }
+}
+
 struct FlowText:Decodable,Sendable {
     struct Language:Decodable,Sendable {
         let functions,lists:[String:Set<String>]
@@ -456,7 +473,26 @@ struct FlowText:Decodable,Sendable {
         }
         return lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
+    private static let whole:Set<String> = ["c++","c#","f#","g++","node.js","vue.js","next.js","three.js","asp.net"]
+    private static let windows:[String:[Int]] = {
+        var index = [String:Set<Int>]()
+        for key in table.expressions.keys {
+            let words = key.split(separator:" ")
+            if words.count > 1 { index[String(words[0]),default:[]].insert(words.count) }
+        }
+        return index.mapValues { $0.sorted(by:>) }
+    }()
+    private static let tokenCache = FlowMemo<[String]>(2048)
+    private static let stemCache = FlowMemo<String>(8192)
+    static func clearCaches() {
+        tokenCache.clear()
+        stemCache.clear()
+    }
     func pieces(_ input:String) -> [String] {
+        guard input.utf8.count <= 512 else { return tokenize(input) }
+        return Self.tokenCache.get(input) { tokenize(input) }
+    }
+    private func tokenize(_ input:String) -> [String] {
         // Punctuation separates runs before expressions or two/three-word phrases are formed.
         // Keep a boundary token rather than silently joining the words on its two sides.
         if input.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
@@ -466,7 +502,14 @@ struct FlowText:Decodable,Sendable {
             !c.isLetter && !c.isNumber && !c.isWhitespace && !"-.'&+#’".contains(c)
         }) {
             if !out.isEmpty { out.append("") }
-            out += segments(String(run))
+            for part in fold(String(run)).split(whereSeparator:\.isWhitespace) {
+                let token = String(part).trimmingCharacters(in:CharacterSet(charactersIn:".'"))
+                if Self.whole.contains(token) || expressions[token] != nil || token == "&" || token == "n" {
+                    out.append(token)
+                } else {
+                    out += segments(String(part))
+                }
+            }
         }
         return out
     }
@@ -474,6 +517,10 @@ struct FlowText:Decodable,Sendable {
     func stem(_ raw:String,language:String = "en") -> String {
         let word = raw.lowercased()
         if language == "en",let cached = keys[word] { return cached }
+        guard word.utf8.count <= 200 else { return word }
+        return Self.stemCache.get(language+"|"+word) { uncachedStem(word,language:language) }
+    }
+    private func uncachedStem(_ word:String,language:String) -> String {
         let lemma = lemmas[word] ?? word
         guard !unstemmed.contains(lemma),lemma.utf8.count <= 200,let first = lemma.unicodeScalars.first,
               lemma.unicodeScalars.allSatisfy({ $0.properties.isAlphabetic }) else { return lemma }
@@ -516,10 +563,23 @@ struct FlowText:Decodable,Sendable {
         while i < all.count {
             let raw = all[i]
             if raw.isEmpty { close(); i += 1; continue }
-            if i+1 < all.count,let match = expressions[raw+" "+all[i+1]] {
-                current.append(match); i += 2; continue
+            var matched = false
+            for size in Self.windows[raw] ?? [] where i+size <= all.count {
+                let window = all[i..<(i+size)]
+                if !window.contains(""),let match = expressions[window.joined(separator:" ")] {
+                    current.append(match)
+                    i += size
+                    matched = true
+                    break
+                }
             }
+            if matched { continue }
             i += 1
+            if Self.whole.contains(raw) { current.append(raw); continue }
+            if let match = expressions[raw],Self.formatMap[match] == nil {
+                current.append(match)
+                continue
+            }
             let cjk = raw.unicodeScalars.allSatisfy { (0x0e00...0x0eff).contains($0.value) || (0x3040...0x9fff).contains($0.value) }
             guard raw.count <= 40, raw.count >= 3 || short.contains(raw) || (cjk && raw.count >= 2),
                   raw.contains(where:\.isLetter), !stop.contains(raw),!global.contains(raw),!local.contains(raw),
@@ -533,6 +593,9 @@ struct FlowText:Decodable,Sendable {
         return result
     }
     func words(_ input:String) -> [String] { chunks(input).flatMap{$0} }
+    func words(_ input:String,corpus:FlowCorpus?) -> [String] {
+        chunks(input,profile:corpus?.languageProfile ?? "en",keyLanguage:corpus?.keyLanguage ?? "en").flatMap { $0 }
+    }
 
     // NeuroDisplayForms.spellingsIn preserves the title's typography, including
     // multiword keys. Never join across two tags or a discarded stop word.
@@ -566,10 +629,10 @@ struct FlowText:Decodable,Sendable {
     }
 
     // NeuroTokenizer.keysOf keeps words in the same chunk together for an explicit pick.
-    func pickKeys(_ label:String) -> [String] {
-        let topics = chunks(label).map { $0.joined(separator:" ") }
+    func pickKeys(_ label:String,corpus:FlowCorpus? = nil) -> [String] {
+        let topics = chunks(label,profile:corpus?.languageProfile ?? "en",keyLanguage:corpus?.keyLanguage ?? "en").map { $0.joined(separator:" ") }
         guard topics.isEmpty else { return topics }
-        let fallback = key(fold(label))
+        let fallback = stem(fold(label).trimmingCharacters(in:.whitespacesAndNewlines),language:corpus?.keyLanguage ?? "en")
         return fallback.isEmpty ? [] : [fallback]
     }
 }

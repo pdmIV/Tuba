@@ -614,7 +614,8 @@ struct Browsing: View {
         }
         // A cold iCloud history restore can poll for five seconds. Shorts already
         // recheck the latest watch index before committing and displaying rows.
-        if personal && request != .shorts { await account.historyRestore?.value }
+        // Home can fetch concurrently with history restoration. Recheck before display.
+        if personal && request != .shorts && request != .home { await account.historyRestore?.value }
         guard !Task.isCancelled,id == requestID,requested == key else { return }
         let previousRows = visible
         let previousIDs = Set(previousRows.prefix(30).map(\.id))
@@ -645,10 +646,16 @@ struct Browsing: View {
             guard !Task.isCancelled,id == requestID,requested == key else { return }
             let preserveOrder = result.youtubeHome && requested.homeMode == .youtube
             if request == .home,!preserveOrder,!library.privateMode,!TubaApp.testing {
-                try await applyHomeQuality(&result.page,more:more,personal:personal,prefetchedRelated:relatedTask)
+                var sources = result.recommendation?.page.sources ?? [:]
+                try await applyHomeQuality(&result.page,more:more,personal:personal,sources:&sources,prefetchedRelated:relatedTask)
+                result.recommendation?.page.sources = sources
                 guard !Task.isCancelled,id == requestID,requested == key else { return }
             } else {
                 relatedTask?.cancel()
+            }
+            if personal && request == .home {
+                await account.historyRestore?.value
+                guard !Task.isCancelled,id == requestID,requested == key else { return }
             }
             // A video may have started playing while the network request was in flight.
             let watched = history
@@ -671,6 +678,12 @@ struct Browsing: View {
                 }
                 result.page.clips = refreshed
                 result.recommendation?.page.clips = result.page.clips
+            }
+            if result.recommendation != nil {
+                let visibleIDs = Set(result.page.clips.map(\.id))
+                result.recommendation?.page.clips = result.page.clips
+                let sources = result.recommendation?.page.sources.filter { visibleIDs.contains($0.key) } ?? [:]
+                result.recommendation?.page.sources = sources
             }
             let hasRows = !previousRows.isEmpty
             guard window.commit(result,more:more,hasVisibleRows:hasRows) else {
@@ -975,15 +988,31 @@ struct Browsing: View {
         _ target:inout Page,
         more:Bool,
         personal:Bool,
+        sources:inout [String:FlowLane],
         prefetchedRelated:Task<(clips:[Clip],hits:[String:HomeConsensusHit]),Never>? = nil
     ) async throws {
         let qualityState = library.homeQuality.state
-        var origins = library.flow.laneOrigins
+        var origins = sources
         var consensusHits = [String:HomeConsensusHit]()
         if !more {
             let related:(clips:[Clip],hits:[String:HomeConsensusHit])?
             if let prefetchedRelated {
-                related = await prefetchedRelated.value
+                // A task group would wait for slow network children on exit.
+                let stream = AsyncStream<(clips:[Clip],hits:[String:HomeConsensusHit])> { continuation in
+                    let receiver = Task {
+                        let value = await prefetchedRelated.value
+                        continuation.yield(value)
+                        continuation.finish()
+                    }
+                    let timeout = Task {
+                        do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+                        continuation.finish()
+                        prefetchedRelated.cancel()
+                    }
+                    continuation.onTermination = { _ in receiver.cancel(); timeout.cancel() }
+                }
+                var iterator = stream.makeAsyncIterator()
+                related = await iterator.next()
             } else {
                 let liked = account.connected ? account.likedVideos + library.data.liked : library.data.liked
                 let seeds = HomeGraph.selectSeeds(
@@ -1009,9 +1038,14 @@ struct Browsing: View {
                 let watched = history, hidden = library.data.hidden.union(library.membersOnly)
                 let disliked = library.data.disliked ?? [], ratings = account.ratings
                 var existing = Set(target.clips.map(\.id))
+                let profile = flowActive && library.flow.enabled ? library.flow.state.home : nil
+                let now = Date()
+                let cooldown = FlowCooldown(profile?.cooledSubjects,now:now)
                 let injected = related.clips.filter { clip in
                     (consensusHits[clip.id]?.seedCount ?? 0) >= 2 &&
                         !clip.musicTrack &&
+                        profile?.allowsRecommendation(clip,now:now) != false &&
+                        cooldown.subject(clip.title)?.limit != 0 &&
                         !hidden.contains(clip.id) &&
                         !disliked.contains(clip.id) &&
                         ratings[clip.id] != .dislike &&
@@ -1019,9 +1053,8 @@ struct Browsing: View {
                         existing.insert(clip.id).inserted
                 }.prefix(6)
                 target.clips += injected
-                for (id,hit) in consensusHits where origins[id] == nil && hit.seedCount >= 1 {
-                    origins[id] = .related
-                }
+                for clip in injected { origins[clip.id] = .related }
+                sources = origins
             }
         }
         target.clips = HomeQuality.enhance(

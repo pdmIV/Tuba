@@ -110,7 +110,7 @@ extension FlowProfile {
         preferences = p
     }
     mutating func pick(_ label:String,boost:Bool,weight:Double = 0.5) {
-        for key in FlowText.table.pickKeys(label) {
+        for key in FlowText.table.pickKeys(label,corpus:corpus) {
             if boost {
                 tastes { $0.preferred.insert(key); $0.blocked.remove(key) }
                 general.terms[key] = max(weight,general.terms[key,default:0])
@@ -127,11 +127,14 @@ extension FlowProfile {
     }
     mutating func block(_ label:String) {
         let raw = FlowText.table.fold(label)
-        let key = FlowText.table.key(raw)
+        let key = FlowText.table.stem(raw.trimmingCharacters(in:.whitespacesAndNewlines),language:corpus?.keyLanguage ?? "en")
         guard !key.isEmpty else { return }
         tastes { $0.preferred.remove(key); $0.blocked.insert(key) }
         func scrub(_ vector:inout FlowWeights) {
-            vector.terms = vector.terms.filter { !$0.key.contains(key) && !$0.key.contains(raw) }
+            vector.terms = vector.terms.filter {
+                let phrase = " " + FlowText.base($0.key) + " "
+                return !phrase.contains(" " + key + " ") && !phrase.contains(" " + raw + " ")
+            }
         }
         scrub(&general); scrub(&recent)
         for i in times.indices { scrub(&times[i]) }

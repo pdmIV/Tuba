@@ -293,6 +293,7 @@ final class Playback {
         duration = 0
         let start = offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0
         startOffset = clip.live != true && start.isFinite ? max(0,start) : 0
+        lesson.anchor(startOffset)
         elapsed = startOffset
         lastSave = startOffset
         if !retry && clip.id != Clip.sample.id && Clip.valid(clip.id) && clip.live != true && !clip.short {
@@ -540,6 +541,8 @@ final class Playback {
             return
         }
         flushWatchProgress(state: .paused)
+        if seekTarget == nil { lesson.sample(player.currentTime().seconds) }
+        lesson.anchor(target)
         watchReporter.anchor(at: target)
         let id = UUID()
         seekID = id
@@ -553,6 +556,7 @@ final class Playback {
                 let actual = self.player.currentTime().seconds
                 if actual.isFinite { self.elapsed = max(0,actual) }
                 else if finished { self.elapsed = target }
+                self.lesson.anchor(self.elapsed)
                 self.seekFailed = !finished
                 if finished,self.duration > 0,self.elapsed >= self.duration,self.wantsPlayback {
                     self.pause()
@@ -602,7 +606,7 @@ final class Playback {
     private func finishLesson() {
         defer { lesson = FlowWatch() }
         guard let current, current != .sample, !library.privateMode,!disliked(current) else { return }
-        if player.currentItem?.status == .readyToPlay {
+        if seekTarget == nil,player.currentItem?.status == .readyToPlay {
             lesson.sample(player.currentTime().seconds)
         }
         if !isLive,duration > 0 {
