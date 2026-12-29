@@ -126,7 +126,9 @@ struct TubaApp: App {
                     Task { await ArtworkCache.shared.trim() }
                 }
                 .onChange(of:scene) { _,phase in
+                    if phase == .background { player.enteredBackground() }
                     if phase == .active {
+                        player.returnedToForeground()
                         account.refreshClientID()
                         spotify.refreshClientID()
                         account.scheduleHistoryRestore()

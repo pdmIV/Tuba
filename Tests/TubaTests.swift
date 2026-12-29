@@ -40,7 +40,7 @@ final class TubaTests: XCTestCase {
         while clock.now < deadline {
             if let error = playback.error { throw FixtureFailure.startup(error) }
             if playback.player.currentItem?.status == .readyToPlay,
-               playback.duration > 20,playback.playing { return }
+               playback.duration > 20,playback.playing,playback.player.timeControlStatus == .playing { return }
             try await Task.sleep(for:.milliseconds(25))
         }
         throw FixtureFailure.startup("Timed out waiting for playback, duration \(playback.duration), loading \(playback.loading)")
@@ -57,6 +57,45 @@ final class TubaTests: XCTestCase {
         }
         XCTAssertNil(playback.seekTarget)
         XCTAssertFalse(playback.seekFailed)
+    }
+
+    @MainActor func testSeekSpeedAndForegroundClock() async throws {
+        let p = Playback(library:Library(ephemeral:true))
+        defer { p.close() }
+        p.play(Clip(id:"fixture",title:"Clock test"),at:5,show:false)
+        try await waitForFixture(p)
+        XCTAssertGreaterThanOrEqual(p.player.currentTime().seconds,4.9)
+        p.seek(8)
+        p.seek(14)
+        p.speed = 1.5
+        XCTAssertTrue(p.wantsPlayback)
+        XCTAssertEqual(p.player.rate,0)
+        p.pause()
+        try await waitForSeek(p)
+        XCTAssertEqual(p.player.currentTime().seconds,14,accuracy:0.1)
+        XCTAssertEqual(p.player.rate,0)
+        p.enteredBackground()
+        p.returnedToForeground()
+        XCTAssertNil(p.seekTarget)
+        p.resume()
+        try await waitForFixture(p)
+        XCTAssertEqual(p.player.rate,1.5)
+        p.enteredBackground()
+        p.elapsed = 3 // a stale UI tick must never rewind the actual timeline
+        p.returnedToForeground()
+        XCTAssertGreaterThan(try XCTUnwrap(p.seekTarget),13)
+        try await waitForSeek(p)
+        try await waitForFixture(p)
+        p.speed = 1.25
+        try await waitForSeek(p)
+        try await waitForFixture(p)
+        XCTAssertEqual(p.player.rate,1.25)
+        XCTAssertGreaterThan(p.player.currentTime().seconds,13)
+        XCTAssertTrue(p.resyncVideo())
+        p.close()
+        await Task.yield()
+        XCTAssertNil(p.player.currentItem)
+        XCTAssertFalse(p.wantsPlayback)
     }
 
     @MainActor func testTapAndHoldPlayback() async throws {

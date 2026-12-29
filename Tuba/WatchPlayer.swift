@@ -531,6 +531,12 @@ private struct PlayerSettings: View {
                                     p.play(current,at:p.elapsed,show:false)
                                 }
                             }
+                            if !p.audioOnly {
+                                Button("Resync audio and video",systemImage:"arrow.triangle.2.circlepath") {
+                                    if p.resyncVideo() { dismiss() }
+                                }
+                                .disabled(p.loading || p.seekTarget != nil || p.picture.active || p.duration <= 0)
+                            }
                             Toggle("Repeat video",isOn:$p.repeatOne)
                         }
                         Menu {

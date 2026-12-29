@@ -194,7 +194,13 @@ final class Playback {
         library.data.disliked?.contains(clip.id) == true || account?.ratings[clip.id] == .dislike
     }
     var speed: Float = 1 {
-        didSet { player.defaultRate = isLive ? 1 : speed; if playing { player.rate = player.defaultRate } }
+        didSet {
+            guard speed != oldValue else { return }
+            player.defaultRate = isLive ? 1 : speed
+            guard !isLive,wantsPlayback,seekTarget == nil,player.rate > 0 else { return }
+            boostRestoreRate = nil
+            if !resyncVideo() { player.rate = speed }
+        }
     }
     var height = 0 { didSet { applyQuality() } }
     var skipSponsors = UserDefaults.standard.bool(forKey:"sponsors") {
@@ -221,6 +227,7 @@ final class Playback {
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var clock: Any?
     @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var backgroundGeneration:UUID?
     @ObservationIgnored private var seekID:UUID?
     @ObservationIgnored private var startOffset = 0.0
     @ObservationIgnored private var retried = false
@@ -488,13 +495,20 @@ final class Playback {
     func resume() {
         guard current != nil,error == nil || player.currentItem?.status == .readyToPlay else { return }
         wantsPlayback = true
-        guard player.currentItem?.status == .readyToPlay else { return }
+        guard !loading,seekTarget == nil,player.currentItem?.status == .readyToPlay else { return }
+        if !isLive,duration > 0,elapsed >= duration - 0.25 {
+            seek(0)
+            return
+        }
+        startAtCurrentPosition()
+    }
+    private func startAtCurrentPosition() {
+        guard wantsPlayback,seekTarget == nil,player.currentItem?.status == .readyToPlay else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback)
             try session.setActive(true)
             error = nil
-            if seekTarget == nil && !isLive && duration > 0 && elapsed >= duration - 0.25 { seek(0) }
             player.defaultRate = isLive ? 1 : speed
             player.play()
         } catch { loading = false; wantsPlayback = false; self.error = "Couldn’t activate audio output." }
@@ -530,18 +544,46 @@ final class Playback {
     func toggle() {
         if wantsPlayback { pause() } else { resume() }
     }
+    func enteredBackground() {
+        backgroundGeneration = current == nil ? nil : generation
+    }
+    func returnedToForeground() {
+        let sameItem = backgroundGeneration == generation
+        backgroundGeneration = nil
+        guard sameItem,wantsPlayback,player.timeControlStatus == .playing else { return }
+        resyncVideo()
+    }
+    // Re-prime both tracks on the same item clock, never the one-second UI sample.
+    @discardableResult
+    func resyncVideo() -> Bool {
+        guard current != nil,!isLive,!audioOnly,!picture.active,!player.isExternalPlaybackActive,
+              !loading,error == nil,seekTarget == nil,player.currentItem?.status == .readyToPlay else { return false }
+        let position = player.currentTime().seconds
+        guard position.isFinite,position >= 0,duration > position + 0.25 else { return false }
+        seek(position)
+        return true
+    }
     func seek(_ seconds: Double) {
         guard current != nil,seconds.isFinite,!isLive else { return }
         let target = max(0,duration > 0 ? min(seconds,duration) : seconds)
-        guard player.currentItem?.status == .readyToPlay else {
+        guard !loading,player.currentItem?.status == .readyToPlay else {
             if loading {
                 startOffset = target
                 watchReporter.anchor(at: target)
             }
             return
         }
-        flushWatchProgress(state: .paused)
-        if seekTarget == nil { lesson.sample(player.currentTime().seconds,rate:Double(speed)) }
+        // Pause transport only. User intent may change while the seek is in flight.
+        if seekTarget == nil {
+            let actual = player.currentTime().seconds
+            if actual.isFinite {
+                elapsed = max(0,actual)
+                lesson.sample(elapsed,rate:Double(player.rate > 0 ? player.rate : speed))
+            }
+            flushWatchProgress(state: .paused)
+        }
+        boostRestoreRate = nil
+        player.pause()
         lesson.anchor(target)
         watchReporter.anchor(at: target)
         let id = UUID()
@@ -557,12 +599,16 @@ final class Playback {
                 if actual.isFinite { self.elapsed = max(0,actual) }
                 else if finished { self.elapsed = target }
                 self.lesson.anchor(self.elapsed)
+                self.watchReporter.anchor(at:self.elapsed)
                 self.seekFailed = !finished
                 if finished,self.duration > 0,self.elapsed >= self.duration,self.wantsPlayback {
                     self.pause()
                     return
                 }
                 if finished { self.savePosition() }
+                // Superseded completions returned above. Respect pause/interruption
+                // even when the user changed intent after the seek began.
+                if self.wantsPlayback { self.startAtCurrentPosition() }
                 self.nowPlaying()
             }
         }
@@ -716,20 +762,18 @@ final class Playback {
         )
         player.setMediaSelectionCriteria(criteria, forMediaCharacteristic: .audible)
         if let item = player.currentItem {
-            selectPreferredAudio(on: item, token: generation)
-        }
-    }
-    private func selectPreferredAudio(on item: AVPlayerItem, token: UUID) {
-        let setting = preferredLanguage
-        Task { @MainActor [weak self] in
-            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
-                  !group.options.isEmpty,
-                  let self, self.generation == token, item === self.player.currentItem,
-                  self.preferredLanguage == setting else { return }
-            if let option = PreferredLanguage.bestAudioOption(in: group, setting: setting) {
-                item.select(option, in: group)
+            let token = generation
+            Task { @MainActor [weak self] in
+                await self?.selectPreferredAudio(on:item,token:token)
             }
         }
+    }
+    private func selectPreferredAudio(on item: AVPlayerItem, token: UUID) async {
+        guard let group = try? await item.asset.loadMediaSelectionGroup(for:.audible),
+              !group.options.isEmpty,generation == token,item === player.currentItem,
+              let option = PreferredLanguage.bestAudioOption(in:group,setting:preferredLanguage),
+              item.currentMediaSelection.selectedMediaOption(in:group) != option else { return }
+        item.select(option,in:group)
     }
     func savePosition() {
         guard let current,!library.privateMode,!loading,seekTarget == nil,player.currentItem?.status == .readyToPlay,
@@ -766,8 +810,11 @@ final class Playback {
                 case .failed:
                     self.failed()
                 case .readyToPlay:
+                    guard self.loading else { return }
+                    await self.selectPreferredAudio(on:item,token:token)
+                    guard self.generation == token,item === self.player.currentItem,
+                          item.status == .readyToPlay,self.loading else { return }
                     self.loading = false
-                    self.selectPreferredAudio(on: item, token: token)
                     if self.inShorts { self.shortsCache.warmNeighbors() }
                     self.updateTimeline(item)
                     if self.startOffset > 0 && !self.isLive { self.seek(self.startOffset) }
@@ -860,7 +907,7 @@ final class Playback {
                     self.flushWatchProgress(state: .ended)
                     self.savePosition()
                     self.endBoost()
-                     if (self.inShorts || self.repeatOne) && !self.isLive { self.seek(0); self.resume() }
+                    if (self.inShorts || self.repeatOne) && !self.isLive { self.seek(0) }
                     else if self.nextClip != nil { self.next() }
                     else { self.pause() }
                 }
