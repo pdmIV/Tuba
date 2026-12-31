@@ -2,6 +2,60 @@ import XCTest
 @testable import Tuba
 
 final class InnerTubeHomeTests: XCTestCase {
+    func testHomeRecognizesContainerFamiliesAndLayoutHints() throws {
+        let data = Data(#"""
+        {"contents":[
+          {"richGridRowRenderer":{"contents":[
+            {"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"First copy"}},
+            {"videoRenderer":{"videoId":"bbbbbbbbbbb","title":"Standalone"}}]}},
+          {"newsCarouselRenderer":{"header":{"headingViewModel":{"primaryText":{"content":"Developing"}}},
+            "items":[{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"Second copy"}},
+                     {"videoRenderer":{"videoId":"ccccccccccc","title":"Another angle"}}]}},
+          {"videoCollectionRenderer":{"layout":{"scrollDirection":"SCROLL_DIRECTION_HORIZONTAL"},
+            "titleText":"Local","cards":[
+              {"videoRenderer":{"videoId":"ddddddddddd","title":"One"}},
+              {"videoRenderer":{"videoId":"eeeeeeeeeee","title":"Two"}},
+              {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"nested"}}}}]}},
+          {"itemSectionRenderer":{"title":"Ordinary","orientation":"VERTICAL","contents":[
+            {"videoRenderer":{"videoId":"fffffffffff","title":"Three"}},
+            {"videoRenderer":{"videoId":"ggggggggggg","title":"Four"}}]}}
+        ]}
+        """#.utf8)
+        let page = try InnerTubeHome.parse(data,previous:nil)
+        XCTAssertNil(page.token)
+        XCTAssertEqual(page.homeShelves.map(\.title),["Developing","Local"])
+        XCTAssertEqual(page.clips.count,7)
+        let blocks = HomeShelf.layout(page.clips,shelves:page.homeShelves)
+        XCTAssertEqual(blocks.map { $0.clips.map(\.title) },
+                       [["First copy","Another angle"],["Standalone"],["One","Two"],["Three","Four"]])
+        XCTAssertTrue(try FeedParser.parse(data).homeShelves.isEmpty)
+    }
+
+    func testWrappedSectionsAndCachedRows() throws {
+        let data = Data(#"""
+        {"contents":[
+          {"richSectionRenderer":{"title":"In focus","content":{"storyBundleViewModel":{"items":[
+            {"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"A"}},
+            {"videoRenderer":{"videoId":"bbbbbbbbbbb","title":"B"}}]}}}},
+          {"itemSectionRenderer":{"contents":[
+            {"videoRenderer":{"videoId":"ccccccccccc","title":"C"}},
+            {"videoRenderer":{"videoId":"ddddddddddd","title":"D"}}]}},
+          {"itemSectionRenderer":{"header":{"sectionHeaderRenderer":{"title":"Sports"}},"contents":[
+            {"videoRenderer":{"videoId":"eeeeeeeeeee","title":"E"}},
+            {"videoRenderer":{"videoId":"fffffffffff","title":"F"}}]}}
+        ]}
+        """#.utf8)
+        let page = try InnerTubeHome.parse(data,previous:nil)
+        XCTAssertEqual(page.homeShelves.map(\.title),["In focus","Sports"])
+        var state = LibraryData()
+        state.cacheHome(page)
+        let encoded = try JSONEncoder().encode(state)
+        let restored = try JSONDecoder().decode(LibraryData.self,from:encoded).cachedHome
+        let blocks = HomeShelf.layout(restored.clips,shelves:restored.homeShelves)
+        XCTAssertEqual(blocks.map { $0.clips.map(\.title) },[["A","B"],["C","D"],["E","F"]])
+        XCTAssertEqual(restored.homeShelves.map(\.key),page.homeShelves.map(\.key))
+    }
+
     func testHomeShelvesKeepHeadingsAndSeparateCursors() throws {
         let data = Data(#"""
         {"contents":[

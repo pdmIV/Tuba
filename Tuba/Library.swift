@@ -30,7 +30,26 @@ struct LibraryData: Codable, Sendable {
     var recent: [String] = []
     var home: [Clip] = []
     var homeAccessFiltered:Bool?
+    var homeShelves:[HomeShelf]?
     var queue: [Clip] = []
+
+    var cachedHome:Page {
+        Page(clips:home,homeShelves:homeShelves ?? [])
+    }
+
+    mutating func cacheHome(_ page:Page) {
+        home = Array(page.clips.prefix(24))
+        let cached = Set(home.map(\.id))
+        homeShelves = page.homeShelves.compactMap { shelf in
+            guard !cached.isDisjoint(with:shelf.ids) else { return nil }
+            // Keep the first four IDs for the dismissal key of an untitled row.
+            let ids = shelf.ids.enumerated().compactMap { index,id in
+                cached.contains(id) || (shelf.title.isEmpty && index < 4) ? id : nil
+            }
+            return HomeShelf(title:shelf.title,ids:ids)
+        }
+        homeAccessFiltered = true
+    }
 
     mutating func remember(_ clip: Clip, at seconds: Double, duration: Double) {
         guard clip.id != Clip.sample.id, seconds.isFinite, seconds >= 0 else { return }
@@ -191,7 +210,7 @@ final class Library {
             if existing == nil { container.mainContext.insert(current) }
             var state = current.snapshot.isEmpty ? LibraryData() : try JSONDecoder().decode(LibraryData.self, from: current.snapshot)
             // Old cached cards lack the badges needed to check membership access.
-            if state.homeAccessFiltered != true { state.home = [] }
+            if state.homeAccessFiltered != true { state.home = []; state.homeShelves = nil }
             if state.watchedIDs == nil { state.watchedIDs = Set(state.history.map(\.id)) }
             self.container = container
             self.shelf = current

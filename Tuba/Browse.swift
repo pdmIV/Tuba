@@ -779,7 +779,7 @@ struct Browsing: View {
             loadedKey = nil
         }
         if !more && page.clips.isEmpty && request == .home && !account.connected && !flowActive && !library.privateMode {
-            window = FeedWindow(page:Page(clips:library.data.home))
+            window = FeedWindow(page:library.data.cachedHome)
             loadedKey = requested
         }
         // A cold iCloud history restore can poll for five seconds. Shorts already
@@ -874,8 +874,7 @@ struct Browsing: View {
             #endif
             if returnToTop && !result.page.clips.isEmpty { position.scrollTo(edge:.top) }
             if request == .home && !flowActive && !account.connected && !more && !result.page.clips.isEmpty && !library.privateMode && !TubaApp.testing {
-                library.data.home = Array(result.page.clips.prefix(24))
-                library.data.homeAccessFiltered = true
+                library.data.cacheHome(result.page)
             }
         } catch {
             if id == requestID && !Task.isCancelled && requested == key { message = error.localizedDescription }

@@ -202,7 +202,7 @@ struct ChannelShowcaseLink: Identifiable, Sendable {
     let url:URL
 }
 
-struct HomeShelf:Sendable {
+struct HomeShelf:Codable,Sendable {
     let title:String
     var ids:[String] = []
 
@@ -533,6 +533,64 @@ enum FeedParser {
         return (officialArtist, verified)
     }
 
+    // YouTube uses both renderers and view models, sometimes with a surface
+    // prefix. Only inspect the container itself and its header. Searching the
+    // whole subtree would turn the main feed into its first nested carousel.
+    private static func homeShelfTitle(_ key:String,_ value:Any) -> String? {
+        let name = key.lowercased()
+        let named = name.contains("carousel") || name.contains("shelf") ||
+            name.contains("horizontal")
+        guard let node = value as? ObjectMap else {
+            return named && value is [Any] ? "" : nil
+        }
+        let section = key == "richSectionRenderer" || key == "itemSectionRenderer" ||
+            key == "sectionViewModel" || key == "collectionViewModel"
+        var container = node
+        if key == "richSectionRenderer",let content = node["content"] as? ObjectMap {
+            // A rich section may wrap a new card collection under "content".
+            // Leave nested grids and sections to their own traversal.
+            if content.count == 1,let entry = content.first,let inner = entry.value as? ObjectMap {
+                guard !entry.key.lowercased().contains("grid"),!entry.key.lowercased().contains("vertical"),
+                      !entry.key.lowercased().contains("section") else { return nil }
+                container = inner
+            } else { container = content }
+        }
+        let cards = container["contents"] ?? container["items"] ?? container["cards"] ?? container["children"]
+        guard named || section || cards is [Any] || container["content"] != nil else { return nil }
+        guard !name.contains("vertical") else { return nil }
+        let layout = container["layout"] as? ObjectMap
+        let directions:[Any?] = [container["orientation"],container["scrollDirection"],container["layoutType"],
+                                 layout?["orientation"],layout?["scrollDirection"],container["layout"]]
+        let axis = directions.compactMap { $0 as? String }.joined(separator:" ").lowercased()
+        guard !axis.contains("vertical"),container["isHorizontal"] as? Bool != false else { return nil }
+        let horizontal = axis.contains("horizontal") || axis.contains("carousel") ||
+            container["isHorizontal"] as? Bool == true
+        guard named || horizontal || section else { return nil }
+        let header = node["header"] ?? container["header"] ?? container["headerRenderer"] ?? container["headerViewModel"]
+        let candidates:[Any?] = [node["title"],node["headline"],node["heading"],node["titleText"],
+                                  container["title"],container["headline"],container["titleText"],header,
+                                  first("title",in:header),first("headline",in:header),
+                                  first("titleText",in:header),first("primaryText",in:header)]
+        let title = candidates.lazy.map { text($0).trimmingCharacters(in:.whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        if !named && !horizontal {
+            // An ordinary grid row is only a responsive layout boundary.
+            // Rich sections already delimit a module. Generic sections also
+            // need a heading. Never combine multiple nested shelves.
+            guard !title.isEmpty || key == "richSectionRenderer",
+                  let items = cards as? [ObjectMap],items.count >= 2,
+                  !items.contains(where:{ item in
+                item.keys.contains { child in
+                    child == "richGridRowRenderer" || child == "richSectionRenderer" ||
+                        child == "itemSectionRenderer" || child.lowercased().contains("shelf") ||
+                        child.lowercased().contains("carousel") || child.lowercased().contains("horizontal") ||
+                        child.lowercased().contains("vertical") || child == "continuationItemRenderer"
+                }
+            }) else { return nil }
+        }
+        return String(title.prefix(180))
+    }
+
     static func parse(_ data: Data, showcase:Bool = false,home:Bool = false) throws -> Page {
         try parse(root: JSONSerialization.jsonObject(with: data), showcase: showcase,home:home)
     }
@@ -576,9 +634,7 @@ enum FeedParser {
         }
         let types = ["videoRenderer","compactVideoRenderer","gridVideoRenderer","videoWithContextRenderer",
                      "reelItemRenderer","shortsLockupViewModel","lockupViewModel","playlistVideoRenderer","videoViewModel"]
-        let shelfTypes:Set<String> = ["richShelfRenderer","shelfRenderer","horizontalListRenderer",
-            "horizontalCardListRenderer","carouselShelfViewModel","horizontalListViewModel",
-            "shelfViewModel","videoCarouselViewModel","horizontalCarouselViewModel"]
+        var groupedIDs = Set<String>()
         func count(_ value:Any?) -> Int? {
             if let value = value as? Int { return value >= 0 ? value : nil }
             let label = text(value).trimmingCharacters(in:.whitespacesAndNewlines).uppercased()
@@ -769,7 +825,15 @@ enum FeedParser {
                     let short = key.contains("shorts") || key.hasPrefix("reel") || first("reelWatchEndpoint", in: v) != nil ||
                         (first("url",in:v["navigationEndpoint"]) as? String)?.hasPrefix("/shorts/") == true
                     let id = (v["videoId"] ?? v["contentId"] ?? first("videoId", in: v)) as? String ?? ""
-                    guard Clip.valid(id), !seen.contains(id) else { continue outer }
+                    guard Clip.valid(id) else { continue outer }
+                    if seen.contains(id) {
+                        // A standalone recommendation can also appear in a later row.
+                        // Keep the first card's metadata and give it one shelf owner.
+                        if let shelfIndex,groupedIDs.insert(id).inserted {
+                            result.homeShelves[shelfIndex].ids.append(id)
+                        }
+                        continue outer
+                    }
                     let meta = (first("lockupMetadataViewModel", in: v) ?? v["metadata"]) as? ObjectMap
                     let rows = first("metadataRows", in: meta) as? [ObjectMap] ?? []
                     let lines = rows.map { row in
@@ -818,7 +882,9 @@ enum FeedParser {
                         detail = [detail,age].filter { !$0.isEmpty }.joined(separator:" · ")
                     }
                     seen.insert(id)
-                    if let shelfIndex { result.homeShelves[shelfIndex].ids.append(id) }
+                    if let shelfIndex,groupedIDs.insert(id).inserted {
+                        result.homeShelves[shelfIndex].ids.append(id)
+                    }
                     result.clips.append(Clip(id: id, title: title, channel: channel,
                         channelID: resolvedBrowse, length:length,detail:detail,
                         short:short && !live,creator:creator,collaborators:collaborators,live:live ? true : nil,
@@ -831,12 +897,10 @@ enum FeedParser {
                 for k in d.keys.sorted().reversed() where !["trackingParams","header","topbar","sidebar"].contains(k) {
                     if let value = d[k], value is ObjectMap || value is [Any] {
                         var group = shelfIndex
-                        if home,group == nil,!isComments,shelfTypes.contains(k),let node = value as? ObjectMap {
-                            let header = node["header"]
-                            let heading = node["title"] ?? node["headline"] ?? first("title",in:header) ?? first("headline",in:header)
-                            let label = text(heading).trimmingCharacters(in:.whitespacesAndNewlines)
+                        if home,group == nil,!isComments,!k.lowercased().contains("comment"),
+                           let label = homeShelfTitle(k,value) {
                             group = result.homeShelves.count
-                            result.homeShelves.append(HomeShelf(title:String(label.prefix(180))))
+                            result.homeShelves.append(HomeShelf(title:label))
                         }
                         stack.append((value, isComments || k.lowercased().contains("comment"),group))
                     }
