@@ -1,8 +1,141 @@
 import AVFoundation
 import UIKit
+import Observation
 
-// Only the active item goes into AVPlayer. Adjacent videos share the resolved
-// source, AVURLAsset and watch-page request without starting another decoder.
+// Each Short keeps its player and display layer together through the swipe.
+// Only Playback owns audio, time observers, and history for the active slot.
+@MainActor @Observable
+final class ShortSlot {
+    let id:String
+    let player:AVPlayer
+    let layer:AVPlayerLayer
+    private(set) var ready = false
+    @ObservationIgnored private var display:NSKeyValueObservation?
+    @ObservationIgnored private var status:NSKeyValueObservation?
+    @ObservationIgnored private var playerStatus:NSKeyValueObservation?
+    @ObservationIgnored private var warming = false
+    @ObservationIgnored private var primed = false
+    @ObservationIgnored private var cycle = 0
+
+    init(id:String,player:AVPlayer) {
+        self.id = id
+        self.player = player
+        layer = AVPlayerLayer(player:player)
+        display = layer.observe(\.isReadyForDisplay,options:[.initial,.new]) { @Sendable [weak self] _,_ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.ready = self.layer.isReadyForDisplay
+            }
+        }
+    }
+
+    func park(item:AVPlayerItem,rewind:Bool) {
+        player.isMuted = true
+        player.pause()
+        player.allowsExternalPlayback = false
+        player.audiovisualBackgroundPlaybackPolicy = .pauses
+        item.preferredForwardBufferDuration = 2
+        if player.currentItem !== item { player.replaceCurrentItem(with:item) }
+        primed = false
+        warming = true
+        cycle += 1
+        let token = cycle
+        if rewind {
+            player.seek(to:.zero,toleranceBefore:.zero,toleranceAfter:.zero) { @Sendable [weak self] finished in
+                Task { @MainActor [weak self] in
+                    if finished,self?.cycle == token { self?.observeReadiness() }
+                }
+            }
+        } else { observeReadiness() }
+    }
+
+    private func observeReadiness() {
+        guard warming else { return }
+        let token = cycle
+        status = player.currentItem?.observe(\.status,options:[.initial,.new]) { @Sendable [weak self] _,_ in
+            Task { @MainActor [weak self] in
+                if self?.cycle == token { self?.prerollIfReady() }
+            }
+        }
+        playerStatus = player.observe(\.status,options:[.initial,.new]) { @Sendable [weak self] _,_ in
+            Task { @MainActor [weak self] in
+                if self?.cycle == token { self?.prerollIfReady() }
+            }
+        }
+    }
+
+    private func prerollIfReady() {
+        guard warming,player.currentItem?.status == .readyToPlay,player.status == .readyToPlay,
+              ResourcePolicy.shared.shortsPrefetchCount == 2 else { return }
+        status = nil
+        playerStatus = nil
+        warming = false
+        let token = cycle
+        player.preroll(atRate:1) { @Sendable [weak self] success in
+            Task { @MainActor [weak self] in
+                guard let self,self.cycle == token else { return }
+                self.primed = success
+            }
+        }
+    }
+
+    func consumePreroll() -> Bool {
+        defer { primed = false }
+        return primed
+    }
+
+    func stopWarming() {
+        cycle += 1
+        warming = false
+        playerStatus = nil
+        status = nil
+        player.cancelPendingPrerolls()
+    }
+
+    func releasePlayer() {
+        stopWarming()
+        display = nil
+        layer.player = nil
+        player.pause()
+        player.replaceCurrentItem(with:nil)
+    }
+}
+
+@MainActor @Observable
+final class ShortPlayerPool {
+    private(set) var standby:[String:ShortSlot] = [:]
+    @ObservationIgnored private var idle:[AVPlayer] = []
+
+    func acquire() -> AVPlayer { idle.popLast() ?? AVPlayer() }
+
+    func take(_ id:String) -> ShortSlot? {
+        guard let slot = standby.removeValue(forKey:id) else { return nil }
+        slot.stopWarming()
+        guard let item = slot.player.currentItem,item.status != .failed,slot.player.status != .failed else {
+            slot.releasePlayer()
+            return nil
+        }
+        return slot
+    }
+
+    func park(_ slot:ShortSlot,item:AVPlayerItem,rewind:Bool) {
+        precondition(standby.count < 2 && standby[slot.id] == nil)
+        slot.park(item:item,rewind:rewind)
+        standby[slot.id] = slot
+    }
+
+    func discard(_ id:String) {
+        guard let slot = standby.removeValue(forKey:id) else { return }
+        slot.releasePlayer()
+        if slot.player.status != .failed { idle.append(slot.player) }
+    }
+
+    func retain(_ ids:Set<String>) {
+        for id in Array(standby.keys) where !ids.contains(id) { discard(id) }
+        if ids.isEmpty { idle.removeAll() }
+    }
+}
+
 @MainActor
 final class ShortCache {
     @MainActor
@@ -12,11 +145,8 @@ final class ShortCache {
         let page:Task<Page?,Never>
         let source:Task<MediaSource,Error>
         private var asset:AVURLAsset?
-        private var item:AVPlayerItem?
-        private var warm:Task<Void,Never>?
-        private var activated = false
 
-        init(_ clip:Clip, speculative:Bool, warmPlayerItem:Bool = true) {
+        init(_ clip:Clip, speculative:Bool) {
             self.speculative = speculative
             let priority:TaskPriority = speculative ? .utility : .userInitiated
             let lookup = Task<Page?,Never>(priority:priority) {
@@ -42,21 +172,6 @@ final class ShortCache {
                     }
                 )
             }
-            if speculative && warmPlayerItem {
-                preparePlayerItemIfNeeded()
-            }
-        }
-        var needsPlayerItemWarm:Bool {
-            speculative && !activated && item == nil && warm == nil
-        }
-        func preparePlayerItemIfNeeded() {
-            guard needsPlayerItemWarm else { return }
-            warm = Task(priority:.utility) { [weak self,source] in
-                guard let media = try? await source.value, !Task.isCancelled, let self else { return }
-                let asset = self.prepared(media)
-                guard (try? await asset.load(.isPlayable)) == true,!Task.isCancelled,!self.activated else { return }
-                self.item = self.makeItem(asset)
-            }
         }
         private func prepared(_ media:MediaSource) -> AVURLAsset {
             if let asset { return asset }
@@ -70,13 +185,9 @@ final class ShortCache {
             return item
         }
         func takeItem(_ media:MediaSource) -> AVPlayerItem {
-            activated = true
-            let nextItem = item ?? makeItem(prepared(media))
-            item = nil
-            return nextItem
+            makeItem(prepared(media))
         }
         func cancel() {
-            warm?.cancel()
             page.cancel()
             source.cancel()
         }
@@ -84,7 +195,14 @@ final class ShortCache {
 
     private var entries:[String:Entry] = [:]
     var cachedIDs:Set<String> { Set(entries.keys) }
-    private var adjacent: [Clip] = []
+    let pool = ShortPlayerPool()
+    var preferredResolution:CGSize = .zero
+    private var neighbors:[Clip] = []
+    private var ahead:[Clip] = []
+    private var behind:[Clip] = []
+    private var direction = 1
+    private var suspended = false
+    private var adjacent:[Clip] { direction > 0 ? ahead : behind }
     private var activeID:String?
     private var work:Task<Void,Never>?
     var enabled:Bool { UserDefaults.standard.object(forKey:"preloadShorts") as? Bool ?? true }
@@ -100,19 +218,42 @@ final class ShortCache {
         guard enabled,clips.indices.contains(index) else { clear(); return }
         let nearby = Self.window(clips,at:index)
         let keep = Set(nearby.map(\.id))
+        let changed = activeID != clips[index].id
+        if changed {
+            direction = clips.indices.contains(index+1) && clips[index+1].id == activeID ? -1 : 1
+        }
         activeID = clips[index].id
         for (id,entry) in entries where !keep.contains(id) || Date().timeIntervalSince(entry.created) > 180 {
             discard(id)
         }
-        let next = Array(clips.dropFirst(index + 1).prefix(2))
-        if next != adjacent {
+        let forward = Array(clips.dropFirst(index+1).prefix(2))
+        let backward = Array(clips.prefix(index).suffix(2).reversed())
+        if changed || forward != ahead || backward != behind {
             work?.cancel()
             work = nil
-            adjacent = next
+            ahead = forward
+            behind = backward
+            neighbors = [forward.first,backward.first].compactMap { $0 }
+            // Preserve the target until Playback has taken it, even on reversal.
+            let keepPlayers = Set(neighbors.map(\.id) + [clips[index].id])
+            pool.retain(depth == 2 ? keepPlayers : [])
         }
-        // Start resolving the next clips while the current source is loading.
-        // The debounce keeps a fast swipe through several clips inexpensive.
         warmNeighbors()
+    }
+
+    private var depth:Int { enabled && !suspended ? ResourcePolicy.shared.shortsPrefetchCount : 0 }
+
+    func predict(_ delta:Int) {
+        guard delta != direction else { return }
+        direction = delta
+        work?.cancel()
+        work = nil
+        warmNeighbors()
+    }
+
+    func canPark(_ id:String) -> Bool {
+        depth == 2 && id != activeID && entries[id] != nil && neighbors.contains { $0.id == id } &&
+            pool.standby[id] == nil && pool.standby.count < 2
     }
 
     func current(_ clip:Clip) -> Entry? {
@@ -124,39 +265,84 @@ final class ShortCache {
     }
 
     func warmNeighbors() {
-        let depth = ResourcePolicy.shared.shortsPrefetchCount
-        guard enabled, depth > 0, work == nil else { return }
-        let targets = Array(adjacent.prefix(depth))
-        let needsWork = targets.enumerated().contains { offset, clip in
-            guard let existing = entries[clip.id] else { return true }
-            return offset == 0 && existing.needsPlayerItemWarm
-        }
-        guard needsWork else { return }
-        work = Task(priority:.utility) { [weak self,targets] in
+        guard depth > 0,work == nil else { return }
+        let ordered = adjacent.isEmpty ? Array(neighbors.prefix(1)) : adjacent
+        guard let next = ordered.first else { return }
+        let other = neighbors.first { $0.id != next.id }
+        let targets:[Clip] = [next] + (other.map { [$0] } ?? [])
+        let missing = ordered.prefix(depth).contains { entries[$0.id] == nil }
+        guard missing || (depth == 2 && targets.contains(where:{ pool.standby[$0.id] == nil })) else { return }
+        work = Task(priority:.utility) { [weak self] in
+            // Don't start decoders for every reel passed during a fast fling.
             do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
             guard let self,!Task.isCancelled else { return }
-            let liveDepth = ResourcePolicy.shared.shortsPrefetchCount
-            for (offset, clip) in targets.prefix(liveDepth).enumerated() {
-                if let existing = self.entries[clip.id] {
-                    if offset == 0 { existing.preparePlayerItemIfNeeded() }
-                    continue
-                }
-                self.entries[clip.id] = Entry(clip,speculative:true,warmPlayerItem:offset == 0)
+            defer { if !Task.isCancelled { self.work = nil } }
+            guard self.depth > 0 else { return }
+            let entry = self.resolve(next)
+            guard self.depth == 2 else { return }
+            // Resolve one further URL only after the user settles on this Short.
+            let lookahead = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for:.milliseconds(450)) } catch { return }
+                guard let self,!Task.isCancelled,self.depth == 2,
+                      self.adjacent.first?.id == next.id else { return }
+                if let later = ordered.dropFirst().first { _ = self.resolve(later) }
             }
-            self.work = nil
+            await withTaskCancellationHandler {
+                await self.prepare(next,entry:entry)
+                if let other,!Task.isCancelled,self.depth == 2 {
+                    await self.prepare(other,entry:self.resolve(other))
+                }
+                await lookahead.value
+            } onCancel: { lookahead.cancel() }
         }
     }
 
-    func discard(_ id:String) { entries.removeValue(forKey:id)?.cancel() }
+    private func resolve(_ clip:Clip) -> Entry {
+        if let entry = entries[clip.id] { return entry }
+        let entry = Entry(clip,speculative:true)
+        entries[clip.id] = entry
+        return entry
+    }
+
+    private func prepare(_ clip:Clip,entry:Entry) async {
+        guard canPark(clip.id),let source = try? await entry.source.value,
+              !Task.isCancelled,source.live != true,entries[clip.id] === entry,canPark(clip.id) else { return }
+        let slot = ShortSlot(id:clip.id,player:pool.acquire())
+        let item = entry.takeItem(source)
+        item.preferredMaximumResolution = preferredResolution
+        let languages = PreferredLanguage.fallbackLanguages(for:PreferredLanguage.stored())
+        slot.player.setMediaSelectionCriteria(AVPlayerMediaSelectionCriteria(
+            preferredLanguages:languages,preferredMediaCharacteristics:nil),forMediaCharacteristic:.audible)
+        pool.park(slot,item:item,rewind:false)
+    }
+
+    func discard(_ id:String) {
+        pool.discard(id)
+        entries.removeValue(forKey:id)?.cancel()
+    }
+
+    func updatePolicy() {
+        if depth < 2 { trim() }
+        warmNeighbors()
+    }
+
+    func suspend(_ value:Bool) {
+        suspended = value
+        if value { trim() } else { warmNeighbors() }
+    }
 
     func trim() {
         work?.cancel()
         work = nil
-        adjacent = []
+        pool.retain([])
         for id in Array(entries.keys) where id != activeID { discard(id) }
     }
     func clear() {
         activeID = nil
+        ahead = []
+        behind = []
+        neighbors = []
+        suspended = false
         trim()
     }
 }

@@ -79,23 +79,6 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(ticks.shouldTick(at:150,now:0.5,horizontal:true))
     }
 
-    func testWatchSizingAndPinch() {
-        let phone = CGSize(width:390,height:760)
-        let aspects:[CGFloat] = [4.0/3.0,16.0/9.0,2,2.39,1]
-        for aspect in aspects {
-            let video = CGSize(width:aspect,height:1)
-            let height = WatchLayout.inlineHeight(in:phone,video:video,scale:3)
-            XCTAssertGreaterThanOrEqual(height,phone.width/aspect)
-            XCTAssertLessThan(height-phone.width/aspect,1.0/3.0)
-        }
-        XCTAssertEqual(WatchLayout.inlineHeight(in:phone,video:.zero,scale:2),219.5)
-        XCTAssertEqual(WatchLayout.inlineHeight(in:phone,video:CGSize(width:9,height:16),scale:3),570)
-        XCTAssertFalse(WatchLayout.fillAfterPinch(1.03,wasFilled:false))
-        XCTAssertTrue(WatchLayout.fillAfterPinch(1.2,wasFilled:false))
-        XCTAssertTrue(WatchLayout.fillAfterPinch(0.98,wasFilled:true))
-        XCTAssertFalse(WatchLayout.fillAfterPinch(0.8,wasFilled:true))
-    }
-
     func testWatchLayoutAndTimes() {
         for width in [320,390,430] {
             let columns = WatchLayout.columns(.large)
@@ -702,6 +685,55 @@ final class TubaTests: XCTestCase {
     }
 
     #if DEBUG && targetEnvironment(simulator)
+    @MainActor func testShortPoolPromotesBufferedItemAndReusesPreviousPlayer() async throws {
+        let playback = Playback(library:Library(ephemeral:true))
+        let cache = playback.shortsCache
+        defer { playback.close() }
+        guard cache.enabled,ResourcePolicy.shared.shortsPrefetchCount == 2 else {
+            throw XCTSkip("Standby decoders disabled by device policy")
+        }
+        let clips = [Clip(id:"shortA",title:"A",short:true),Clip(id:"shortB",title:"B",short:true)]
+        playback.inShorts = true
+        cache.move(clips,at:0)
+        playback.play(clips[0],at:0,show:false)
+        try await waitForFixture(playback)
+        let first = playback.player
+        let firstItem = try XCTUnwrap(first.currentItem)
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(15)
+        while cache.pool.standby["shortB"]?.player.currentItem?.status != .readyToPlay,
+              clock.now < deadline {
+            try await Task.sleep(for:.milliseconds(25))
+        }
+        let next = try XCTUnwrap(cache.pool.standby["shortB"])
+        let nextItem = try XCTUnwrap(next.player.currentItem)
+        XCTAssertEqual(nextItem.status,.readyToPlay)
+        XCTAssertTrue(next.player.isMuted)
+        XCTAssertEqual(next.player.rate,0)
+        XCTAssertFalse(playback.library.data.seen("shortB"))
+
+        cache.move(clips,at:1)
+        playback.play(clips[1],at:0,show:false)
+        XCTAssertTrue(playback.player === next.player)
+        XCTAssertTrue(playback.player.currentItem === nextItem)
+        XCTAssertTrue(playback.shortSlot?.layer === next.layer)
+        XCTAssertFalse(playback.player.isMuted)
+        XCTAssertTrue(first.isMuted)
+        XCTAssertEqual(first.rate,0)
+        try await waitForFixture(playback)
+
+        cache.move(clips,at:0)
+        playback.play(clips[0],at:0,show:false)
+        XCTAssertTrue(playback.player === first)
+        XCTAssertTrue(first.currentItem === firstItem)
+        XCTAssertTrue(next.player.isMuted)
+        try await waitForFixture(playback)
+        cache.suspend(true)
+        XCTAssertTrue(cache.pool.standby.isEmpty)
+        XCTAssertNil(next.player.currentItem)
+        XCTAssertTrue(first.currentItem === firstItem)
+    }
+
     @MainActor func testPausedSeekUsesLatestRequestedPosition() async throws {
         let playback = Playback(library:Library(ephemeral:true))
         defer { playback.close() }

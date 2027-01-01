@@ -111,7 +111,8 @@ enum PlaybackError: LocalizedError {
 
 @MainActor @Observable
 final class Playback {
-    let player = AVPlayer()
+    private(set) var player = AVPlayer()
+    private(set) var shortSlot:ShortSlot?
     let picture = VideoOutput()
     let shortsCache = ShortCache()
     var fullScreen = false
@@ -229,6 +230,7 @@ final class Playback {
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var clock: Any?
+    @ObservationIgnored private var playerEpoch = UUID()
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var backgroundGeneration:UUID?
     @ObservationIgnored private var seekID:UUID?
@@ -243,13 +245,53 @@ final class Playback {
     init(library: Library,account:YouTubeAccount? = nil) {
         self.library = library
         self.account = account
+        configurePlayer()
+        observePlayer()
+        observeNotifications()
+        commands()
+    }
+
+    private func configurePlayer() {
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.allowsExternalPlayback = true
         player.actionAtItemEnd = .pause
         player.automaticallyWaitsToMinimizeStalling = true
-        applyLanguagePreference()
-        observe()
-        commands()
+        player.isMuted = false
+        setLanguageCriteria()
+    }
+
+    // Stop the old audio clock before handing control to the incoming player.
+    // A parked item never changes players, so it keeps its decoder and buffer.
+    private func switchSurface(to clip:Clip,allowPool:Bool) -> AVPlayerItem? {
+        let incoming = allowPool ? shortsCache.pool.take(clip.id) : nil
+        let previous = shortSlot
+        shortSlot = nil
+        let keepPrevious = allowPool && previous?.id != clip.id &&
+            previous.map { shortsCache.canPark($0.id) } == true &&
+            player.currentItem?.status == .readyToPlay && !isLive
+        if incoming != nil || keepPrevious {
+            observations.forEach { $0.invalidate() }
+            observations.removeAll()
+            if let clock { player.removeTimeObserver(clock); self.clock = nil }
+            player.isMuted = true
+            playing = false
+            if keepPrevious,let previous,let item = player.currentItem {
+                shortsCache.pool.park(previous,item:item,rewind:true)
+            } else {
+                previous?.releasePlayer()
+                player.replaceCurrentItem(with:nil)
+            }
+            player = incoming?.player ?? shortsCache.pool.acquire()
+            configurePlayer()
+            observePlayer()
+        } else {
+            previous?.releasePlayer()
+            player.replaceCurrentItem(with:nil)
+        }
+        if inShorts && clip.short {
+            shortSlot = incoming ?? ShortSlot(id:clip.id,player:player)
+        }
+        return incoming?.player.currentItem
     }
     func prepareShorts(_ clips:[Clip],initial:String) {
         guard shortsCache.enabled,let index = clips.firstIndex(where:{ $0.id == initial }) else { return }
@@ -280,7 +322,10 @@ final class Playback {
         wantsResume = false
         player.pause()
         resetTimeline()
-        player.replaceCurrentItem(with: nil)
+        let localFile = library.downloads.file(for:clip.id)
+        if !inShorts || !clip.short { shortsCache.clear() }
+        if localFile != nil { shortsCache.pool.discard(clip.id) }
+        let promoted = switchSurface(to:clip,allowPool:cached != nil && localFile == nil)
         if current?.id != clip.id || retry || error != nil {
             if !inShorts { watchPage?.cancel() }
             watchPage = nil
@@ -325,13 +370,13 @@ final class Playback {
             do {
                 let media:MediaSource
                 var prepared:AVPlayerItem?
-                if let local = library.downloads.file(for:clip.id) {
+                if let local = localFile {
                     media = MediaSource(url:local,title:nil,label:"Downloaded MP4",adaptive:false,live:false)
                 } else if let cached {
                     do {
                         let source = try await cached.source.value
                         try Task.checkCancellation()
-                        prepared = cached.takeItem(source)
+                        prepared = promoted ?? cached.takeItem(source)
                         media = source
                     } catch {
                         try Task.checkCancellation()
@@ -352,7 +397,7 @@ final class Playback {
                     item.preferredForwardBufferDuration = inShorts ? 4 : 12
                 }
                 observeItem(item, token: token)
-                player.replaceCurrentItem(with: item)
+                if player.currentItem !== item { player.replaceCurrentItem(with:item) }
                 applyQuality()
                 if inShorts { shortsCache.warmNeighbors() }
             } catch {
@@ -515,7 +560,11 @@ final class Playback {
             try session.setActive(true)
             error = nil
             player.defaultRate = isLive ? 1 : speed
-            player.play()
+            if inShorts,shortSlot?.consumePreroll() == true,!isLive,speed == 1 {
+                player.playImmediately(atRate:1)
+            } else {
+                player.play()
+            }
         } catch { loading = false; wantsPlayback = false; self.error = "Couldn’t activate audio output." }
     }
     func beginBoost() -> Bool {
@@ -691,6 +740,8 @@ final class Playback {
         beforeRotation = nil
         fullScreen = false
         shortsCache.clear()
+        shortSlot?.layer.player = nil
+        shortSlot = nil
         picture.stop()
         pause()
         watchReporter.reset()
@@ -761,15 +812,20 @@ final class Playback {
         }
     }
     private func applyQuality() {
-        player.currentItem?.preferredMaximumResolution = height > 0 ?
+        let resolution:CGSize = height > 0 ?
             CGSize(width: CGFloat(height) * 16 / 9, height: CGFloat(height)) : .zero
+        player.currentItem?.preferredMaximumResolution = resolution
+        shortsCache.preferredResolution = resolution
     }
-    private func applyLanguagePreference() {
+    private func setLanguageCriteria() {
         let criteria = AVPlayerMediaSelectionCriteria(
             preferredLanguages: PreferredLanguage.fallbackLanguages(for: preferredLanguage),
             preferredMediaCharacteristics: nil
         )
         player.setMediaSelectionCriteria(criteria, forMediaCharacteristic: .audible)
+    }
+    private func applyLanguagePreference() {
+        setLanguageCriteria()
         if let item = player.currentItem {
             let token = generation
             Task { @MainActor [weak self] in
@@ -873,10 +929,12 @@ final class Playback {
         if duration != updated { duration = updated }
     }
 
-    private func observe() {
+    private func observePlayer() {
+        let epoch = UUID()
+        playerEpoch = epoch
         observations.append(player.observe(\.timeControlStatus, options: [.new]) { @Sendable [weak self] _, _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self,self.playerEpoch == epoch else { return }
                 let status = self.player.timeControlStatus
                 self.waitingForData = status == .waitingToPlayAtSpecifiedRate
                 let playing = status == .playing
@@ -889,7 +947,7 @@ final class Playback {
         })
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { @Sendable [weak self] _ in
             Task { @MainActor in
-                guard let self,let item = self.player.currentItem,item.status == .readyToPlay,self.seekTarget == nil else { return }
+                guard let self,self.playerEpoch == epoch,!self.loading,let item = self.player.currentItem,item.status == .readyToPlay,self.seekTarget == nil else { return }
                 let t = item.currentTime().seconds
                 if t.isFinite {
                     if self.playing, let clip = self.current, clip != .sample && !self.library.privateMode {
@@ -911,6 +969,9 @@ final class Playback {
                 if abs(self.elapsed - self.lastSave) >= 10 { self.savePosition(); self.nowPlaying() }
             }
         }
+    }
+
+    private func observeNotifications() {
         let center = NotificationCenter.default
         for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
             notifications.append(center.addObserver(forName: name, object: nil, queue: .main) { @Sendable [weak self] event in

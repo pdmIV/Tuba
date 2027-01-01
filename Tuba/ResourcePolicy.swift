@@ -5,7 +5,9 @@ import os
 final class ResourcePolicy: Sendable {
     static let shared = ResourcePolicy()
 
-    private struct NetworkFlags: Sendable {
+    static let networkChanged = Notification.Name("TubaNetworkPolicyChanged")
+
+    private struct NetworkFlags: Sendable,Equatable {
         var expensive = false
         var constrained = false
     }
@@ -20,7 +22,14 @@ final class ResourcePolicy: Sendable {
                 expensive:path.isExpensive,
                 constrained:path.isConstrained
             )
-            flags.withLock { $0 = next }
+            let changed = flags.withLock { current in
+                let changed = current != next
+                current = next
+                return changed
+            }
+            if changed {
+                Task { @MainActor in NotificationCenter.default.post(name:ResourcePolicy.networkChanged,object:nil) }
+            }
         }
         monitor.start(queue:DispatchQueue(label:"tuba.resource-policy",qos:.utility))
     }

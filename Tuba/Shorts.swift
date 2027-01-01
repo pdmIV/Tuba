@@ -31,6 +31,50 @@ struct VideoSurface: UIViewRepresentable {
     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.video.player = nil }
 }
 
+// Move the prepared layer itself between the offscreen preview and the active
+// reel. A dismantled preview must never detach the layer from its new host.
+private struct ShortLayerSurface:UIViewRepresentable {
+    let slot:ShortSlot
+    let fill:Bool
+
+    final class Host:UIView {
+        weak var video:AVPlayerLayer?
+        func detach() {
+            if video?.superlayer === layer { video?.removeFromSuperlayer() }
+            video = nil
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let video,video.superlayer === layer else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            video.frame = bounds
+            CATransaction.commit()
+        }
+    }
+
+    func makeUIView(context:Context) -> Host {
+        let host = Host()
+        host.clipsToBounds = true
+        host.isUserInteractionEnabled = false
+        return host
+    }
+    func updateUIView(_ host:Host,context:Context) {
+        let video = slot.layer
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if video.superlayer !== host.layer {
+            host.detach()
+            host.layer.addSublayer(video)
+            host.video = video
+        }
+        video.frame = host.bounds
+        video.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        CATransaction.commit()
+    }
+    static func dismantleUIView(_ host:Host,coordinator:()) { host.detach() }
+}
+
 struct ShortsPlayer: View {
     let session: ShortSession
     let openGallery:() -> Void
@@ -91,24 +135,17 @@ struct ShortsPlayer: View {
                     let height = max(1, geometry.size.height)
                     let offset = totalOffset
                     ZStack {
-                        // Keep a single live AVPlayer surface and slide lightweight
-                        // cached-thumbnail cards for the neighboring/outgoing Reels.
+                        // Stage adjacent frames offscreen before the finger moves.
+                        // Their AVPlayerLayers follow the swipe into the active reel.
                         if !commentsOpen {
                             if let outgoing = transitionOutgoing, transitionDirection != 0 {
                                 ShortReelPreview(clip: outgoing, fill: immersive, bottomPadding: bottomChromeHeight)
                                     .frame(width: width, height: height)
                                     .clipped()
                                     .offset(y: offset - CGFloat(transitionDirection) * height)
-                            } else if dragOffset < -0.5, clips.indices.contains(index + 1) {
-                                ShortReelPreview(clip: clips[index + 1], fill: immersive, bottomPadding: bottomChromeHeight)
-                                    .frame(width: width, height: height)
-                                    .clipped()
-                                    .offset(y: height + offset)
-                            } else if dragOffset > 0.5, clips.indices.contains(index - 1) {
-                                ShortReelPreview(clip: clips[index - 1], fill: immersive, bottomPadding: bottomChromeHeight)
-                                    .frame(width: width, height: height)
-                                    .clipped()
-                                    .offset(y: -height + offset)
+                            } else {
+                                neighborPreview(1,width:width,height:height,offset:offset)
+                                neighborPreview(-1,width:width,height:height,offset:offset)
                             }
                         }
                         activeReel(clip: clip, width: width, height: height)
@@ -230,13 +267,25 @@ struct ShortsPlayer: View {
             p.shortsCache.trim()
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
-            p.shortsCache.trim()
+            p.shortsCache.suspend(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
+            p.shortsCache.suspend(false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:ResourcePolicy.networkChanged)) { _ in
+            p.shortsCache.updatePolicy()
+        }
+        .onReceive(NotificationCenter.default.publisher(for:ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            p.shortsCache.updatePolicy()
+        }
+        .onReceive(NotificationCenter.default.publisher(for:Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
+            p.shortsCache.updatePolicy()
         }
         .task(id:(p.current?.id ?? "") + account.sessionID.uuidString) {
             guard let clip = p.current,clips.indices.contains(index),clips[index].id == clip.id else { return }
             await commentBuffer.prefetch(clip:clip,player:p,account:account)
         }
-        .onDisappear { commentBuffer.reset() }
+        .onDisappear { commentBuffer.reset(); p.shortsCache.clear() }
         .sheet(item:$discussion) { item in
             if item.live == true || (p.current?.id == item.id && p.isLive) {
                 LiveChatView(clip:item,source:p.related,detents:[Self.commentsSheetDetent])
@@ -266,6 +315,20 @@ struct ShortsPlayer: View {
     }
 
     @ViewBuilder
+    private func neighborPreview(_ delta:Int,width:CGFloat,height:CGFloat,offset:CGFloat) -> some View {
+        if clips.indices.contains(index+delta) {
+            let neighbor = clips[index+delta]
+            let slot = p.shortsCache.pool.standby[neighbor.id]
+            if slot != nil || dragOffset * CGFloat(delta) < -0.5 {
+                ShortReelPreview(clip:neighbor,fill:immersive,bottomPadding:bottomChromeHeight,slot:slot)
+                    .frame(width:width,height:height)
+                    .clipped().accessibilityHidden(true).allowsHitTesting(false)
+                    .offset(y:CGFloat(delta)*height + offset)
+            }
+        }
+    }
+
+    @ViewBuilder
     private func activeReel(clip: Clip, width: CGFloat, height: CGFloat) -> some View {
         let topClearance: CGFloat = commentsOpen ? max(12, Self.topSafeArea + 6) : 0
         let bottomClearance: CGFloat = commentsOpen ? (height * Self.commentsSheetFraction + 10) : 0
@@ -276,13 +339,18 @@ struct ShortsPlayer: View {
             : EdgeInsets()
         ZStack {
             ZStack {
-                VideoSurface(player: p.player, fill: commentsOpen ? false : immersive)
-                if p.loading || p.current?.id != clip.id {
-                    ShortReelBackdrop(clip: clip, fill: commentsOpen ? false : immersive)
-                    Color.black.opacity(0.28)
-                    ProgressView().tint(.white)
-                } else if p.buffering {
-                    ProgressView().tint(.white)
+                let slot = p.shortSlot
+                let ready = slot?.id == clip.id && slot?.ready == true
+                if let slot,slot.id == clip.id {
+                    ShortLayerSurface(slot:slot,fill:!commentsOpen && immersive)
+                } else if p.current?.id == clip.id {
+                    VideoSurface(player:p.player,fill:!commentsOpen && immersive)
+                }
+                if !ready && (slot != nil || p.loading || p.current?.id != clip.id) {
+                    ShortReelBackdrop(clip:clip,fill:!commentsOpen && immersive)
+                }
+                if p.error == nil && (p.buffering || (!ready && (slot != nil || p.loading))) {
+                    DelayedShortSpinner().id(clip.id)
                 } else if p.error == nil && !p.wantsPlayback {
                     Image(systemName: "play.fill").font(.title).padding(20).background(.black.opacity(0.5), in: Circle())
                 }
@@ -382,6 +450,7 @@ struct ShortsPlayer: View {
                 guard !commentsOpen else { return }
                 guard abs(move.translation.height) > abs(move.translation.width) else { return }
                 let raw = move.translation.height
+                if abs(raw) > 20 { p.shortsCache.predict(raw < 0 ? 1 : -1) }
                 let canMove = raw < 0 ? index < clips.count - 1 : index > 0
                 let damped: CGFloat
                 if canMove {
@@ -511,6 +580,17 @@ struct ShortsPlayer: View {
     }
 }
 
+private struct DelayedShortSpinner:View {
+    @State private var visible = false
+    var body:some View {
+        ProgressView().tint(.white).opacity(visible ? 1 : 0)
+            .task {
+                do { try await Task.sleep(for:.milliseconds(180)) } catch { return }
+                visible = true
+            }
+    }
+}
+
 private struct ShortReelBackdrop: View {
     let clip: Clip
     let fill: Bool
@@ -533,9 +613,13 @@ private struct ShortReelPreview: View {
     let clip: Clip
     let fill: Bool
     let bottomPadding: CGFloat
+    var slot:ShortSlot? = nil
     var body: some View {
         ZStack {
-            ShortReelBackdrop(clip: clip, fill: fill)
+            ZStack {
+                if let slot { ShortLayerSurface(slot:slot,fill:fill) }
+                if slot?.ready != true { ShortReelBackdrop(clip:clip,fill:fill) }
+            }
                 .padding(fill ? .init() : EdgeInsets(top: 32, leading: 18, bottom: 66, trailing: 18))
             LinearGradient(colors: [.black.opacity(0.33), .clear, .clear, .black.opacity(0.7)],
                            startPoint: .top, endPoint: .bottom)
