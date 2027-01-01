@@ -79,6 +79,23 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(ticks.shouldTick(at:150,now:0.5,horizontal:true))
     }
 
+    func testWatchSizingAndPinch() {
+        let phone = CGSize(width:390,height:760)
+        let aspects:[CGFloat] = [4.0/3.0,16.0/9.0,2,2.39,1]
+        for aspect in aspects {
+            let video = CGSize(width:aspect,height:1)
+            let height = WatchLayout.inlineHeight(in:phone,video:video,scale:3)
+            XCTAssertGreaterThanOrEqual(height,phone.width/aspect)
+            XCTAssertLessThan(height-phone.width/aspect,1.0/3.0)
+        }
+        XCTAssertEqual(WatchLayout.inlineHeight(in:phone,video:.zero,scale:2),219.5)
+        XCTAssertEqual(WatchLayout.inlineHeight(in:phone,video:CGSize(width:9,height:16),scale:3),570)
+        XCTAssertFalse(WatchLayout.fillAfterPinch(1.03,wasFilled:false))
+        XCTAssertTrue(WatchLayout.fillAfterPinch(1.2,wasFilled:false))
+        XCTAssertTrue(WatchLayout.fillAfterPinch(0.98,wasFilled:true))
+        XCTAssertFalse(WatchLayout.fillAfterPinch(0.8,wasFilled:true))
+    }
+
     func testWatchLayoutAndTimes() {
         for width in [320,390,430] {
             let columns = WatchLayout.columns(.large)

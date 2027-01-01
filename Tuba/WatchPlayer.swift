@@ -13,6 +13,7 @@ struct WatchPlayer: View {
     let controlInsets: EdgeInsets
     var showLiveChatOverlay: Binding<Bool>? = nil
     @State private var frames = ScrubFrames()
+    @State private var fillVideo = false
     @State private var visible = true
     @State private var options = false
     @State private var seeking = false
@@ -39,7 +40,7 @@ struct WatchPlayer: View {
 
     var body: some View {
         ZStack {
-            Cinema(playback:p, toggleControls:{
+            Cinema(playback:p,fill:expanded && fillVideo,toggleControls:{
                 if visible && !voiceOver { visible = false } else { reveal() }
             }, minimize:minimize)
             .accessibilityHidden(true)
@@ -59,7 +60,19 @@ struct WatchPlayer: View {
         .background(.black)
         .clipped()
         .onChange(of:p.playing) { _,_ in reveal() }
-        .onChange(of:clip.id) { _,_ in reveal() }
+        .simultaneousGesture(MagnifyGesture().onChanged { value in
+            guard expanded,!p.loading,!p.audioOnly,!p.picture.active,p.error == nil else { return }
+            let fill = WatchLayout.fillAfterPinch(value.magnification,wasFilled:fillVideo)
+            guard fill != fillVideo else { return }
+            fillVideo = fill
+            TubaHaptic.swipes.play()
+        })
+        .onGeometryChange(for:Bool.self) { $0.size.width > $0.size.height } action: { _ in
+            fillVideo = false
+        }
+        .onChange(of:expanded) { _,_ in fillVideo = false }
+        .onChange(of:p.picture.active) { _,active in if active { fillVideo = false } }
+        .onChange(of:clip.id) { _,_ in fillVideo = false; reveal() }
         .onChange(of:scene) { _,phase in if phase == .active { reveal() } }
         .task(id:canHide ? timer : nil) {
             guard canHide else { return }

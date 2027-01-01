@@ -155,6 +155,7 @@ final class Playback {
     var buffering:Bool { !loading && error == nil && (seekTarget != nil || (wantsPlayback && waitingForData)) }
     var error: String?
     var elapsed = 0.0
+    private(set) var videoSize:CGSize = .zero
     var duration = 0.0
     private var liveTimeline = false
     var isLive:Bool { current?.live ?? liveTimeline }
@@ -222,6 +223,7 @@ final class Playback {
     @ObservationIgnored private var suggestions: Task<Void,Never>?
     @ObservationIgnored private var artworkRequest:Task<Void,Never>?
     @ObservationIgnored private var scrubSource:Task<URL?,Never>?
+    @ObservationIgnored private var sizeStatus:NSKeyValueObservation?
     @ObservationIgnored private var itemStatus: NSKeyValueObservation?
     @ObservationIgnored private var bufferStatus:NSKeyValueObservation?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -624,6 +626,9 @@ final class Playback {
         buffered = []
         scrubSource?.cancel()
         scrubSource = nil
+        sizeStatus?.invalidate()
+        sizeStatus = nil
+        videoSize = .zero
         itemStatus?.invalidate()
         itemStatus = nil
         bufferStatus?.invalidate()
@@ -807,6 +812,16 @@ final class Playback {
     }
 
     private func observeItem(_ item: AVPlayerItem, token: UUID) {
+        // HLS can supply its display dimensions after the item becomes ready.
+        sizeStatus = item.observe(\.presentationSize,options:[.initial,.new]) { @Sendable [weak self] item,_ in
+            Task { @MainActor [weak self] in
+                guard let self,self.generation == token,item === self.player.currentItem else { return }
+                let size = item.presentationSize
+                guard size.width > 0,size.height > 0,size.width.isFinite,size.height.isFinite,
+                      size != self.videoSize else { return }
+                self.videoSize = size
+            }
+        }
         itemStatus = item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] item, _ in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == token, item === self.player.currentItem else { return }

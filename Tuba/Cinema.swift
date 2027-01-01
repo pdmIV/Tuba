@@ -55,6 +55,7 @@ struct AirPlayPicker: UIViewRepresentable {
 
 struct Cinema: UIViewRepresentable {
     let playback: Playback
+    let fill:Bool
     let toggleControls: () -> Void
     let minimize: () -> Void
 
@@ -81,12 +82,17 @@ struct Cinema: UIViewRepresentable {
         return surface
     }
     func updateUIView(_ view: Surface, context: Context) {
+        let gravity:AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
+        if let layer = view.output?.layer,layer.superlayer === view.layer,layer.videoGravity != gravity {
+            layer.videoGravity = gravity
+        }
         context.coordinator.toggleControls = toggleControls
         context.coordinator.minimize = minimize
     }
     static func dismantleUIView(_ view: Surface, coordinator: Controls) {
         coordinator.finish()
         guard let output = view.output, output.layer.superlayer === view.layer else { return }
+        output.layer.videoGravity = .resizeAspect
         output.layer.removeFromSuperlayer()
         if !output.active { output.layer.player = nil }
     }

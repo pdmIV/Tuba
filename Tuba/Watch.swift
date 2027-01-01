@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WatchView: View {
     @Environment(Playback.self) private var p
+    @Environment(\.displayScale) private var displayScale
     @Environment(Library.self) private var library
     @Environment(YouTubeAccount.self) private var account
     @Environment(\.openURL) private var openURL
@@ -47,7 +48,8 @@ struct WatchView: View {
                         let sideBySide = !fullScreen && isLandscape && size.width >= 640
                         let layout = sideBySide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
                         let width = sideBySide ? size.width - max(290,size.width * 0.38) : size.width
-                        let playerHeight = fullScreen || sideBySide ? size.height : min(width * 9 / 16,size.height * 0.55)
+                        let playerHeight = fullScreen || sideBySide ? size.height :
+                            WatchLayout.inlineHeight(in:size,video:p.videoSize,scale:displayScale)
                         let controlInsets = fullScreen ? safeArea.safeAreaInsets : EdgeInsets()
                         layout {
                             ZStack(alignment:.topLeading) {
@@ -325,6 +327,20 @@ private struct FeaturedComment: View {
 }
 
 enum WatchLayout {
+    static func inlineHeight(in container:CGSize,video:CGSize,scale:CGFloat) -> CGFloat {
+        let aspect:CGFloat = video.width > 0 && video.height > 0 ? video.width / video.height : 16 / 9
+        // Round up so pixel alignment cannot leave a hairline down either side.
+        // Limit tall videos to leave room for the watch page below the player.
+        let pixels = max(1,scale)
+        return min(ceil(container.width / aspect * pixels) / pixels,container.height * 0.75)
+    }
+
+    static func fillAfterPinch(_ magnification:CGFloat,wasFilled:Bool) -> Bool {
+        if magnification >= 1.08 { return true }
+        if magnification <= 0.92 { return false }
+        return wasFilled
+    }
+
     static func columns(_ size:DynamicTypeSize) -> Int {
         if size.isAccessibilitySize { return size >= .accessibility3 ? 1 : 2 }
         return size > .large ? 3 : 6
