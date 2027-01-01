@@ -157,11 +157,11 @@ final class ShortCache {
             source = Task(priority:priority) {
                 try Task.checkCancellation()
                 if speculative {
-                    return try await MediaSource.resolve(clip,audio:false,alternate:false,page:lookup)
+                    return try await MediaSource.resolve(clip,audio:false,alternate:false,page:lookup).prioritizingAudio()
                 }
                 // For the active Short, race the single watch-page HTML response
                 // against YouTubeKit so playback starts after one round-trip.
-                return try await firstPlayable(
+                let media:MediaSource = try await firstPlayable(
                     page: {
                         guard let media = await lookup.value?.media, !Task.isCancelled,
                               media.id == clip.id, media.status == "OK" else { return nil }
@@ -171,11 +171,12 @@ final class ShortCache {
                         try await MediaSource.resolve(clip,audio:false,alternate:false)
                     }
                 )
+                return await media.prioritizingAudio()
             }
         }
         private func prepared(_ media:MediaSource) -> AVURLAsset {
             if let asset { return asset }
-            let value = AVURLAsset(url:media.url)
+            let value = media.master?.asset() ?? AVURLAsset(url:media.url)
             asset = value
             return value
         }
@@ -202,6 +203,8 @@ final class ShortCache {
     private var behind:[Clip] = []
     private var direction = 1
     private var suspended = false
+    private var pressured = false
+    private var pressureTask:Task<Void,Never>?
     private var adjacent:[Clip] { direction > 0 ? ahead : behind }
     private var activeID:String?
     private var work:Task<Void,Never>?
@@ -241,7 +244,7 @@ final class ShortCache {
         warmNeighbors()
     }
 
-    private var depth:Int { enabled && !suspended ? ResourcePolicy.shared.shortsPrefetchCount : 0 }
+    private var depth:Int { enabled && !suspended && !pressured ? ResourcePolicy.shared.shortsPrefetchCount : 0 }
 
     func predict(_ delta:Int) {
         guard delta != direction else { return }
@@ -321,6 +324,19 @@ final class ShortCache {
         entries.removeValue(forKey:id)?.cancel()
     }
 
+    func playbackPressure(waiting:Bool) {
+        pressureTask?.cancel()
+        guard waiting != pressured else { return }
+        // Ignore brief startup waits. Give the active stream a quiet period
+        // after a stall before resuming neighboring downloads.
+        pressureTask = Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(waiting ? 350 : 5000)) } catch { return }
+            guard let self,!Task.isCancelled else { return }
+            self.pressured = waiting
+            if waiting { self.trim() } else { self.warmNeighbors() }
+        }
+    }
+
     func updatePolicy() {
         if depth < 2 { trim() }
         warmNeighbors()
@@ -338,6 +354,8 @@ final class ShortCache {
         for id in Array(entries.keys) where id != activeID { discard(id) }
     }
     func clear() {
+        pressureTask?.cancel()
+        pressured = false
         activeID = nil
         ahead = []
         behind = []

@@ -10,6 +10,7 @@ struct MediaSource: Sendable {
     let label: String
     let adaptive: Bool
     var live:Bool?
+    var master:AudioPriorityMaster?
     static func isAccessDenial(_ error:Error) -> Bool {
         guard let kit = error as? YouTubeKitError else { return false }
         switch kit {
@@ -225,6 +226,7 @@ final class Playback {
     @ObservationIgnored private var artworkRequest:Task<Void,Never>?
     @ObservationIgnored private var scrubSource:Task<URL?,Never>?
     @ObservationIgnored private var sizeStatus:NSKeyValueObservation?
+    @ObservationIgnored private var indexedSource:MediaSource?
     @ObservationIgnored private var itemStatus: NSKeyValueObservation?
     @ObservationIgnored private var bufferStatus:NSKeyValueObservation?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -318,10 +320,15 @@ final class Playback {
         request?.cancel()
         let token = UUID()
         generation = token
-        retried = retry
+        // Falling back to the untouched HLS index should still allow the
+        // existing alternate-source retry if the native stream also fails.
+        retried = retry && indexedSource == nil
         wantsResume = false
         player.pause()
         resetTimeline()
+        var original = retry ? indexedSource : nil
+        original?.master = nil
+        indexedSource = nil
         let localFile = library.downloads.file(for:clip.id)
         if !inShorts || !clip.short { shortsCache.clear() }
         if localFile != nil { shortsCache.pool.discard(clip.id) }
@@ -368,10 +375,12 @@ final class Playback {
         request = Task { [weak self] in
             guard let self else { return }
             do {
-                let media:MediaSource
+                var media:MediaSource
                 var prepared:AVPlayerItem?
                 if let local = localFile {
                     media = MediaSource(url:local,title:nil,label:"Downloaded MP4",adaptive:false,live:false)
+                } else if let original {
+                    media = original
                 } else if let cached {
                     do {
                         let source = try await cached.source.value
@@ -387,12 +396,18 @@ final class Playback {
                 } else {
                     media = try await MediaSource.resolve(clip, audio:audioOnly && !inShorts,alternate:retry,page:watchPage)
                 }
+                if prepared == nil && !retry && !isLive && (!audioOnly || inShorts) {
+                    media = await media.prioritizingAudio()
+                }
                 guard token == generation, !Task.isCancelled else { return }
+                // AVAssetResourceLoader keeps a weak delegate. Retain the index
+                // until this item leaves playback, with the original URL for retry.
+                indexedSource = media.master == nil ? nil : media
                 if let title = media.title { current?.title = title }
                 if let live = media.live { current?.live = live }
                 format = media.label
                 adaptive = media.adaptive
-                let item = prepared ?? AVPlayerItem(url:media.url)
+                let item = prepared ?? AVPlayerItem(asset:media.master?.asset() ?? AVURLAsset(url:media.url))
                 if !media.url.isFileURL && !isLive {
                     item.preferredForwardBufferDuration = inShorts ? 4 : 12
                 }
@@ -740,6 +755,7 @@ final class Playback {
         beforeRotation = nil
         fullScreen = false
         shortsCache.clear()
+        indexedSource = nil
         shortSlot?.layer.player = nil
         shortSlot = nil
         picture.stop()
@@ -937,6 +953,9 @@ final class Playback {
                 guard let self,self.playerEpoch == epoch else { return }
                 let status = self.player.timeControlStatus
                 self.waitingForData = status == .waitingToPlayAtSpecifiedRate
+                if self.inShorts {
+                    self.shortsCache.playbackPressure(waiting:self.waitingForData && self.wantsPlayback)
+                }
                 let playing = status == .playing
                 if self.playing != playing { self.playing = playing }
                 if status == .paused { self.endBoost() }

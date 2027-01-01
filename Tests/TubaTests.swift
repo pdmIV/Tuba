@@ -273,6 +273,41 @@ final class TubaTests: XCTestCase {
         XCTAssertFalse(range.contains(5,duration:9))
         XCTAssertFalse(SponsorRange(segment:[],category:"sponsor",actionType:"skip").contains(4,duration:50))
     }
+    func testAudioPriorityKeepsLowResolutionVideoAndSignedURLs() throws {
+        let index = #"""
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="lo",LANGUAGE="en",NAME="English, original",DEFAULT=YES,CHANNELS="2",URI="https://cdn.googlevideo.com/itag/233/low.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="hi",LANGUAGE="en",NAME="English, original",DEFAULT=YES,CHANNELS="2",URI="https://cdn.googlevideo.com/high.m3u8?itag=234&sig=a%2Bb"
+        #EXT-X-STREAM-INF:BANDWIDTH=400000,AVERAGE-BANDWIDTH=300000,RESOLUTION=426x240,CODECS="avc1.42E01E,mp4a.40.5",AUDIO="lo"
+        https://cdn.googlevideo.com/240.m3u8?sig=x%2By
+        #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",AUDIO="hi"
+        https://cdn.googlevideo.com/1080.m3u8
+        """#
+        let result = try XCTUnwrap(AudioPriorityMaster.rewrite(index))
+        XCTAssertTrue(result.contains(#"BANDWIDTH=496000,AVERAGE-BANDWIDTH=396000,RESOLUTION=426x240,CODECS="avc1.42E01E,mp4a.40.2",AUDIO="hi""#))
+        XCTAssertTrue(result.contains("BANDWIDTH=3000000"))
+        XCTAssertTrue(result.contains("240.m3u8?sig=x%2By"))
+        XCTAssertTrue(result.contains("high.m3u8?itag=234&sig=a%2Bb"))
+        XCTAssertNil(AudioPriorityMaster.rewrite(result))
+        for (before,after) in [
+            (#"GROUP-ID="hi",LANGUAGE="en""#,#"GROUP-ID="hi",LANGUAGE="es""#),
+            (#"GROUP-ID="hi""#,#"GROUP-ID="hi",CHARACTERISTICS="public.accessibility.describes-video""#),
+            ("itag=234","itag=999"),
+            ("https://cdn.googlevideo.com/240.m3u8","240.m3u8"),
+            ("#EXTM3U","#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES")
+        ] {
+            XCTAssertNil(AudioPriorityMaster.rewrite(index.replacingOccurrences(of:before,with:after)))
+        }
+    }
+
+    func testAudioOnlyPrefersHigherBitrateWithinLanguage() throws {
+        let html = #"""
+        <script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","title":"Video"},"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"url":"https://cdn.googlevideo.com/low","mimeType":"audio/mp4","bitrate":48000},{"url":"https://cdn.googlevideo.com/high","mimeType":"audio/mp4","averageBitrate":128000}]}};</script>
+        """#
+        let media = try XCTUnwrap(PublicMedia.parse(html,id:"abcdefghijk"))
+        XCTAssertEqual(try media.source(audioOnly:true).url.lastPathComponent,"high")
+    }
+
     func testPublicFormats() throws {
         let id = "abcdefghijk"
         let html = #"""

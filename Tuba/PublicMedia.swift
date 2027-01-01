@@ -171,7 +171,13 @@ struct PublicMedia: Sendable {
         let adaptive = data["adaptiveFormats"] as? [ObjectMap] ?? []
         let adaptiveAudio = adaptive.filter {
             ($0["mimeType"] as? String)?.hasPrefix("audio/mp4") == true
-        }.sorted(by:{ audioPriority($0) < audioPriority($1) })
+        }.sorted { lhs,rhs in
+            let a = audioPriority(lhs), b = audioPriority(rhs)
+            if a != b { return a < b }
+            let left = (lhs["averageBitrate"] ?? lhs["bitrate"]) as? Int ?? 0
+            let right = (rhs["averageBitrate"] ?? rhs["bitrate"]) as? Int ?? 0
+            return left > right
+        }
         for track in adaptiveAudio {
             if let url = trusted(track["url"]) { result.audio = url; break }
         }
