@@ -139,24 +139,22 @@ struct VideoCard: View {
                         Text(clip.title).font(compact ? .subheadline.weight(.semibold) : .headline)
                             .multilineTextAlignment(.leading).lineLimit(2)
                     }
-                    if !clip.channel.isEmpty {
-                        let channels = clip.channels
-                        if channels.count > 1 {
-                            VStack(alignment:.leading,spacing:3) {
-                                ForEach(Array(channels.prefix(2).enumerated()),id:\.offset) { _,entry in
-                                    if !entry.id.isEmpty {
-                                        NavigationLink {
-                                            ChannelView(owner:entry.ownerClip)
-                                        } label: { ChannelIdentity(clip:entry.ownerClip,compact:true) }
-                                    } else {
-                                        ChannelIdentity(clip:entry.ownerClip,compact:true)
-                                    }
-                                }
-                                if channels.count > 2 {
-                                    Text("+\(channels.count - 2) more").font(.caption2).foregroundStyle(.secondary)
+                    let channels = clip.channels
+                    if channels.count > 1 {
+                        CollaboratorDisclosure(channels:channels) { target in
+                            if target.channelID.isEmpty {
+                                ChannelIdentity(clip:target,compact:true)
+                            } else {
+                                NavigationLink {
+                                    ChannelView(owner:target)
+                                } label: {
+                                    ChannelIdentity(clip:target,compact:true)
+                                        .frame(minHeight:44).contentShape(Rectangle())
                                 }
                             }
-                        } else if !clip.channelID.isEmpty {
+                        }.id(clip.id)
+                    } else if !clip.channel.isEmpty {
+                        if !clip.channelID.isEmpty {
                             NavigationLink {
                                 ChannelView(owner:clip)
                             } label: { ChannelIdentity(clip:clip,compact:true) }
@@ -886,6 +884,11 @@ struct Browsing: View {
             let args = ProcessInfo.processInfo.arguments
             if feed == .shorts {
                 return FeedWindow(page:Page(clips:[Clip(id:"shortA",title:"First Short",short:true),Clip(id:"shortB",title:"Second Short",short:true)]))
+            }
+            if feed == .home && args.contains("-collaborators") {
+                let guests = ["Brass","Strings","Percussion"].map { ChannelReference(id:"",name:$0) }
+                let clip = Clip(id:"fixture",title:"Orchestra",channel:"Winds",collaborators:guests)
+                return FeedWindow(page:Page(clips:[clip]))
             }
             if args.contains("-long-home") {
                 let prefix = page.clips.isEmpty ? "Movie" : "Refreshed"

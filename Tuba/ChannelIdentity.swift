@@ -158,6 +158,7 @@ final class ChannelDirectory {
 struct ChannelIdentity:View {
     let clip:Clip
     var compact = false
+    var avatarOnly = false
     @Environment(YouTubeAccount.self) private var account
     @Environment(Library.self) private var library
     var body:some View {
@@ -171,15 +172,82 @@ struct ChannelIdentity:View {
                     Text(String(clip.channel.prefix(1)).uppercased()).font(.caption.bold())
                 }
             }.frame(width:size,height:size).clipShape(Circle()).accessibilityHidden(true)
-            VStack(alignment:.leading,spacing:1) {
-                Text(clip.channel).font(compact ? .caption.weight(.medium) : .subheadline.bold()).lineLimit(1)
-                if let count { Text(count).font(compact ? .caption2 : .caption).foregroundStyle(.secondary).lineLimit(1) }
-            }.multilineTextAlignment(.leading)
+            if !avatarOnly {
+                VStack(alignment:.leading,spacing:1) {
+                    Text(clip.channel).font(compact ? .caption.weight(.medium) : .subheadline.bold()).lineLimit(1)
+                    if let count { Text(count).font(compact ? .caption2 : .caption).foregroundStyle(.secondary).lineLimit(1) }
+                }.multilineTextAlignment(.leading)
+            }
         }
         .task(id:clip.channelID + account.sessionID.uuidString) {
-            guard !clip.channelID.isEmpty else { return }
+            guard !clip.channelID.isEmpty, !avatarOnly || photo == nil else { return }
             do { try await Task.sleep(for:.milliseconds(120)) } catch { return }
             await ChannelDirectory.shared.request(clip,account:account,allowPublic:!library.privateMode)
+        }
+    }
+}
+
+// Keep the disclosure separate from playback and channel navigation. Some
+// collaborators only have a name, so channel IDs aren't unique row keys.
+struct CollaboratorDisclosure<Row:View>:View {
+    let channels:[ChannelReference]
+    let onShort:Bool
+    let row:(Clip) -> Row
+
+    init(channels:[ChannelReference],onShort:Bool = false,@ViewBuilder row:@escaping (Clip) -> Row) {
+        self.channels = channels
+        self.onShort = onShort
+        self.row = row
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+    @State private var start = 0
+
+    var body:some View {
+        let limit = onShort ? 2 : channels.count
+        let first = start < channels.count ? start : 0
+        VStack(alignment:.leading,spacing:4) {
+            Button {
+                TubaHaptic.buttons.play()
+                withAnimation(reduceMotion ? nil : .easeInOut(duration:0.18)) {
+                    expanded.toggle()
+                    start = 0
+                }
+            } label: {
+                HStack(spacing:6) {
+                    HStack(spacing:-6) {
+                        ForEach(0..<min(3,channels.count),id:\.self) { index in
+                            ChannelIdentity(clip:channels[index].ownerClip,compact:true,avatarOnly:true)
+                                .background(.regularMaterial,in:Circle())
+                                .overlay { Circle().strokeBorder(.white.opacity(0.65),lineWidth:1) }
+                        }
+                    }
+                    if channels.count > 3 {
+                        Text("+\(channels.count-3)").font(.caption.weight(.semibold))
+                    }
+                    Image(systemName:expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.bold())
+                }
+                .frame(minHeight:44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(channels.count) channels")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(expanded ? "Hide channel details" : "Show channel details")
+            .accessibilityIdentifier("collaborator-toggle")
+            if expanded {
+                ForEach(first..<min(first+limit,channels.count),id:\.self) { index in
+                    row(channels[index].ownerClip)
+                }
+                // Avoid a vertical scroll view competing with the reel gesture.
+                if onShort && channels.count > limit {
+                    Button(first+limit < channels.count ? "More channels" : "First channels") {
+                        TubaHaptic.buttons.play()
+                        start = first+limit < channels.count ? first+limit : 0
+                    }.font(.caption.bold()).frame(minHeight:44)
+                }
+            }
         }
     }
 }

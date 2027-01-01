@@ -319,26 +319,20 @@ struct ShortsPlayer: View {
                         let current = p.current?.id == clip.id ? (p.current ?? clip) : clip
                         let channels = current.channels
                         if channels.count > 1 {
-                            VStack(alignment: .leading, spacing: 5) {
-                                ForEach(Array(channels.prefix(2).enumerated()), id: \.offset) { _, entry in
-                                    let target = entry.ownerClip
-                                    HStack(spacing: 8) {
-                                        if !target.channelID.isEmpty {
-                                            Button { TubaHaptic.buttons.play(); channelClip = target } label: {
-                                                ChannelIdentity(clip: target, compact: true).contentShape(Rectangle())
-                                            }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel("Open \(target.channel) channel")
-                                            ChannelButton(clip: target).id(target.channelID).controlSize(.small)
-                                        } else {
-                                            ChannelIdentity(clip: target, compact: true)
+                            CollaboratorDisclosure(channels:channels,onShort:true) { target in
+                                HStack(spacing: 8) {
+                                    if !target.channelID.isEmpty {
+                                        Button { TubaHaptic.buttons.play(); channelClip = target } label: {
+                                            ChannelIdentity(clip: target, compact: true).contentShape(Rectangle())
                                         }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Open \(target.channel) channel")
+                                        ChannelButton(clip: target).id(target.channelID).controlSize(.small)
+                                    } else {
+                                        ChannelIdentity(clip: target, compact: true)
                                     }
                                 }
-                                if channels.count > 2 {
-                                    Text("+\(channels.count - 2) more").font(.caption2).foregroundStyle(.white.opacity(0.85))
-                                }
-                            }
+                            }.id(current.id)
                         } else if !current.channel.isEmpty {
                             if !current.channelID.isEmpty {
                                 Button { TubaHaptic.buttons.play(); channelClip = current } label: {

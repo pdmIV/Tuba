@@ -157,7 +157,7 @@ struct WatchView: View {
                 }
                 .buttonStyle(.plain).accessibilityHint("Show video details and chapters")
                 .accessibilityIdentifier("watch-title")
-                if !clip.channel.isEmpty { channel(clip) }
+                if !clip.channel.isEmpty || clip.collaborators?.isEmpty == false { channel(clip) }
                 if clip != .sample { actions(clip) }
                 else { Button("Close player",systemImage:"xmark") { p.close() } }
                 if p.isLive && Clip.valid(clip.id) {
@@ -188,25 +188,32 @@ struct WatchView: View {
 
     private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString + (p.isLive ? "-live" : "") }
 
-    private func channel(_ clip:Clip) -> some View {
+    @ViewBuilder private func channel(_ clip:Clip) -> some View {
         let channels = clip.channels
-        return VStack(alignment:.leading,spacing:8) {
-            ForEach(Array(channels.enumerated()),id:\.offset) { _,entry in
-                let target = channels.count > 1 ? entry.ownerClip : clip
-                HStack(spacing:10) {
-                    if target.channelID.isEmpty {
-                        ChannelIdentity(clip:target)
-                            .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
-                    } else {
-                        NavigationLink {
-                            ChannelView(owner:target)
-                        } label: {
-                            ChannelIdentity(clip:target)
-                                .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        ChannelButton(clip:target).id(target.channelID).layoutPriority(1)
-                    }
-                }
+        if channels.count > 1 {
+            CollaboratorDisclosure(channels:channels) { target in
+                channelRow(target)
+            }.id(clip.id)
+        } else if !clip.channel.isEmpty {
+            channelRow(clip)
+        } else if let only = channels.first {
+            channelRow(only.ownerClip)
+        }
+    }
+
+    private func channelRow(_ target:Clip) -> some View {
+        HStack(spacing:10) {
+            if target.channelID.isEmpty {
+                ChannelIdentity(clip:target)
+                    .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+            } else {
+                NavigationLink {
+                    ChannelView(owner:target)
+                } label: {
+                    ChannelIdentity(clip:target)
+                        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                ChannelButton(clip:target).id(target.channelID).layoutPriority(1)
             }
         }
     }
