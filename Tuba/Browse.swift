@@ -887,7 +887,7 @@ struct Browsing: View {
             }
             if feed == .home && args.contains("-collaborators") {
                 let guests = ["Brass","Strings","Percussion"].map { ChannelReference(id:"",name:$0) }
-                let clip = Clip(id:"fixture",title:"Orchestra",channel:"Winds",collaborators:guests)
+                let clip = Clip(id:"fixture",title:"Orchestra",channel:"Winds",detail:"321K · 17h ago",collaborators:guests)
                 return FeedWindow(page:Page(clips:[clip]))
             }
             if args.contains("-long-home") {

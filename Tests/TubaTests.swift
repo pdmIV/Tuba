@@ -923,6 +923,7 @@ final class TubaTests: XCTestCase {
         }}
         """#
         let dialogClip = try XCTUnwrap(FeedParser.parse(Data(dialogJSON.utf8)).clips.first)
+        XCTAssertEqual(dialogClip.metadata,"99K views · 2 days ago")
         XCTAssertEqual(dialogClip.channel,"Creator A")
         XCTAssertEqual(dialogClip.channels.map(\.name),["Creator A","Creator B"])
         XCTAssertEqual(dialogClip.channels.map(\.id),["UCaaaaaaaaaaaaaaaaaaaaaa","UCbbbbbbbbbbbbbbbbbbbbbb"])
@@ -971,6 +972,27 @@ final class TubaTests: XCTestCase {
         }}
         """#
         let stackClip = try XCTUnwrap(FeedParser.parse(Data(stackJSON.utf8)).clips.first)
+        // Compact Home can place the avatar stack, byline and stats in one row.
+        func compact(_ labels:[String],fallback:String = "") throws -> Clip {
+            let stack:ObjectMap = ["avatars":[ObjectMap(),ObjectMap()],"text":["content":"One and Two"]]
+            var parts:[ObjectMap] = [["avatarStack":["avatarStackViewModel":stack]]]
+            for label in labels { parts.append(["text":["content":label]]) }
+            let model:ObjectMap = ["metadataRows":[["metadataParts":parts]]]
+            let meta:ObjectMap = ["title":["content":"Compact"],"metadata":["contentMetadataViewModel":model]]
+            let lockup:ObjectMap = ["contentId":"abcdefghijk","metadata":["lockupMetadataViewModel":meta],
+                                    "shortViewCountText":fallback]
+            return try XCTUnwrap(FeedParser.parse(root:["lockupViewModel":lockup],home:true).clips.first)
+        }
+        let compactClip = try compact(["One and Two","321K","17h ago"])
+        XCTAssertEqual(compactClip.channels.count,2)
+        XCTAssertEqual(compactClip.metadata,"321K · 17h ago")
+        XCTAssertEqual(compactClip.ageLabel,"17h ago")
+        XCTAssertEqual(try compact(["321K • 17h ago"]).metadata,"321K · 17h ago")
+        XCTAssertEqual(try compact(["17h ago"],fallback:"42K views").metadata,"42K views · 17h ago")
+        var stored = stackClip
+        stored.views = 42
+        stored.detail = "17h ago"
+        XCTAssertEqual(stored.metadata,"42 views · 17h ago")
         XCTAssertEqual(stackClip.channel,"One")
         XCTAssertEqual(stackClip.channels.map(\.name),["One","Two"])
         XCTAssertEqual(stackClip.channels.map(\.id),["",""])

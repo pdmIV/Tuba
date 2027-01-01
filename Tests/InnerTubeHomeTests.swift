@@ -56,6 +56,30 @@ final class InnerTubeHomeTests: XCTestCase {
         XCTAssertEqual(restored.homeShelves.map(\.key),page.homeShelves.map(\.key))
     }
 
+    func testHomeNestedRowsKeepSeparateHeadingsAndRespectVerticalLists() throws {
+        let data = Data(#"""
+        {"contents":[
+          {"shelfRenderer":{"title":"Uploads","content":{"verticalListRenderer":{"items":[
+            {"videoRenderer":{"videoId":"aaaaaaaaaaa","title":"Standalone"}},
+            {"videoRenderer":{"videoId":"bbbbbbbbbbb","title":"Standalone too"}}]}}}},
+          {"shelfViewModel":{"title":"Container","items":[
+            {"richSectionRenderer":{"title":"Local","content":{"trackingParams":"ignored",
+              "horizontalListRenderer":{"items":[
+                {"videoRenderer":{"videoId":"ccccccccccc","title":"Local news"}},
+                {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"local"}}}}]}}}},
+            {"collectionViewModel":{"title":"World","layout":{"type":"HORIZONTAL"},"items":[
+              {"videoRenderer":{"videoId":"ddddddddddd","title":"World news"}}]}}
+          ]}},
+          {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"home"}}}}
+        ]}
+        """#.utf8)
+        let page = try InnerTubeHome.parse(data,previous:nil)
+        XCTAssertEqual(page.token,"home")
+        XCTAssertEqual(page.homeShelves.map(\.title),["Local","World"])
+        XCTAssertEqual(page.homeShelves.map(\.ids),[["ccccccccccc"],["ddddddddddd"]])
+        XCTAssertEqual(HomeShelf.layout(page.clips,shelves:page.homeShelves).map { $0.clips.count },[2,1,1])
+    }
+
     func testHomeShelvesKeepHeadingsAndSeparateCursors() throws {
         let data = Data(#"""
         {"contents":[

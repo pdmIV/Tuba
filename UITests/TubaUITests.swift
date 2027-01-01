@@ -21,11 +21,14 @@ final class TubaUITests: XCTestCase {
         app.launch()
         let toggle = app.buttons["collaborator-toggle"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout:15))
+        let stats = app.staticTexts["321K · 17h ago"].firstMatch
+        XCTAssertTrue(stats.waitForExistence(timeout:5))
         let last = app.staticTexts["Percussion"].firstMatch
         XCTAssertFalse(last.exists)
         toggle.tap()
         XCTAssertTrue(last.waitForExistence(timeout:5))
         XCTAssertTrue(app.staticTexts["Winds"].firstMatch.exists)
+        XCTAssertTrue(stats.exists)
         toggle.tap()
         XCTAssertTrue(last.waitForNonExistence(timeout:5))
         XCTAssertTrue(app.buttons["Play Orchestra"].firstMatch.exists)

@@ -125,6 +125,11 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
             if stats == name { stats = "" }
             else if stats.hasPrefix(prefix) { stats.removeFirst(prefix.count) }
         }
+        if collaborators?.isEmpty == false,let views,views >= 0,
+           stats.isEmpty || stats == ageLabel {
+            let label = views.formatted(.number.notation(.compactName)) + (views == 1 ? " view" : " views")
+            stats = stats.isEmpty ? label : label + " · " + stats
+        }
         guard published != nil else { return stats }
         return (stats.components(separatedBy:" · ").filter { !$0.isEmpty && !$0.contains("ago") } + [ageLabel]).joined(separator:" · ")
     }
@@ -565,6 +570,39 @@ enum FeedParser {
         return (officialArtist, verified)
     }
 
+    // A collaborator dialog or avatar stack can share a metadata row with
+    // video stats. Only inspect visible text, never the dialog's subscriber counts.
+    private static func collaborationStats(_ rows:[[String]],channels:[ChannelReference],
+                                           views:String,age:String) -> [String] {
+        var count = "", time = ""
+        for row in rows {
+            for label in row {
+                let fields = label.replacingOccurrences(of:" • ",with:" · ").components(separatedBy:" · ")
+                for field in fields {
+                    let part = field.trimmingCharacters(in:.whitespacesAndNewlines)
+                    guard !part.isEmpty,!channels.contains(where:{ $0.name == part }) else { continue }
+                    let lower = part.lowercased()
+                    if lower.hasSuffix(" ago") || lower == "yesterday" || lower == "just now" {
+                        if time.isEmpty { time = part }
+                    } else if count.isEmpty {
+                        let number = "kmbt".contains(lower.last ?? " ") ? lower.dropLast() : lower[...]
+                        let compact = number.first?.isNumber == true &&
+                            number.allSatisfy { $0.isNumber || $0.isWhitespace || ".,".contains($0) }
+                        if compact || lower.hasSuffix(" views") || lower.hasSuffix(" view") || lower.hasSuffix(" watching") {
+                            count = part
+                        }
+                    }
+                }
+            }
+        }
+        // Preserve separate, localized stats rows that do not use English labels.
+        if count.isEmpty && time.isEmpty && rows.count > 1 {
+            let other = rows.dropFirst().flatMap { $0 }
+            if !other.isEmpty { return other }
+        }
+        return [count.isEmpty ? views : count,time.isEmpty ? age : time].filter { !$0.isEmpty }
+    }
+
     // YouTube uses both renderers and view models, sometimes with a surface
     // prefix. Only inspect the container itself and its header. Searching the
     // whole subtree would turn the main feed into its first nested carousel.
@@ -577,27 +615,54 @@ enum FeedParser {
         }
         let section = key == "richSectionRenderer" || key == "itemSectionRenderer" ||
             key == "sectionViewModel" || key == "collectionViewModel"
+        // Inspect only the module and its direct content wrapper. An outer
+        // shelf may carry the heading while the child defines its scroll axis.
         var container = node
-        if key == "richSectionRenderer",let content = node["content"] as? ObjectMap {
-            // A rich section may wrap a new card collection under "content".
-            // Leave nested grids and sections to their own traversal.
-            if content.count == 1,let entry = content.first,let inner = entry.value as? ObjectMap {
-                guard !entry.key.lowercased().contains("grid"),!entry.key.lowercased().contains("vertical"),
-                      !entry.key.lowercased().contains("section") else { return nil }
+        var childName = ""
+        if (section || named),let content = node["content"] as? ObjectMap {
+            let wrappers = content.filter { key,value in
+                (key.hasSuffix("Renderer") || key.hasSuffix("ViewModel")) && value is ObjectMap
+            }
+            if wrappers.count == 1,let entry = wrappers.first,let inner = entry.value as? ObjectMap {
+                childName = entry.key.lowercased()
                 container = inner
-            } else { container = content }
+            } else if wrappers.isEmpty {
+                container = content
+            } else { return nil }
         }
         let cards = container["contents"] ?? container["items"] ?? container["cards"] ?? container["children"]
         guard named || section || cards is [Any] || container["content"] != nil else { return nil }
-        guard !name.contains("vertical") else { return nil }
-        let layout = container["layout"] as? ObjectMap
-        let directions:[Any?] = [container["orientation"],container["scrollDirection"],container["layoutType"],
-                                 layout?["orientation"],layout?["scrollDirection"],container["layout"]]
-        let axis = directions.compactMap { $0 as? String }.joined(separator:" ").lowercased()
-        guard !axis.contains("vertical"),container["isHorizontal"] as? Bool != false else { return nil }
-        let horizontal = axis.contains("horizontal") || axis.contains("carousel") ||
-            container["isHorizontal"] as? Bool == true
+        guard !name.contains("vertical"),!childName.contains("vertical"),
+              !childName.contains("grid"),!childName.contains("section") else { return nil }
+        func axis(_ map:ObjectMap) -> String {
+            let layout = map["layout"] as? ObjectMap
+            let directions:[Any?] = [map["orientation"],map["scrollDirection"],map["layoutType"],map["layout"],
+                                     layout?["orientation"],layout?["scrollDirection"],layout?["type"]]
+            return directions.compactMap { $0 as? String }.joined(separator:" ").lowercased()
+        }
+        let direction = axis(container) + ((section || named) && node["content"] != nil ? " " + axis(node) : "")
+        guard !direction.contains("vertical"),container["isHorizontal"] as? Bool != false,
+              node["isHorizontal"] as? Bool != false else { return nil }
+        let horizontal = direction.contains("horizontal") || direction.contains("carousel") ||
+            container["isHorizontal"] as? Bool == true || node["isHorizontal"] as? Bool == true ||
+            childName.contains("carousel") || childName.contains("horizontal") || childName.contains("shelf")
         guard named || horizontal || section else { return nil }
+        // A wrapper around multiple independent rows must not claim every
+        // descendant ID or swallow the page's continuation.
+        let items = cards as? [ObjectMap] ?? []
+        for item in items {
+            for child in item.keys {
+                let kind = child.lowercased()
+                if kind.contains("section") || kind.hasPrefix("richgrid") { return nil }
+                guard kind.contains("shelf") || kind.contains("carousel") ||
+                      kind.contains("horizontal") || kind.contains("vertical") else { continue }
+                // Individual horizontal cards are still children of this row.
+                if let nested = item[child] as? ObjectMap,
+                   ["items","contents","cards","children","content"].contains(where:{ nested[$0] != nil }) {
+                    return nil
+                }
+            }
+        }
         let header = node["header"] ?? container["header"] ?? container["headerRenderer"] ?? container["headerViewModel"]
         let candidates:[Any?] = [node["title"],node["headline"],node["heading"],node["titleText"],
                                   container["title"],container["headline"],container["titleText"],header,
@@ -609,16 +674,8 @@ enum FeedParser {
             // An ordinary grid row is only a responsive layout boundary.
             // Rich sections already delimit a module. Generic sections also
             // need a heading. Never combine multiple nested shelves.
-            guard !title.isEmpty || key == "richSectionRenderer",
-                  let items = cards as? [ObjectMap],items.count >= 2,
-                  !items.contains(where:{ item in
-                item.keys.contains { child in
-                    child == "richGridRowRenderer" || child == "richSectionRenderer" ||
-                        child == "itemSectionRenderer" || child.lowercased().contains("shelf") ||
-                        child.lowercased().contains("carousel") || child.lowercased().contains("horizontal") ||
-                        child.lowercased().contains("vertical") || child == "continuationItemRenderer"
-                }
-            }) else { return nil }
+            guard !title.isEmpty || key == "richSectionRenderer",items.count >= 2,
+                  !items.contains(where:{ $0["continuationItemRenderer"] != nil }) else { return nil }
         }
         return String(title.prefix(180))
     }
@@ -910,26 +967,30 @@ enum FeedParser {
                         ($0["thumbnailOverlayTimeStatusRenderer"] as? ObjectMap)?["style"] as? String == "LIVE"
                     } || badge?["badgeStyle"] as? String == "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE"
                         || length.caseInsensitiveCompare("live") == .orderedSame
-                    let viewCount = text(v["viewCountText"])
+                    let viewCount = text(v["viewCountText"] ?? v["shortViewCountText"])
                     let views = [viewCount, text(v["publishedTimeText"])].filter { !$0.isEmpty }
                     // Compact lockups can put publisher, views and age in the same row.
                     // Never copy an entire row just because one part contains the age.
-                    var stats = parts.dropFirst().flatMap { $0 }
-                    if collaborators == nil {
+                    var stats:[String]
+                    if collaborators != nil {
+                        stats = collaborationStats(parts,channels:parsedChannels,views:viewCount,
+                                                   age:text(v["publishedTimeText"]))
+                    } else {
+                        stats = parts.dropFirst().flatMap { $0 }
                         if owner.isEmpty || byline.name == owner {
                             stats = byline.stats + Array(firstRow.dropFirst()) + stats
                         } else {
                             stats = firstRow + stats
                         }
-                    }
-                    if stats.isEmpty {
-                        stats = views
-                    } else {
-                        if stats.allSatisfy({ $0.contains("ago") }),!viewCount.isEmpty {
-                            stats.insert(viewCount,at:0)
-                        }
-                        if !stats.contains(where:{ $0.contains("ago") }),let age = views.first(where:{ $0.contains("ago") }) {
-                            stats.append(age)
+                        if stats.isEmpty {
+                            stats = views
+                        } else {
+                            if stats.allSatisfy({ $0.contains("ago") }),!viewCount.isEmpty {
+                                stats.insert(viewCount,at:0)
+                            }
+                            if !stats.contains(where:{ $0.contains("ago") }),let age = views.first(where:{ $0.contains("ago") }) {
+                                stats.append(age)
+                            }
                         }
                     }
                     let detail = stats.joined(separator:" · ")
@@ -1005,7 +1066,7 @@ enum FeedParser {
                 if !pending.isEmpty { result.sections.append(ChannelSection(id:result.sections.count,title:"Featured",clips:pending)) }
             } else { walk(content) }
         } else { walk(root) }
-        if let secondary = first("secondaryResults",in:root),
+        if !home,let secondary = first("secondaryResults",in:root),
            let item = first("continuationItemRenderer",in:secondary),
            let command = first("continuationCommand",in:item) as? ObjectMap,let token = command["token"] as? String {
             result.token = token
