@@ -183,6 +183,35 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Play The art of sound"].firstMatch.waitForExistence(timeout:8))
     }
 
+    @MainActor func testEditableSearchResultsAndHomeReturn() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture"]
+        app.launch()
+        let search = app.buttons["Search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout:15))
+        search.tap()
+        let query = app.textFields["search-query"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout:5))
+        query.tap()
+        query.typeText("piano\n")
+        let result = app.buttons["Play The art of sound"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout:8))
+        XCTAssertEqual(query.value as? String,"piano")
+        XCTAssertFalse(app.buttons["New search"].exists)
+        XCTAssertFalse(app.navigationBars.buttons.firstMatch.exists)
+        query.tap()
+        query.typeText("s")
+        app.buttons["Submit search"].firstMatch.tap()
+        XCTAssertTrue(result.waitForExistence(timeout:8))
+        XCTAssertEqual(query.value as? String,"pianos")
+        app.buttons["Clear search"].firstMatch.tap()
+        XCTAssertTrue(result.waitForNonExistence(timeout:5))
+        query.typeText("jazz\n")
+        XCTAssertTrue(result.waitForExistence(timeout:8))
+        app.buttons["Home"].firstMatch.tap()
+        XCTAssertTrue(search.waitForExistence(timeout:8))
+    }
+
     @MainActor func testDirectShortsAndTopSearch() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture","-directShorts","YES","-hideShorts","NO"]

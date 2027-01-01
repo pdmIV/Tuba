@@ -307,7 +307,7 @@ struct RootView: View {
         @Bindable var p = p
         TabView(selection: Binding(get:{ tab },set:{ selected in
             TubaHaptic.buttons.play()
-            if selected == 0 && tab == 0 {
+            if selected == 0 && (tab == 0 || search) {
                 search = false
                 homePath = NavigationPath()
                 showHeader = true

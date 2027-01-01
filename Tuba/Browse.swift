@@ -1257,44 +1257,64 @@ struct SearchView: View {
     @State private var submitted = ""
     @FocusState private var focused: Bool
     var body: some View {
-        Group {
+        VStack(spacing:0) {
+            searchField
             if submitted.isEmpty {
                 List {
-                    Group {
-                        Section {
-                            HStack {
-                                TextField("Search or paste a YouTube link", text: $text)
-                                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused)
-                                    .submitLabel(.search).onSubmit { submit(text) }
-                                if !text.isEmpty {
-                                    Button("Go", systemImage:"arrow.up.circle.fill") { submit(text) }.labelStyle(.iconOnly)
-                                } else {
-                                    PasteButton(payloadType: String.self) { values in
-                                        if let value = values.first { submit(value) }
-                                    }.labelStyle(.iconOnly)
-                                }
+                    if !store.privateMode && !store.data.recent.isEmpty {
+                        Section("Recent searches") {
+                            ForEach(store.data.recent.filter { text.isEmpty || $0.localizedCaseInsensitiveContains(text) }, id:\.self) { term in
+                                Button { submit(term) } label: { Label(term, systemImage:"clock") }
+                                    .foregroundStyle(.primary)
                             }
-                        }
-                        if !store.privateMode && !store.data.recent.isEmpty {
-                            Section("Recent searches") {
-                                ForEach(store.data.recent.filter { text.isEmpty || $0.localizedCaseInsensitiveContains(text) }, id:\.self) { term in
-                                    Button { submit(term) } label: { Label(term, systemImage: "clock.arrow.circlepath") }
-                                        .foregroundStyle(.primary)
-                                }
-                            }
-                        }
-                    }.tubaRowBackground()
-                }.oledList().onAppear { if !TubaApp.testing { focused = true } }
-            } else {
-                Browsing(feed: .search(submitted)).id(submitted)
-                    .toolbar {
-                        ToolbarItem(placement:.topBarLeading) {
-                            Button("New search", systemImage:"chevron.backward") { submitted = "" }
-                        }
+                        }.tubaRowBackground()
                     }
+                }.oledList()
+            } else {
+                Browsing(feed:.search(submitted)).id(submitted)
             }
-        }.navigationTitle(submitted.isEmpty ? "Search" : submitted)
+        }
+        .oledCanvas()
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden,for:.navigationBar)
+        .onAppear { if !TubaApp.testing && submitted.isEmpty { focused = true } }
+        .onChange(of:text) { _,value in
+            if value.isEmpty { submitted = "" }
+        }
     }
+
+    private var searchField:some View {
+        HStack(spacing:0) {
+            Button {
+                if text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { focused = true }
+                else { submit(text) }
+            } label: {
+                Image(systemName:"magnifyingglass").frame(width:44,height:44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Submit search")
+            TextField("Search or paste a YouTube link",text:$text)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused)
+                .submitLabel(.search).onSubmit { submit(text) }
+                .accessibilityIdentifier("search-query")
+            if text.isEmpty {
+                PasteButton(payloadType:String.self) { values in
+                    if let value = values.first { submit(value) }
+                }.labelStyle(.iconOnly).frame(width:44,height:44)
+            } else {
+                Button {
+                    text = ""
+                    focused = true
+                } label: {
+                    Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Clear search")
+            }
+        }
+        .buttonStyle(.plain)
+        .background(.thinMaterial,in:Capsule())
+        .padding(.horizontal,16).padding(.vertical,8)
+    }
+
     func submit(_ raw: String) {
         let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
