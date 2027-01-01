@@ -174,7 +174,7 @@ struct ChannelIdentity:View {
             }.frame(width:size,height:size).clipShape(Circle()).accessibilityHidden(true)
             if !avatarOnly {
                 VStack(alignment:.leading,spacing:1) {
-                    Text(clip.channel).font(compact ? .caption.weight(.medium) : .subheadline.bold()).lineLimit(1)
+                    Text(clip.displayChannel).font(compact ? .caption.weight(.medium) : .subheadline.bold()).lineLimit(1)
                     if let count { Text(count).font(compact ? .caption2 : .caption).foregroundStyle(.secondary).lineLimit(1) }
                 }.multilineTextAlignment(.leading)
             }

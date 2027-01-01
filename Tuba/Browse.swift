@@ -158,7 +158,7 @@ struct VideoCard: View {
                             NavigationLink {
                                 ChannelView(owner:clip)
                             } label: { ChannelIdentity(clip:clip,compact:true) }
-                        } else { Text(clip.channel).foregroundStyle(.secondary).lineLimit(1) }
+                        } else { Text(clip.displayChannel).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     let metadata = clip.metadata
                     if !metadata.isEmpty { Text(metadata).foregroundStyle(.secondary).lineLimit(1) }

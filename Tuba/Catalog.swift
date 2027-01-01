@@ -88,13 +88,45 @@ struct Clip: Identifiable, Hashable, Codable, Sendable {
     func isRecentShort(at now:Date) -> Bool {
         short && live != true && (-86400...31 * 86400).contains(uploadAge(at:now))
     }
+    // Older cached cards can have the entire compact metadata row as the
+    // publisher. Only split a combined label when the suffix looks like stats.
+    static func splitByline(_ value:String) -> (name:String,stats:[String]) {
+        guard value.contains(" · ") || value.contains(" • ") else { return (value,[]) }
+        let parts = value.replacingOccurrences(of:" • ",with:" · ").components(separatedBy:" · ")
+        var end = parts.count
+        while end > 1 {
+            let part = parts[end-1].trimmingCharacters(in:.whitespaces)
+            guard part.first?.isNumber == true,
+                  part.hasSuffix("ago") || part.hasSuffix("views") || part.hasSuffix("view") ||
+                  (part.last.map { "KMB".contains($0) } == true && part.dropLast().allSatisfy({ $0.isNumber || "., ".contains($0) })) ||
+                  (end < parts.count && part.allSatisfy({ $0.isNumber || "., ".contains($0) })) else { break }
+            end -= 1
+        }
+        guard end < parts.count else { return (value,[]) }
+        return (parts.prefix(end).joined(separator:" · "),Array(parts.dropFirst(end)))
+    }
+
+    var displayChannel:String {
+        guard (channel.contains(" · ") || channel.contains(" • ")),detail.contains(channel) else { return channel }
+        return Self.splitByline(channel).name
+    }
+
     var ageLabel:String {
         if let published { return RelativeDateLabel.fullString(published) }
         return detail.components(separatedBy:" · ").first { $0.contains("ago") } ?? ""
     }
     var metadata:String {
-        guard published != nil else { return detail }
-        return (detail.components(separatedBy:" · ").filter { !$0.isEmpty && !$0.contains("ago") } + [ageLabel]).joined(separator:" · ")
+        let name = displayChannel
+        var stats = detail
+        if name != channel {
+            stats = Self.splitByline(channel).stats.joined(separator:" · ")
+        } else if !name.isEmpty && stats.hasPrefix(name) {
+            let prefix = name + " · "
+            if stats == name { stats = "" }
+            else if stats.hasPrefix(prefix) { stats.removeFirst(prefix.count) }
+        }
+        guard published != nil else { return stats }
+        return (stats.components(separatedBy:" · ").filter { !$0.isEmpty && !$0.contains("ago") } + [ageLabel]).joined(separator:" · ")
     }
     var thumbnail: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg") }
     var link: URL { URL(string: "https://youtu.be/\(id)")! }
@@ -836,15 +868,17 @@ enum FeedParser {
                     }
                     let meta = (first("lockupMetadataViewModel", in: v) ?? v["metadata"]) as? ObjectMap
                     let rows = first("metadataRows", in: meta) as? [ObjectMap] ?? []
-                    let lines = rows.map { row in
+                    let parts = rows.map { row in
                         (row["metadataParts"] as? [ObjectMap] ?? []).map { part in
                             let value = part["text"] ?? (part["avatarStack"] as? ObjectMap).flatMap { first("text", in: $0) }
                             return text(value)
-                        }.filter { !$0.isEmpty }.joined(separator: " · ")
+                        }.filter { !$0.isEmpty }
                     }
                     let by = v["ownerText"] ?? v["shortBylineText"] ?? v["longBylineText"]
                     let owner = text(by)
-                    let rawChannel = owner.isEmpty ? (lines.first ?? "") : owner
+                    let firstRow = parts.first ?? []
+                    let byline = Clip.splitByline(firstRow.first ?? "")
+                    let rawChannel = owner.isEmpty ? byline.name : owner
                     let browse = first("browseId", in: by ?? meta) as? String ?? ""
                     let avatar = v["channelThumbnailSupportedRenderers"] ?? v["channelThumbnail"] ?? first("avatarViewModel",in:meta)
                     let defaultCreator = avatar.map { ChannelInfo.parse($0) }
@@ -859,7 +893,7 @@ enum FeedParser {
                     let resolvedBrowse = (primary?.id.hasPrefix("UC") == true ? primary?.id : nil) ?? (browse.hasPrefix("UC") ? browse : "")
                     let creator = primary?.creator ?? defaultCreator
                     let collaborators = parsedChannels.count > 1 ? Array(parsedChannels.dropFirst()) : nil
-                    let channelRow: Any? = (owner.isEmpty || (lines.first?.contains(owner) == true)) ? rows.first : nil
+                    let channelRow: Any? = (owner.isEmpty || firstRow.contains(owner)) ? rows.first : nil
                     let verification = ownerVerification(
                         ownerBadges: v["ownerBadges"],
                         channelSources: [by, channelRow]
@@ -876,11 +910,29 @@ enum FeedParser {
                         ($0["thumbnailOverlayTimeStatusRenderer"] as? ObjectMap)?["style"] as? String == "LIVE"
                     } || badge?["badgeStyle"] as? String == "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE"
                         || length.caseInsensitiveCompare("live") == .orderedSame
-                    let views = [text(v["viewCountText"]), text(v["publishedTimeText"])].filter { !$0.isEmpty }
-                    var detail = lines.count > 1 ? lines.dropFirst().joined(separator:" · ") : views.joined(separator: " · ")
-                    if !detail.contains("ago"),let age = (lines + views).first(where:{ $0.contains("ago") }) {
-                        detail = [detail,age].filter { !$0.isEmpty }.joined(separator:" · ")
+                    let viewCount = text(v["viewCountText"])
+                    let views = [viewCount, text(v["publishedTimeText"])].filter { !$0.isEmpty }
+                    // Compact lockups can put publisher, views and age in the same row.
+                    // Never copy an entire row just because one part contains the age.
+                    var stats = parts.dropFirst().flatMap { $0 }
+                    if collaborators == nil {
+                        if owner.isEmpty || byline.name == owner {
+                            stats = byline.stats + Array(firstRow.dropFirst()) + stats
+                        } else {
+                            stats = firstRow + stats
+                        }
                     }
+                    if stats.isEmpty {
+                        stats = views
+                    } else {
+                        if stats.allSatisfy({ $0.contains("ago") }),!viewCount.isEmpty {
+                            stats.insert(viewCount,at:0)
+                        }
+                        if !stats.contains(where:{ $0.contains("ago") }),let age = views.first(where:{ $0.contains("ago") }) {
+                            stats.append(age)
+                        }
+                    }
+                    let detail = stats.joined(separator:" · ")
                     seen.insert(id)
                     if let shelfIndex,groupedIDs.insert(id).inserted {
                         result.homeShelves[shelfIndex].ids.append(id)

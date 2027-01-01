@@ -818,6 +818,33 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(state.home.general.terms["orbit"] ?? 0,1-exp(-1.7/30),accuracy:1e-10)
     }
 
+    func testSinglePublisherCompactMetadata() throws {
+        func parse(_ rows:[[String]]) throws -> Clip {
+            let metadata = rows.map { row in
+                ["metadataParts":row.map { ["text":["content":$0]] }]
+            }
+            let lockup:ObjectMap = ["contentId":"abcdefghijk","metadata":[
+                "lockupMetadataViewModel":["title":["content":"Gaming laptop"],
+                    "metadata":["contentMetadataViewModel":["metadataRows":metadata]]] as ObjectMap
+            ]]
+            return try XCTUnwrap(FeedParser.parse(root:["lockupViewModel":lockup]).clips.first)
+        }
+        let combined = "cephacore · 28K · 8h ago"
+        for rows in [[["cephacore","28K","8h ago"]],[[combined]],[["cephacore"],["28K","8h ago"]]] {
+            let clip = try parse(rows)
+            XCTAssertEqual(clip.channel,"cephacore")
+            XCTAssertEqual(clip.channels.map(\.name),["cephacore"])
+            XCTAssertEqual(clip.metadata,"28K · 8h ago")
+            XCTAssertEqual(clip.ageLabel,"8h ago")
+        }
+        let cached = Clip(id:"abcdefghijk",title:"Gaming laptop",channel:combined,detail:combined)
+        XCTAssertEqual(cached.displayChannel,"cephacore")
+        XCTAssertEqual(cached.metadata,"28K · 8h ago")
+        let dotted = try parse([["Music · Studio","20 views","1 hour ago"]])
+        XCTAssertEqual(dotted.channel,"Music · Studio")
+        XCTAssertEqual(dotted.metadata,"20 views · 1 hour ago")
+    }
+
     func testChannelPhotoAndSubscribers() throws {
         let json = #"{"videoOwnerRenderer":{"title":{"simpleText":"Creator"},"subscriberCountText":{"simpleText":"45K subscribers"},"thumbnail":{"thumbnails":[{"url":"https://yt3.ggpht.com/photo"}]}}}"#
         let page = try FeedParser.parse(Data(json.utf8))
