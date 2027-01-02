@@ -43,9 +43,14 @@ final class ResourcePolicy: Sendable {
         return state == .serious || state == .critical
     }
 
-    var progressInterval:TimeInterval? {
-        isThermallyConstrained ? 1.0/10 : (isLowPower ? 1.0/30 : nil)
+    // Limit progress UI updates, independently of the video frame rate.
+    func progressInterval(duration:Double,speed:Float) -> TimeInterval {
+        let span = duration / max(0.1,Double(speed))
+        let fps:Double = span >= 600 ? 4 : (span >= 120 ? 10 : 30)
+        return 1 / (isThermallyConstrained ? min(6,fps) : isLowPower ? min(15,fps) : fps)
     }
+
+    var conservePreviews:Bool { isExpensiveNetwork || thermalState == .fair }
 
     var allowSpeculativeMedia:Bool {
         !isLowPower && !isThermallyConstrained && !isConstrainedNetwork

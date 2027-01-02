@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import MetricKit
 
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
@@ -51,6 +52,7 @@ struct TubaApp: App {
     @Environment(\.scenePhase) private var scene
     static let testing = ProcessInfo.processInfo.arguments.contains("-fixture") || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     init() {
+        if !Self.testing { _ = MXMetricManager.shared }
         let account = YouTubeAccount()
         _account = State(initialValue:account)
         let spotify = SpotifyAccount(ephemeral: Self.testing)

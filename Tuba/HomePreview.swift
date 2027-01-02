@@ -8,6 +8,7 @@ final class HomePreview {
         let source:MediaSource
     }
     @ObservationIgnored private var prepared:MediaSource?
+    @ObservationIgnored private var pixelWidth:CGFloat = 960
     private(set) var active:String?
     private(set) var player:AVPlayer?
     @ObservationIgnored private var request:Task<Void,Never>?
@@ -21,6 +22,29 @@ final class HomePreview {
         }
     }
 
+    static func previewSize(pixels:CGFloat,conserve:Bool) -> CGSize {
+        let width:CGFloat = conserve || pixels <= 640 ? 640 : (pixels <= 960 ? 960 : 1280)
+        return CGSize(width:width,height:width * 9 / 16)
+    }
+
+    func sizePreview(_ width:CGFloat) {
+        guard width > 0,width.isFinite else { return }
+        pixelWidth = width
+        if let item = player?.currentItem { limit(item) }
+    }
+
+    private func limit(_ item:AVPlayerItem) {
+        let conserve = ResourcePolicy.shared.conservePreviews
+        item.preferredMaximumResolution = Self.previewSize(pixels:pixelWidth,conserve:conserve)
+        item.preferredPeakBitRate = conserve ? 500_000 : 900_000
+        item.preferredForwardBufferDuration = conserve ? 2 : 3
+    }
+
+    func policyChanged() {
+        if !ResourcePolicy.shared.allowSpeculativeMedia { stop() }
+        else if let item = player?.currentItem { limit(item) }
+    }
+
     func show(_ clip:Clip?) {
         guard active != clip?.id else { return }
         stop()
@@ -28,7 +52,9 @@ final class HomePreview {
         active = clip.id
         request = Task { [weak self] in
             do {
-                try await Task.sleep(for:.milliseconds(550))
+                let policy = ResourcePolicy.shared
+                try await Task.sleep(for:.milliseconds(policy.conservePreviews ? 950 : 550))
+                guard policy.allowSpeculativeMedia else { return }
                 var fallbackPage:Page?
                 let source:MediaSource
                 do {
@@ -47,8 +73,7 @@ final class HomePreview {
                 self.prepared = media
                 let asset = media.master?.asset() ?? AVURLAsset(url:media.url)
                 let item = AVPlayerItem(asset:asset)
-                item.preferredPeakBitRate = 900_000
-                item.preferredForwardBufferDuration = 3
+                self.limit(item)
                 let player = AVPlayer(playerItem:item)
                 player.allowsExternalPlayback = false
                 player.appliesMediaSelectionCriteriaAutomatically = false
@@ -71,6 +96,9 @@ final class HomePreview {
                     self.captions = group
                     self.applySound()
                 } else {
+                    // Avoid resolving captions for cards the viewer scrolls past.
+                    try await Task.sleep(for:.milliseconds(900))
+                    guard self.player === player,policy.allowSpeculativeMedia else { return }
                     if fallbackPage == nil {
                         fallbackPage = try? await Catalog.shared.page(.related(clip.id))
                     }
@@ -110,6 +138,7 @@ final class HomePreview {
         }
         player.pause()
         item.preferredPeakBitRate = 0
+        item.preferredMaximumResolution = .zero
         if let captions { item.select(nil,in:captions) }
         // Relinquish ownership before stop() so disappearance of the card
         // cannot detach the active item or discard its buffered segments.
@@ -144,15 +173,20 @@ final class HomePreview {
 }
 
 struct HomePreviewPicture: View {
+    @Environment(\.displayScale) private var scale
     let preview:HomePreview
     let player:AVPlayer
 
     var body:some View {
         VideoSurface(player:player,opaque:false)
+            .onGeometryChange(for:CGFloat.self) { $0.size.width } action: { width in
+                if preview.player === player { preview.sizePreview(width * scale) }
+            }
             .overlay(alignment:.bottom) {
                 if preview.muted && !preview.cues.isEmpty {
                     TimelineView(.periodic(from:.now,by:0.25)) { _ in
-                        if let text = preview.cues.compactMap({ $0.text(at:player.currentTime().seconds) }).last,!text.isEmpty {
+                        let time = player.currentTime().seconds
+                        if let text = preview.cues.reversed().lazy.compactMap({ $0.text(at:time) }).first,!text.isEmpty {
                             Text(text).font(.caption.weight(.medium)).foregroundStyle(.white)
                                 .multilineTextAlignment(.center).padding(4)
                                 .background(.black.opacity(0.8),in:.rect(cornerRadius:4)).padding(.bottom,18)

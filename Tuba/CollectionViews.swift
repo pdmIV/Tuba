@@ -337,13 +337,18 @@ struct Preferences: View {
         NavigationStack {
             Form {
                 Group {
-                    Section {
+                    Section("Accounts and sync") {
+                        AccountLink()
+                        CloudSettingsLink()
                         NavigationLink {
                             AccountHistory()
                         } label: { Label("Import watch-history.json",systemImage:"square.and.arrow.down") }
                             .accessibilityIdentifier("settings-watch-history")
-                        AccountLink()
-                        CloudSettingsLink()
+                    }
+                    Section("Personalization") {
+                        NavigationLink { RecommendationSettings() } label: {
+                            Label("Recommendations",systemImage:"sparkles")
+                        }
                         NavigationLink {
                             SpotifyView()
                         } label: { Label("Spotify taste",systemImage:"music.note.list") }
@@ -359,9 +364,7 @@ struct Preferences: View {
                                 } icon: { Image(systemName:persona.symbol) }
                             }.accessibilityIdentifier("flow-taste")
                         }
-                        NavigationLink {
-                            RecommendationSettings()
-                        } label: { Label("Recommendations",systemImage:"sparkles") }
+                        Toggle("Show Continue Watching",isOn:$showContinue)
                         NavigationLink {
                             TranscriptInsightsSettings()
                         } label: { Label("Transcript Insights",systemImage:"text.bubble") }
@@ -371,7 +374,8 @@ struct Preferences: View {
                         NavigationLink("Colors") { ColorSettings() }
                         NavigationLink("Haptics") { HapticSettings() }
                         Toggle("Use classic mini-player bar",isOn:$classicMiniPlayer)
-                        Toggle("Show Continue Watching",isOn:$showContinue)
+                    }
+                    Section("Feeds and Shorts") {
                         Toggle("Include Shorts in Explore",isOn:$exploreIncludeShorts)
                         Toggle("Hide Shorts tab",isOn:$hideShorts)
                         if !hideShorts {
@@ -388,8 +392,6 @@ struct Preferences: View {
                         .accessibilityIdentifier("settings-preferred-language")
                         Toggle("Autoplay related videos",isOn:$player.autoplay)
                         Toggle("Skip creator sponsorships",isOn:$player.skipSponsors)
-                        LabeledContent("Promoted cards",value:"Filtered")
-                        LabeledContent("Playback",value:"Native")
                     } header: { Text("Playback") } footer: {
                         Text("Preferred language applies to video audio tracks, previews, captions and Transcript Insights when available. Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback. Optional SponsorBlock sends a four-character hash prefix to sponsor.ajay.app. Pausing history disables lookups.")
                     }
@@ -417,12 +419,18 @@ struct Preferences: View {
                             }
                         }.disabled(store.data.hidden.isEmpty)
                         Button("Clear local watch and search history",role:.destructive) { confirm = true }
-                    } footer: { Text("New means unwatched in Tuba. Clearing history resets these badges. Private mode hides badges and stops saving playback history. YouTube actions still update your account.") }
+                    } header: { Text("Privacy and data") } footer: { Text("New means unwatched in Tuba. Clearing history resets these badges. Private mode hides badges and stops saving playback history. YouTube actions still update your account.") }
                     Section("Diagnostics") {
+                        NavigationLink {
+                            PerformanceView()
+                        } label: { Label("Performance",systemImage:"gauge.with.dots.needle.67percent") }
+                        .accessibilityIdentifier("settings-performance")
                         Button("Play Apple test stream",systemImage:"waveform") {
                             dismiss()
                             Task { try? await Task.sleep(for:.milliseconds(450)); player.play(.sample) }
                         }
+                    }
+                    Section("About") {
                         NavigationLink("Open source licenses") { LicensesView() }
                         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
                         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""

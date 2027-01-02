@@ -591,6 +591,7 @@ struct FlowProfile:Codable,Sendable {
               shortVector:FlowWeights = FlowWeights(),progress:[String:Double] = [:],session:FlowSession? = nil,
               relevant:Bool = false,homeRanking:HomeRanking? = nil,inspect:(Clip,FlowFeatures)->Void = { _,_ in },
               trace:((String,Double)->Void)? = nil) -> [Clip] {
+        let rejectionIndex = RejectionIndex(rejections,now:date)
         let bucket = Self.slot(date,calendar:calendar)
         let context = times[bucket]
         let contextWeight = contextWeight(bucket)
@@ -619,7 +620,8 @@ struct FlowProfile:Codable,Sendable {
             if excludes(clip,now:date) { continue }
             guard preferences?.blockedChannels.contains(clip.channelID) != true else { continue }
             let features = FlowFeatures(clip,corpus:corpus ?? FlowCorpus())
-            guard allowsRecommendation(clip,now:date,features:features) else { continue }
+            if let blocked = preferences?.blocked,!blocked.isEmpty,
+               features.topics.keys.contains(where:{ blocked.contains(FlowText.base($0)) }) { continue }
             let norm = sqrt(features.topics.values.reduce(0) { $0 + $1 * $1 })
             var unrelated = false
             if interactions >= 30 && !subscribed.contains(clip.channelID) && channelScores[clip.channelID,default:0] < 0.6 {
@@ -644,8 +646,11 @@ struct FlowProfile:Codable,Sendable {
             let x = ramp((fit - 0.08) / 0.1)
             let explore = (1 - fit) * (interactions < 30 ? 1 : x*x*(3 - 2*x))
             var score = fit * (0.8 - contextWeight) + time * contextWeight + 0.2 * explore
-            if interactions >= 30 {
-                let top = Set(features.sortedTopics.prefix(4).map(FlowText.base))
+            let rankedTopics = interactions >= 30 || !rejectionIndex.isEmpty ? features.sortedTopics : nil
+            let dominant = rankedTopics?.first ?? features.dominant
+            let dominantBase = dominant.map(FlowText.base)
+            if interactions >= 30,let rankedTopics {
+                let top = Set(rankedTopics.prefix(4).map(FlowText.base))
                 let probation = top.filter { key in
                     guard (0.015...0.2).contains(general.terms[key,default:0]),
                           preferences?.preferred.contains(key) != true else { return false }
@@ -691,16 +696,18 @@ struct FlowProfile:Codable,Sendable {
             score += 0.1 * ramp((fit - 0.5)/0.3) * ramp((abs(general.traits[2] - features.traits[2]) - 0.2)/0.3)
             let fraction = progress[clip.id] ?? (watched.contains(clip.id) ? 0.2 : 0)
             if let currentSession {
-                score *= currentSession.multiplier(for:features.dominant,fit:fit)
+                score *= currentSession.multiplier(for:dominant,fit:fit)
             }
             if preferred && interactions < 50 { score += 0.15*(1-Double(interactions)/100) }
             score *= Self.penalty(fraction,music:fraction > 0.5 && clip.flowMusic)
-            score *= rejectionPenalty(features,now:date)
+            if !rejectionIndex.isEmpty,let rankedTopics {
+                score *= Self.penaltyForRejection(rejectionIndex.strength(rankedTopics))
+            }
             if !sub && interactions >= 80 { score *= fit < 0.05 ? 0.15 : fit < 0.1 ? 0.4 : 1 }
             if let display = impressions[clip.id] {
                 score *= display.penalty(at:date,watched:watched.contains(clip.id),pool:clips.count)
             }
-            if interactions >= 30,let key = features.dominant.map(FlowText.base) {
+            if interactions >= 30,let key = dominantBase {
                 let e = corpus?.evidence?[key]
                 let a = 1 + Double(e?.positiveSignals ?? 0), b = 1 + Double(e?.negativeSignals ?? 0)
                 let total = a+b
@@ -711,7 +718,7 @@ struct FlowProfile:Codable,Sendable {
             }
             if let homeRanking { score *= homeRanking.multiplier(clip,age:age) }
             trace?(clip.id,score)
-            scored.append(FlowCandidate(clip:clip,score:score,topic:features.dominant.map(FlowText.base) ?? "",
+            scored.append(FlowCandidate(clip:clip,score:score,topic:dominantBase ?? "",
                                         unrelated:unrelated,weights:features.topics))
         }
         scored.sort { $0.score > $1.score }
@@ -760,27 +767,56 @@ extension FlowProfile {
         if let stamp = suppressedChannels?[clip.channelID] { return now.timeIntervalSince(stamp) < 14*86400 }
         return false
     }
+    // Compute decay and parse the stored keys once per ranking pass.
+    // The index is local to the pass so profile changes never return stale scores.
+    private struct RejectionIndex {
+        private var singles:[String:Double] = [:]
+        private var pairs:[String:[(String,Double)]] = [:]
+        var isEmpty:Bool { singles.isEmpty && pairs.isEmpty }
+
+        init(_ signals:[String:FlowRejection]?,now:Date) {
+            guard let signals else { return }
+            for (key,signal) in signals {
+                let word = key.hasPrefix("~")
+                let level = signal.strength(now)
+                guard level > 0,!word || level >= 1.5 else { continue }
+                if let bar = key.firstIndex(of:"|") {
+                    let first = String(key[..<bar])
+                    let second = String(key[key.index(after:bar)...])
+                    pairs[first,default:[]].append((second,level))
+                } else {
+                    let term = word ? String(key.dropFirst()) : key
+                    singles[term] = max(level,singles[term,default:0])
+                }
+            }
+        }
+
+        func strength(_ rankedTopics:[String]) -> Double {
+            let top = rankedTopics.prefix(6).map(FlowText.base)
+            var terms = Set(top)
+            for key in top where key.contains(" ") {
+                terms.formUnion(key.components(separatedBy:" ").filter(FlowProfile.specific))
+            }
+            var peak = 0.0
+            for term in terms {
+                peak = max(peak,singles[term,default:0])
+                if let matches = pairs[term] {
+                    for (other,level) in matches where terms.contains(other) { peak = max(peak,level) }
+                }
+            }
+            return peak
+        }
+    }
+
     func rejectionStrength(_ features:FlowFeatures,now:Date) -> Double {
         guard let rejections,!rejections.isEmpty else { return 0 }
-        let top = features.sortedTopics.prefix(6).map(FlowText.base)
-        var terms = Set(top)
-        for key in top where key.contains(" ") {
-            terms.formUnion(key.components(separatedBy:" ").filter(Self.specific))
-        }
-        var peak = 0.0
-        for (key,signal) in rejections {
-            let word = key.hasPrefix("~")
-            if let bar = key.firstIndex(of:"|") {
-                guard terms.contains(String(key[..<bar])),terms.contains(String(key[key.index(after:bar)...])) else { continue }
-            } else if !terms.contains(word ? String(key.dropFirst()) : key) { continue }
-            let level = signal.strength(now)
-            if !word || level >= 1.5 { peak = max(peak,level) }
-        }
-        return peak
+        return RejectionIndex(rejections,now:now).strength(features.sortedTopics)
+    }
+    private static func penaltyForRejection(_ level:Double) -> Double {
+        level >= 2.5 ? 0.05 : level >= 1.5 ? 0.2 : level >= 0.5 ? 0.5 : 1
     }
     func rejectionPenalty(_ features:FlowFeatures,now:Date) -> Double {
-        let level = rejectionStrength(features,now:now)
-        return level >= 2.5 ? 0.05 : level >= 1.5 ? 0.2 : level >= 0.5 ? 0.5 : 1
+        Self.penaltyForRejection(rejectionStrength(features,now:now))
     }
     mutating func reject(_ clip:Clip,_ f:FlowFeatures,now:Date,slot:Int) {
         var hidden = suppressedVideos ?? [:]

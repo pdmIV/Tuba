@@ -864,6 +864,33 @@ final class TubaTests: XCTestCase {
         XCTAssertNil(current.recommendation?.page.reserve)
     }
 
+    func testIndexedRejectionsPreserveThresholdsAndDecay() {
+        let now = Date(timeIntervalSince1970:5_184_000)
+        var profile = FlowProfile()
+        var features = FlowFeatures(Clip(id:"test",title:"Sample"))
+        features.topics = ["orbit":0.9,"engine":0.8]
+        features.topicOrder = ["orbit","engine"]
+        profile.rejections = ["~orbit":FlowRejection(count:1,lastRejectedAt:5_184_000_000)]
+        XCTAssertEqual(profile.rejectionPenalty(features,now:now),1)
+        profile.rejections?["orbit|engine"] = FlowRejection(count:4,lastRejectedAt:2_592_000_000)
+        XCTAssertEqual(profile.rejectionPenalty(features,now:now),0.2)
+        profile.rejections?["engine"] = FlowRejection(count:3,lastRejectedAt:5_184_000_000)
+        XCTAssertEqual(profile.rejectionPenalty(features,now:now),0.05)
+        XCTAssertEqual(FlowDiversity.overlap(["x","y"],["y","z"]),1.0/3.0,accuracy:1e-10)
+    }
+
+    @MainActor func testBoundedStartupSamplesAndPreviewQuality() {
+        var samples = StartupSamples()
+        for ms in 0...50 { samples.record(path:"cold",milliseconds:ms) }
+        XCTAssertEqual(samples.times["cold"]?.count,50)
+        XCTAssertEqual(samples.median("cold"),25)
+        XCTAssertNil(samples.median("preview"))
+        XCTAssertEqual(HomePreview.previewSize(pixels:1200,conserve:true).height,360)
+        XCTAssertEqual(HomePreview.previewSize(pixels:1200,conserve:false).height,720)
+        XCTAssertEqual(HomePreview.previewSize(pixels:700,conserve:false).height,540)
+        XCTAssertGreaterThanOrEqual(ResourcePolicy.shared.progressInterval(duration:1200,speed:1),0.25)
+    }
+
     func testFlowProfile() throws {
         let clip = Clip(id:"a",title:"Orbital rockets",channelID:"UC1")
         let other = Clip(id:"b",title:"Coffee roasting",channelID:"UC2")

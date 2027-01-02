@@ -92,7 +92,9 @@ enum FlowDiversity {
     }
     static func overlap(_ a:Set<String>,_ b:Set<String>) -> Double {
         if a.isEmpty || b.isEmpty { return 0 }
-        let common = a.intersection(b).count
+        let (small,large) = a.count <= b.count ? (a,b) : (b,a)
+        var common = 0
+        for token in small where large.contains(token) { common += 1 }
         return Double(common)/Double(a.count+b.count-common)
     }
     static func order(_ input:[FlowCandidate],extraSlots:Int = 0,dropUnrelated:Bool = false,corpus:FlowCorpus? = nil) -> [Clip] {

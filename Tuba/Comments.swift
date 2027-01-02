@@ -434,6 +434,18 @@ struct DiscussionFeedState: Sendable {
 }
 
 struct DiscussionPacing {
+    // Cluster sequential continuations near a media buffer refill when possible.
+    // With a full buffer, a deadline still allows progress between refills.
+    static func pages(elapsed:Double,delay:Double,refilled:Bool,expensive:Bool,
+                      short:Bool,reading:Bool,ahead:Double?) -> Int {
+        guard elapsed >= delay else { return 0 }
+        if reading { return 1 }
+        if short { return 0 }
+        let interval = max(expensive ? 20.0 : 6.0,delay * 2)
+        guard elapsed >= interval && (refilled || elapsed >= interval + (expensive ? 12 : 4)) else { return 0 }
+        return (ahead ?? 0) >= 8 && !expensive ? 3 : 2
+    }
+
     static func delay(ahead:Double?,remaining:Double,expensive:Bool,short:Bool,reading:Bool,
                       count:Int,timed:Int,requestTime:Double) -> Double? {
         if let ahead,ahead < min(remaining,short ? 1 : 3) { return nil }
@@ -631,7 +643,7 @@ final class DiscussionBuffer {
         snapshot = result
     }
 
-    private func fetch(_ active:DiscussionEntry,clip:Clip,source:Page,account:YouTubeAccount,player:Playback) async throws {
+    private func fetch(_ active:DiscussionEntry,clip:Clip,source:Page,account:YouTubeAccount,player:Playback,updateWindow:Bool = true) async throws {
         try Task.checkCancellation()
         guard active === entry else { throw CancellationError() }
         if let pending { return try await pending.value }
@@ -664,7 +676,7 @@ final class DiscussionBuffer {
             guard active === entry else { throw CancellationError() }
             RecentDiscussions.trim(activeBytes:active.size.bytes,slots:9)
             position = Self.anchor(player.elapsed)
-            try await refresh(active)
+            if updateWindow { try await refresh(active) }
         }
         pending = task
         defer { if pending == task { pending = nil } }
@@ -710,10 +722,14 @@ final class DiscussionBuffer {
             let active = try activate(clip,account:account,player:player)
             if active.ready { try await refresh(active) }
             if clip.short && !active.ready {
-                repeat {
-                    try await Task.sleep(for:.seconds(4))
+                let settled = RecentDiscussions.now + 4
+                for await _ in player.discussionTicks() {
                     guard active === entry,player.current?.id == clip.id,!player.isLive else { return }
-                } while !policy.allowSpeculativeMedia || !player.playing || player.buffering
+                    if active.ready || (RecentDiscussions.now >= settled && policy.allowSpeculativeMedia &&
+                       player.playing && !player.buffering && UIApplication.shared.applicationState == .active) { break }
+                }
+                try Task.checkCancellation()
+                guard active === entry,player.current?.id == clip.id else { return }
             }
             if !active.ready {
                 try await player.waitForStartup(clip.id)
@@ -723,28 +739,45 @@ final class DiscussionBuffer {
                 guard active === entry,player.current?.id == clip.id,!player.isLive else { return }
                 if !active.ready { try await fetch(active,clip:clip,source:source,account:account,player:player) }
             }
+            guard active.next != nil,active.canPrefetch,!Task.isCancelled else { return }
             var last = RecentDiscussions.now
-            while active.next != nil && active.canPrefetch {
-                try await Task.sleep(for:.seconds(1))
-                guard active === entry,active.matches(clip.id,account,player.library.privateMode),
-                      player.current?.id == clip.id,!player.isLive else { return }
+            for await _ in player.discussionTicks() {
+                guard !Task.isCancelled,active === entry,active.matches(clip.id,account,player.library.privateMode),
+                      player.current?.id == clip.id,!player.isLive,active.next != nil,active.canPrefetch else { return }
                 let now = RecentDiscussions.now
+                let reading = now < readingUntil
+                if clip.short && !reading { continue }
                 guard now >= Self.cooldown,player.playing,!player.buffering,!player.loading,
                       policy.allowSpeculativeMedia,UIApplication.shared.applicationState == .active else { continue }
                 let time = player.elapsed
                 let range = player.buffered.first { $0.contains(time) }
                 if range == nil && !player.buffered.isEmpty { continue }
-                let ahead = range.map { ($0.upperBound - time) / max(0.1,Double(player.speed)) }
-                let remaining = player.duration > 0 ? (player.duration - time) / max(0.1,Double(player.speed)) : .infinity
+                let rate = max(0.1,Double(player.speed))
+                let ahead = range.map { ($0.upperBound - time) / rate }
+                let remaining = player.duration > 0 ? (player.duration - time) / rate : .infinity
                 guard let delay = DiscussionPacing.delay(ahead:ahead,remaining:remaining,
-                    expensive:policy.isExpensiveNetwork,short:clip.short,reading:now < readingUntil,
-                    count:active.count,timed:active.size.timed,requestTime:active.lastRequest),
-                    now - last >= delay,active.next != nil,active.canPrefetch else { continue }
-                try await fetch(active,clip:clip,source:Page(),account:account,player:player)
+                    expensive:policy.isExpensiveNetwork,short:clip.short,reading:reading,
+                    count:active.count,timed:active.size.timed,requestTime:active.lastRequest) else { continue }
+                let pages = DiscussionPacing.pages(elapsed:now-last,delay:delay,refilled:player.hasRecentBufferGrowth,
+                    expensive:policy.isExpensiveNetwork,short:clip.short,reading:reading,ahead:ahead)
+                guard pages > 0 else { continue }
+                for index in 0..<pages {
+                    guard active === entry,active.next != nil,active.canPrefetch,player.playing,!player.buffering,
+                          player.current?.id == clip.id,policy.allowSpeculativeMedia,
+                          UIApplication.shared.applicationState == .active else { break }
+                    if index > 0 && (active.lastRequest > 1.5 || RecentDiscussions.now < readingUntil) { break }
+                    try await fetch(active,clip:clip,source:Page(),account:account,player:player,updateWindow:false)
+                }
+                try await refresh(active)
                 last = RecentDiscussions.now
+                if active.next == nil || !active.canPrefetch { return }
             }
         } catch {
-            // The panel can retry the last successful continuation.
+            // Publish completed pages even if a later request in the batch failed.
+            if !Task.isCancelled,let active = entry,active.ready,player.current?.id == clip.id,
+               active.matches(clip.id,account,player.library.privateMode) {
+                try? await refresh(active)
+            }
         }
     }
 }

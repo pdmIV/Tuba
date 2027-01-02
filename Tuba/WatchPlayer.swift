@@ -266,6 +266,7 @@ private struct ChapterTrackMask:Shape {
 }
 
 private struct TimelineControl: View {
+    @Environment(\.scenePhase) private var phase
     @Environment(Playback.self) private var p
     @AppStorage("progressRGB") private var color = Palette.red
     @Binding var seeking: Bool
@@ -293,8 +294,8 @@ private struct TimelineControl: View {
                 HStack(spacing:10) {
                     Text(WatchTime.label(duration)).hidden()
                         .overlay(alignment:.leading) { Text(WatchTime.label(labelTime)) }
-                    TimelineView(.animation(minimumInterval:ResourcePolicy.shared.progressInterval,
-                                            paused:!p.playing || p.buffering || p.seekTarget != nil || seeking)) { _ in
+                    TimelineView(.animation(minimumInterval:ResourcePolicy.shared.progressInterval(duration:duration,speed:p.speed),
+                                            paused:phase != .active || !p.playing || p.buffering || p.seekTarget != nil || seeking)) { _ in
                         let current = liveTime(fallback:labelTime)
                         track(time:min(max(0,current),duration),duration:duration,chapters:chapters)
                     }
@@ -498,11 +499,9 @@ private final class ScrubFrames {
         guard !Task.isCancelled,cachedAsset === asset,!policy.isExpensiveNetwork else { return }
         if let detail,detail != overview?.0 {
             let page = detail.index(at:position,duration:duration)/detail.capacity
-            for number in page..<min(detail.pages,page+3) {
-                guard !Task.isCancelled,target == nil,policy.allowSpeculativeMedia else { return }
-                if pages[number] != nil { continue }
-                guard let frame = await Self.fetch(detail,number),!Task.isCancelled,cachedAsset === asset else { break }
-                rememberPage(frame,number)
+            if page < detail.pages,pages[page] == nil,target == nil,policy.allowSpeculativeMedia,
+               let frame = await Self.fetch(detail,page),!Task.isCancelled,cachedAsset === asset {
+                rememberPage(frame,page)
                 refreshTile()
             }
         }
@@ -510,15 +509,14 @@ private final class ScrubFrames {
         guard overview == nil,pages.isEmpty,!Task.isCancelled,target == nil,
               let url = progressive ?? (asset as? AVURLAsset)?.url,
               url.isFileURL || progressive != nil || url.pathExtension.lowercased() == "mp4" else { return }
+        guard position < duration,cachedAsset === asset,policy.allowSpeculativeMedia else { return }
+        let bucket = Int(position*2)
+        guard cache[bucket] == nil else { return }
         let generator = makeGenerator(AVURLAsset(url:url))
         warmGenerator = generator
-        for seconds in [position,position+10,max(0,position-10)] where seconds < duration {
-            guard !Task.isCancelled,target == nil,cachedAsset === asset else { return }
-            let bucket = Int(seconds*2)
-            if cache[bucket] != nil { continue }
-            if let frame = try? await generator.image(at:CMTime(seconds:seconds,preferredTimescale:600)).image,
-               !Task.isCancelled,cachedAsset === asset { store(frame,for:bucket) }
-        }
+        defer { if warmGenerator === generator { warmGenerator = nil } }
+        if let frame = try? await generator.image(at:CMTime(seconds:position,preferredTimescale:600)).image,
+           !Task.isCancelled,cachedAsset === asset { store(frame,for:bucket) }
     }
     private func rememberPage(_ frame:CGImage,_ page:Int) {
         pages[page] = frame

@@ -271,16 +271,26 @@ private struct PreviewSelection:ViewModifier {
     let visibility:PreviewVisibility
     let preview:HomePreview
     let enabled:Bool
+    @State private var permitted = ResourcePolicy.shared.allowSpeculativeMedia
     @Environment(\.scenePhase) private var phase
     @Environment(Playback.self) private var playback
 
     func body(content:Content) -> some View {
         let active = enabled && visibility.idle && phase == .active && playback.current == nil &&
-            !TubaApp.testing && ResourcePolicy.shared.allowSpeculativeMedia
+            !TubaApp.testing && permitted
         let target = active ? rows.first {
             visibility.ids.contains($0.id) && !$0.short && $0.live != true && Clip.valid($0.id)
         } : nil
         content.onChange(of:target,initial:true) { _,clip in preview.show(clip) }
+            .onReceive(NotificationCenter.default.publisher(for:ResourcePolicy.networkChanged)) { _ in updatePolicy() }
+            .onReceive(NotificationCenter.default.publisher(for:ProcessInfo.thermalStateDidChangeNotification)) { _ in updatePolicy() }
+            .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in updatePolicy() }
+            .onAppear { updatePolicy() }
+    }
+
+    private func updatePolicy() {
+        permitted = ResourcePolicy.shared.allowSpeculativeMedia
+        preview.policyChanged()
     }
 }
 

@@ -190,6 +190,21 @@ final class Playback {
     private(set) var seekTarget:Double?
     private(set) var seekFailed = false
     private(set) var buffered:[ClosedRange<Double>] = []
+    @ObservationIgnored private var discussionPulse:AsyncStream<Void>.Continuation?
+    @ObservationIgnored private var lastBufferGrowth:TimeInterval?
+    var hasRecentBufferGrowth:Bool {
+        guard let lastBufferGrowth else { return false }
+        return ProcessInfo.processInfo.systemUptime - lastBufferGrowth <= 2
+    }
+
+    // Piggyback on the playback clock. A paused player never needs a
+    // separate timer to check whether it should fetch more comments.
+    func discussionTicks() -> AsyncStream<Void> {
+        discussionPulse?.finish()
+        let (ticks,pulse) = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
+        discussionPulse = pulse
+        return ticks
+    }
     var buffering:Bool { !loading && error == nil && (seekTarget != nil || (wantsPlayback && waitingForData)) }
     var error: String?
     var elapsed = 0.0
@@ -270,6 +285,7 @@ final class Playback {
     @ObservationIgnored private var startupWaiters:[UUID:AsyncStream<Void>.Continuation] = [:]
     @ObservationIgnored private var startupTime:TimeInterval?
     @ObservationIgnored private var startupPath = "cold"
+    var startupSamples = StartupSamples()
     private static let startupLog = Logger(subsystem:"io.github.pdmiv.Tuba",category:"Startup")
     private(set) var startupComplete = false
 
@@ -277,6 +293,9 @@ final class Playback {
         guard let startupTime else { return }
         let ms = Int((ProcessInfo.processInfo.systemUptime - startupTime) * 1000)
         let path = startupPath
+        if stage == "frame-ready",!library.privateMode {
+            startupSamples.record(path:path,milliseconds:ms)
+        }
         Self.startupLog.info("Playback \(path,privacy:.public) \(stage,privacy:.public) \(ms) ms")
     }
     @ObservationIgnored private var itemStatus: NSKeyValueObservation?
@@ -836,6 +855,7 @@ final class Playback {
         seekFailed = false
         waitingForData = false
         buffered = []
+        lastBufferGrowth = nil
         scrubSource?.cancel()
         scrubSource = nil
         sizeStatus?.invalidate()
@@ -917,6 +937,8 @@ final class Playback {
         player.replaceCurrentItem(with: nil)
         previewSheets = []; previewVideo = nil
         discussion.reset()
+        discussionPulse?.finish()
+        discussionPulse = nil
         current = nil; expanded = false; loading = false; playing = false
         setSleep(0)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -1074,7 +1096,12 @@ final class Playback {
                     guard start.isFinite,end.isFinite,end > start else { return nil }
                     return start...end
                 }
-                if self.buffered != ranges { self.buffered = ranges }
+                if self.buffered != ranges {
+                    if let end = ranges.last?.upperBound,end > (self.buffered.last?.upperBound ?? 0) {
+                        self.lastBufferGrowth = ProcessInfo.processInfo.systemUptime
+                    }
+                    self.buffered = ranges
+                }
             }
         }
     }
@@ -1140,7 +1167,10 @@ final class Playback {
                         }
                     }
                     self.elapsed = max(0,t)
-                    if self.playing { self.sampleWatchProgress() }
+                    if self.playing {
+                        self.sampleWatchProgress()
+                        if self.expanded || self.inShorts { self.discussionPulse?.yield(()) }
+                    }
                 }
                 self.updateTimeline(item)
                 self.checkSponsors()

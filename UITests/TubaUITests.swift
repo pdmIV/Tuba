@@ -490,6 +490,21 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching:.any)["music-rhythm-0"].firstMatch.waitForExistence(timeout:8))
     }
 
+    @MainActor func testPerformanceSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture"]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout:15))
+        settings.tap()
+        let performance = app.buttons["settings-performance"].firstMatch
+        for _ in 0..<6 where !performance.exists || !performance.isHittable { app.swipeUp() }
+        XCTAssertTrue(performance.isHittable)
+        performance.tap()
+        XCTAssertTrue(app.navigationBars["Performance"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["Play a video to see startup times."].firstMatch.exists)
+    }
+
     @MainActor func testSettings() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture", "-history"]
@@ -515,7 +530,9 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(shelf.waitForExistence(timeout:6))
         settings.tap()
         XCTAssertTrue(toggle.waitForExistence(timeout:6))
-        app.buttons["Colors"].firstMatch.tap()
+        let colorButton = app.buttons["Colors"].firstMatch
+        for _ in 0..<3 where !colorButton.exists || !colorButton.isHittable { app.swipeUp() }
+        colorButton.tap()
         let colors = app.navigationBars["Colors"]
         XCTAssertTrue(colors.waitForExistence(timeout:5))
         let reset = app.buttons["reset-all-colors"].firstMatch
@@ -527,6 +544,7 @@ final class TubaUITests: XCTestCase {
                       "Reset all colors should be reachable in the Colors form")
         colors.buttons.firstMatch.tap()
         let account = app.buttons["youtube-account"].firstMatch
+        for _ in 0..<3 where !account.exists || !account.isHittable { app.swipeDown() }
         XCTAssertTrue(account.waitForExistence(timeout:6))
         account.tap()
         XCTAssertTrue(app.textFields["oauth-client"].firstMatch.waitForExistence(timeout:5))

@@ -78,6 +78,21 @@ final class CommentsTests: XCTestCase {
         }
     }
 
+    func testBackgroundBatchesFavorRefillsAndRespectReading() {
+        func pages(_ elapsed:Double,refill:Bool = false,cellular:Bool = false,short:Bool = false,reading:Bool = false) -> Int {
+            DiscussionPacing.pages(elapsed:elapsed,delay:2,refilled:refill,expensive:cellular,
+                                   short:short,reading:reading,ahead:10)
+        }
+        XCTAssertEqual(pages(1,refill:true),0)
+        XCTAssertEqual(pages(6),0)
+        XCTAssertEqual(pages(6,refill:true),3)
+        XCTAssertEqual(pages(10),3)
+        XCTAssertEqual(pages(10,refill:true,cellular:true),0)
+        XCTAssertEqual(pages(20,refill:true,cellular:true),2)
+        XCTAssertEqual(pages(90,short:true),0)
+        XCTAssertEqual(pages(2,short:true,reading:true),1)
+    }
+
     func testAdaptivePrefetchPrioritizesPlayback() {
         func delay(_ ahead:Double,reading:Bool = false,cellular:Bool = false,timed:Int = 50) -> Double {
             DiscussionPacing.delay(ahead:ahead,remaining:120,expensive:cellular,short:false,

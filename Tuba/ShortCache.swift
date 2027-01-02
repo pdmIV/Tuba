@@ -202,6 +202,8 @@ final class ShortCache {
     private var ahead:[Clip] = []
     private var behind:[Clip] = []
     private var direction = 1
+    private var lastMove:TimeInterval?
+    private var rapid = false
     private var suspended = false
     private var pressured = false
     private var pressureTask:Task<Void,Never>?
@@ -223,6 +225,9 @@ final class ShortCache {
         let keep = Set(nearby.map(\.id))
         let changed = activeID != clips[index].id
         if changed {
+            let now = ProcessInfo.processInfo.systemUptime
+            rapid = lastMove.map { now - $0 < 0.75 } ?? false
+            lastMove = now
             direction = clips.indices.contains(index+1) && clips[index+1].id == activeID ? -1 : 1
         }
         activeID = clips[index].id
@@ -271,13 +276,14 @@ final class ShortCache {
         guard depth > 0,work == nil else { return }
         let ordered = adjacent.isEmpty ? Array(neighbors.prefix(1)) : adjacent
         guard let next = ordered.first else { return }
-        let other = neighbors.first { $0.id != next.id }
-        let targets:[Clip] = [next] + (other.map { [$0] } ?? [])
+        // The previous player is parked by Playback. Never spin up another
+        // decoder in the opposite direction just to fill an empty slot.
+        let settling = rapid
         let missing = ordered.prefix(depth).contains { entries[$0.id] == nil }
-        guard missing || (depth == 2 && targets.contains(where:{ pool.standby[$0.id] == nil })) else { return }
+        guard missing || (depth == 2 && pool.standby[next.id] == nil) else { return }
         work = Task(priority:.utility) { [weak self] in
             // Don't start decoders for every reel passed during a fast fling.
-            do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
+            do { try await Task.sleep(for:.milliseconds(settling ? 320 : 100)) } catch { return }
             guard let self,!Task.isCancelled else { return }
             defer { if !Task.isCancelled { self.work = nil } }
             guard self.depth > 0 else { return }
@@ -285,16 +291,13 @@ final class ShortCache {
             guard self.depth == 2 else { return }
             // Resolve one further URL only after the user settles on this Short.
             let lookahead = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for:.milliseconds(450)) } catch { return }
+                do { try await Task.sleep(for:.milliseconds(settling ? 1800 : 950)) } catch { return }
                 guard let self,!Task.isCancelled,self.depth == 2,
                       self.adjacent.first?.id == next.id else { return }
                 if let later = ordered.dropFirst().first { _ = self.resolve(later) }
             }
             await withTaskCancellationHandler {
                 await self.prepare(next,entry:entry)
-                if let other,!Task.isCancelled,self.depth == 2 {
-                    await self.prepare(other,entry:self.resolve(other))
-                }
                 await lookahead.value
             } onCancel: { lookahead.cancel() }
         }
@@ -357,6 +360,8 @@ final class ShortCache {
         pressureTask?.cancel()
         pressured = false
         activeID = nil
+        lastMove = nil
+        rapid = false
         ahead = []
         behind = []
         neighbors = []

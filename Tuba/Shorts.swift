@@ -648,14 +648,15 @@ private struct ShortReelPreview: View {
 }
 
 private struct ShortProgress:View {
+    @Environment(\.scenePhase) private var phase
     @Environment(Playback.self) private var p
     @AppStorage("progressRGB") private var progressRGB = Palette.red
     var body:some View {
         let duration = max(0,p.duration)
         // The existing playback clock re-evaluates the resource policy once a second.
         let elapsed = p.elapsed
-        TimelineView(.animation(minimumInterval:ResourcePolicy.shared.progressInterval,
-                                paused:!p.playing || p.buffering || p.seekTarget != nil || duration <= 0)) { _ in
+        TimelineView(.animation(minimumInterval:ResourcePolicy.shared.progressInterval(duration:duration,speed:p.speed),
+                                paused:phase != .active || !p.playing || p.buffering || p.seekTarget != nil || duration <= 0)) { _ in
             let current:Double = {
                 guard duration > 0 else { return 0 }
                 if let target = p.seekTarget { return min(duration,max(0,target)) }
