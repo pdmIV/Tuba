@@ -201,6 +201,18 @@ jobs:
           KEEP: "3"
         run: |
           set -euo pipefail
+          retry_release_asset_operation() {
+            local attempt=1
+            until "$@"; do
+              if [[ "$attempt" -ge 3 ]]; then
+                echo "GitHub release asset operation failed after ${attempt} attempts: $*" >&2
+                return 1
+              fi
+              sleep "$((attempt * 2))"
+              attempt=$((attempt + 1))
+            done
+          }
+
           shopt -s nullglob
           ipas=(dist-artifact/*.ipa)
           if [[ "${#ipas[@]}" -ne 1 ]]; then
@@ -267,18 +279,18 @@ jobs:
               --notes-file release-notes.txt
           else
             # Upload IPA before apps.json so clients never see a dangling downloadURL.
-            gh release upload "$TAG" "$ipa" --repo "$GITHUB_REPOSITORY" --clobber
+            retry_release_asset_operation gh release upload "$TAG" "$ipa" --repo "$GITHUB_REPOSITORY" --clobber
             if [[ "$latest_asset" == "$ipa_name" ]]; then
-              gh release upload "$TAG" "$sha_file" --repo "$GITHUB_REPOSITORY" --clobber
+              retry_release_asset_operation gh release upload "$TAG" "$sha_file" --repo "$GITHUB_REPOSITORY" --clobber
             fi
-            gh release upload "$TAG" apps.json --repo "$GITHUB_REPOSITORY" --clobber
+            retry_release_asset_operation gh release upload "$TAG" apps.json --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Tuba Nightly" --notes-file release-notes.txt
 
             if [[ -s keep-assets.txt ]]; then
               gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > release-assets.txt
               while IFS= read -r asset; do
                 if [[ "$asset" == *.ipa ]] && ! grep -Fxq -- "$asset" keep-assets.txt; then
-                  gh release delete-asset "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --yes
+                  retry_release_asset_operation gh release delete-asset "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --yes
                   echo "Pruned old asset: $asset"
                 fi
               done < release-assets.txt
