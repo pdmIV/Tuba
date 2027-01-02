@@ -326,7 +326,7 @@ struct RootView: View {
             Tab("Home", systemImage: "house.fill", value: 0) {
                 NavigationStack(path:$homePath) {
                     Browsing(feed:.home,homeReturn:homeReturn,headerVisibility:{ visible in
-                        if visible != showHeader { withAnimation(.easeOut(duration:0.18)) { showHeader = visible } }
+                        if visible != showHeader { showHeader = visible }
                     },allowPreviews:tab == 0 && !search && !notifications && !settings && homePath.isEmpty && p.shortSession == nil)
                         .toolbar(.hidden,for:.navigationBar)
                         .navigationDestination(isPresented:$search) { SearchView() }
@@ -338,25 +338,27 @@ struct RootView: View {
                         }
                         // Overlay keeps the scroll view's safe area fixed as the header hides.
                         .overlay(alignment:.top) {
-                            if showHeader {
-                                HStack(spacing:10) {
-                                    Spacer()
-                                    Button { TubaHaptic.buttons.play(); notifications = true } label: {
-                                        ZStack(alignment:.topTrailing) {
-                                            homeIcon("Notifications",symbol:"bell")
-                                            if library.notifications.unreadCount > 0 {
-                                                Circle().fill(.red).frame(width:8,height:8).offset(x:-9,y:9)
-                                                    .accessibilityHidden(true)
-                                            }
+                            HStack(spacing:10) {
+                                Spacer()
+                                Button { TubaHaptic.buttons.play(); notifications = true } label: {
+                                    ZStack(alignment:.topTrailing) {
+                                        homeIcon("Notifications",symbol:"bell")
+                                        if library.notifications.unreadCount > 0 {
+                                            Circle().fill(.red).frame(width:8,height:8).offset(x:-9,y:9)
+                                                .accessibilityHidden(true)
                                         }
                                     }
-                                    .accessibilityIdentifier("home-notifications")
-                                    Button { TubaHaptic.buttons.play(); search = true } label: { homeIcon("Search",symbol:"magnifyingglass") }
-                                    Button { TubaHaptic.buttons.play(); settings = true } label: { homeIcon("Settings",symbol:"gearshape") }
-                                }.buttonStyle(.plain)
-                                .frame(height:56).padding(.horizontal)
-                                .transition(.move(edge:.top).combined(with:.opacity))
-                            }
+                                }
+                                .accessibilityIdentifier("home-notifications")
+                                Button { TubaHaptic.buttons.play(); search = true } label: { homeIcon("Search",symbol:"magnifyingglass") }
+                                Button { TubaHaptic.buttons.play(); settings = true } label: { homeIcon("Settings",symbol:"gearshape") }
+                            }.buttonStyle(.plain)
+                            .frame(height:56).padding(.horizontal)
+                            .offset(y:showHeader ? 0 : -56)
+                            .opacity(showHeader ? 1 : 0)
+                            .allowsHitTesting(showHeader)
+                            .accessibilityHidden(!showHeader)
+                            .animation(.easeOut(duration:0.18),value:showHeader)
                         }
                 }.modifier(MiniPlayerLayout(corner:$corner,selected:tab == 0))
             }

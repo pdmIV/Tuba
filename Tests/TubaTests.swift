@@ -501,6 +501,31 @@ final class TubaTests: XCTestCase {
         XCTAssertNil(scroll.update(0))
     }
 
+    func testFeedIgnoresBarInsetsAndBounce() {
+        let scroll = HomeScroll()
+        scroll.setInteracting(true,at:0)
+        XCTAssertEqual(scroll.movement(to:60,layoutChanged:false,atEnd:false),false)
+        XCTAssertNil(scroll.movement(to:30,layoutChanged:true,atEnd:false))
+        XCTAssertNil(scroll.movement(to:200,layoutChanged:false,atEnd:true))
+        scroll.setInteracting(false,at:200)
+        XCTAssertNil(scroll.movement(to:130,layoutChanged:false,atEnd:false))
+        scroll.setInteracting(true,at:130)
+        XCTAssertEqual(scroll.movement(to:110,layoutChanged:false,atEnd:false),true)
+        XCTAssertNil(scroll.movement(to:180,layoutChanged:true,atEnd:false))
+        XCTAssertNil(scroll.movement(to:189,layoutChanged:false,atEnd:false))
+    }
+
+    func testShortsDragAndFlick() {
+        XCTAssertEqual(ReelSwipe.step(x:1,y:-56,projected:-60,height:900),1)
+        XCTAssertEqual(ReelSwipe.step(x:1,y:18,projected:115,height:900),-1)
+        XCTAssertEqual(ReelSwipe.step(x:1,y:18,projected:-115,height:900),0)
+        XCTAssertEqual(ReelSwipe.step(x:50,y:30,projected:150,height:900),0)
+        XCTAssertEqual(ReelSwipe.step(x:0,y:8,projected:150,height:900),0)
+        XCTAssertEqual(ReelSwipe.offset(-123,height:900,canMove:true),-123)
+        XCTAssertEqual(ReelSwipe.offset(950,height:900,canMove:true),900)
+        XCTAssertLessThan(abs(ReelSwipe.offset(-250,height:900,canMove:false)),100)
+    }
+
     func testPersonalization() {
         let a = FeedChannel(id:"UC_A",title:"A")
         let b = FeedChannel(id:"UC_B",title:"B")

@@ -236,11 +236,40 @@ struct FeedScrollFeedback:ViewModifier {
     }
 }
 
+private struct FeedOffset:Equatable {
+    let y:CGFloat
+    let viewport:CGFloat
+    let atEnd:Bool
+
+    init(_ geometry:ScrollGeometry) {
+        let insets = geometry.contentInsets
+        viewport = geometry.containerSize.height - insets.top - insets.bottom
+        let end = max(0,geometry.contentSize.height - viewport)
+        let raw = geometry.contentOffset.y + insets.top
+        y = max(0,min(raw,end))
+        atEnd = raw >= end
+    }
+}
+
 // Track direction without publishing every point of motion to the grid.
 final class HomeScroll {
     let ticks = ScrollTicks()
     private var anchor:CGFloat = 0
     private var visible = true
+    private var interacting = false
+    func setInteracting(_ active:Bool,at y:CGFloat) {
+        interacting = active
+        anchor = y
+    }
+
+    // Ignore safe-area changes caused by the bar itself, inertial bounce
+    // and LazyVStack corrections while the finger is off the screen.
+    func movement(to y:CGFloat,layoutChanged:Bool,atEnd:Bool) -> Bool? {
+        if y <= 8 && !layoutChanged { return update(y) }
+        guard interacting,!layoutChanged,!atEnd else { anchor = y; return nil }
+        return update(y)
+    }
+
     func update(_ y:CGFloat) -> Bool? {
         if y <= 8 {
             anchor = 0
@@ -529,19 +558,17 @@ struct Browsing: View {
             headerVisibility?(true)
             position.scrollTo(edge:.top)
         }
-        .onScrollGeometryChange(for:CGFloat.self) { geometry in
-            let y = geometry.contentOffset.y + geometry.contentInsets.top
-            let end = geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
-            return max(0,min(y,end))
-        } action: { _,y in
-            if scrollFeedback && scroll.ticks.shouldTick(at:y,now:ProcessInfo.processInfo.systemUptime) { TubaHaptic.scrolling.play() }
-            if let show = scroll.update(y) {
-                withAnimation(.easeOut(duration:0.18)) { showTabs = show }
+        .onScrollGeometryChange(for:FeedOffset.self) { FeedOffset($0) } action: { previous,current in
+            if scrollFeedback && scroll.ticks.shouldTick(at:current.y,now:ProcessInfo.processInfo.systemUptime) { TubaHaptic.scrolling.play() }
+            if let show = scroll.movement(to:current.y,layoutChanged:previous.viewport != current.viewport,
+                                          atEnd:current.atEnd) {
+                showTabs = show
                 if feed == .home { headerVisibility?(show) }
             }
         }
         .onScrollPhaseChange { old,new,context in
             visibility.idle = new == .idle
+            scroll.setInteracting(new == .interacting,at:FeedOffset(context.geometry).y)
             let offset = context.geometry.contentOffset.y + context.geometry.contentInsets.top
             scroll.ticks.setDragAnchor(new == .interacting && scrollFeedback ? max(0,offset) : nil)
             // Require a deliberate drag past the end, never momentum alone.

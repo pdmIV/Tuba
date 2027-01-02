@@ -75,6 +75,41 @@ private struct ShortLayerSurface:UIViewRepresentable {
     static func dismantleUIView(_ host:Host,coordinator:()) { host.detach() }
 }
 
+enum ReelSwipe {
+    static func step(x:CGFloat,y:CGFloat,projected:CGFloat,height:CGFloat) -> Int {
+        guard abs(y) > abs(x),abs(y) >= 10 else { return 0 }
+        let travel = min(56,max(32,height * 0.075))
+        let flick = projected * y > 0 && abs(projected) >= 100
+        guard abs(y) >= travel || flick else { return 0 }
+        return y < 0 ? 1 : -1
+    }
+
+    static func offset(_ y:CGFloat,height:CGFloat,canMove:Bool) -> CGFloat {
+        if canMove { return min(height,max(-height,y)) }
+        return y / (1 + abs(y) / 100)
+    }
+}
+
+// Only the offset modifiers observe finger movement. Video surfaces, metadata
+// and controls keep their identity throughout a drag.
+@Observable private final class ReelMotion {
+    var drag:CGFloat = 0
+}
+
+private struct ReelPosition:ViewModifier {
+    let motion:ReelMotion
+    let page:Int
+    let index:Int
+    let height:CGFloat
+    let reduced:Bool
+
+    func body(content:Content) -> some View {
+        content
+            .offset(y:CGFloat(page - index) * height + motion.drag)
+            .animation(reduced ? nil : .smooth(duration:0.22),value:index)
+    }
+}
+
 struct ShortsPlayer: View {
     let session: ShortSession
     let openGallery:() -> Void
@@ -89,12 +124,8 @@ struct ShortsPlayer: View {
     @State private var channelClip: Clip?
     @State private var started = false
     @State private var immersive = true
-    @State private var dragOffset: CGFloat = 0
-    @State private var transitionOffset: CGFloat = 0
-    @State private var transitionDirection = 0
-    @State private var transitionOutgoing: Clip?
-    @State private var transitionToken = UUID()
-    @State private var pageHeight: CGFloat = 0
+    @State private var motion = ReelMotion()
+    @GestureState private var dragging = false
     @State private var bottomChromeHeight: CGFloat = 76
     @Environment(Playback.self) private var p
     @Environment(Library.self) private var library
@@ -123,37 +154,15 @@ struct ShortsPlayer: View {
     private static let commentsSheetDetent: PresentationDetent = .fraction(commentsSheetFraction)
 
     private var commentsOpen: Bool { discussion != nil }
-    private var totalOffset: CGFloat { commentsOpen ? 0 : (dragOffset + transitionOffset) }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if clips.indices.contains(index) {
-                let clip = clips[index]
                 GeometryReader { geometry in
                     let width = geometry.size.width
                     let height = max(1, geometry.size.height)
-                    let offset = totalOffset
-                    ZStack {
-                        // Stage adjacent frames offscreen before the finger moves.
-                        // Their AVPlayerLayers follow the swipe into the active reel.
-                        if !commentsOpen {
-                            if let outgoing = transitionOutgoing, transitionDirection != 0 {
-                                ShortReelPreview(clip: outgoing, fill: immersive, bottomPadding: bottomChromeHeight)
-                                    .frame(width: width, height: height)
-                                    .clipped()
-                                    .offset(y: offset - CGFloat(transitionDirection) * height)
-                            } else {
-                                neighborPreview(1,width:width,height:height,offset:offset)
-                                neighborPreview(-1,width:width,height:height,offset:offset)
-                            }
-                        }
-                        activeReel(clip: clip, width: width, height: height)
-                            .offset(y: offset)
-                    }
-                    .frame(width: width, height: height)
-                    .clipped()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
+                    reelStack(width:width,height:height)
                 }
                 .overlay(alignment: .bottom) {
                     VStack(spacing: 4) {
@@ -222,13 +231,7 @@ struct ShortsPlayer: View {
         }
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88), value: commentsOpen)
         .onChange(of: commentsOpen) { _, open in
-            if open {
-                transitionToken = UUID()
-                transitionOutgoing = nil
-                transitionDirection = 0
-                transitionOffset = 0
-                dragOffset = 0
-            }
+            if open { motion.drag = 0 }
         }
         .foregroundStyle(.white).preferredColorScheme(.dark).statusBarHidden(immersive)
         .onAppear {
@@ -314,17 +317,33 @@ struct ShortsPlayer: View {
         .sheet(item:$webClip) { clip in WebSheet(clip:clip,seconds:0) }
     }
 
-    @ViewBuilder
-    private func neighborPreview(_ delta:Int,width:CGFloat,height:CGFloat,offset:CGFloat) -> some View {
-        if clips.indices.contains(index+delta) {
-            let neighbor = clips[index+delta]
-            let slot = p.shortsCache.pool.standby[neighbor.id]
-            if slot != nil || dragOffset * CGFloat(delta) < -0.5 {
-                ShortReelPreview(clip:neighbor,fill:immersive,bottomPadding:bottomChromeHeight,slot:slot)
-                    .frame(width:width,height:height)
-                    .clipped().accessibilityHidden(true).allowsHitTesting(false)
-                    .offset(y:CGFloat(delta)*height + offset)
+    private func reelStack(width:CGFloat,height:CGFloat) -> some View {
+        ZStack {
+            // Retain the incoming and outgoing page positions across
+            // promotion, so the animation starts at the finger's release.
+            ForEach(max(0,index-1)..<min(clips.count,index+2),id:\.self) { page in
+                let clip = clips[page]
+                ZStack {
+                    if page == index {
+                        activeReel(clip:clip,width:width,height:height).transition(.identity)
+                    } else if !commentsOpen {
+                        ShortReelPreview(clip:clip,fill:immersive,bottomPadding:bottomChromeHeight,
+                                         slot:p.shortsCache.pool.standby[clip.id]).transition(.identity)
+                    }
+                }
+                .frame(width:width,height:height)
+                .clipped()
+                .allowsHitTesting(page == index)
+                .accessibilityHidden(page != index)
+                .modifier(ReelPosition(motion:motion,page:page,index:index,height:height,reduced:reduceMotion))
             }
+        }
+        .frame(width:width,height:height)
+        .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(reelDragGesture(height:height))
+        .onChange(of:dragging) { _,active in
+            if !active && motion.drag != 0 { snapBack() }
         }
     }
 
@@ -441,52 +460,28 @@ struct ShortsPlayer: View {
         }
         .frame(width: width, height: height)
         .clipped()
-        .simultaneousGesture(reelDragGesture(height: height))
     }
 
     private func reelDragGesture(height: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance:6,coordinateSpace:.global)
+            .updating($dragging) { _,state,_ in state = true }
             .onChanged { move in
                 guard !commentsOpen else { return }
-                guard abs(move.translation.height) > abs(move.translation.width) else { return }
                 let raw = move.translation.height
-                if abs(raw) > 20 { p.shortsCache.predict(raw < 0 ? 1 : -1) }
-                let canMove = raw < 0 ? index < clips.count - 1 : index > 0
-                let damped: CGFloat
-                if canMove {
-                    damped = min(height, max(-height, raw))
-                } else {
-                    let sign: CGFloat = raw < 0 ? -1 : 1
-                    damped = sign * (1 - 1 / (abs(raw) / 140 + 1)) * 90
-                }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    if transitionDirection != 0 || transitionOutgoing != nil {
-                        transitionToken = UUID()
-                        transitionOutgoing = nil
-                        transitionDirection = 0
-                        transitionOffset = 0
-                    }
-                    dragOffset = damped
-                }
+                guard motion.drag != 0 || abs(raw) > abs(move.translation.width) else { return }
+                let delta = raw < 0 ? 1 : -1
+                let available = clips.indices.contains(index + delta)
+                if available && abs(raw) > 14 { p.shortsCache.predict(delta) }
+                motion.drag = ReelSwipe.offset(raw,height:height,canMove:available)
             }
             .onEnded { move in
                 guard !commentsOpen else { return }
-                let raw = move.translation.height
-                let predicted = move.predictedEndTranslation.height
-                let releasedOffset = dragOffset
-                let threshold = min(96, height * 0.14)
-                guard abs(raw) > abs(move.translation.width),
-                      abs(raw) > threshold || abs(predicted) > 160,
-                      raw != 0 else {
-                    snapBack()
-                    return
-                }
-                let delta = raw < 0 ? 1 : -1
+                let delta = ReelSwipe.step(x:move.translation.width,y:move.translation.height,
+                                           projected:move.predictedEndTranslation.height,height:height)
+                guard delta != 0 else { snapBack(); return }
                 if clips.indices.contains(index + delta) {
                     TubaHaptic.swipes.play()
-                    advance(delta, fromDragOffset: releasedOffset, height: height)
+                    advance(delta)
                 } else {
                     snapBack()
                     if delta == 1 && index == clips.count - 1 && !fetching {
@@ -495,7 +490,7 @@ struct ShortsPlayer: View {
                             await loadMore()
                             if index + 1 == next && clips.indices.contains(next) {
                                 TubaHaptic.swipes.play()
-                                advance(1, height: height)
+                                advance(1)
                             }
                         }
                     }
@@ -504,14 +499,8 @@ struct ShortsPlayer: View {
     }
 
     private func snapBack() {
-        guard dragOffset != 0 else { return }
-        if reduceMotion {
-            dragOffset = 0
-        } else {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                dragOffset = 0
-            }
-        }
+        guard motion.drag != 0 else { return }
+        withAnimation(reduceMotion ? nil : .smooth(duration:0.18)) { motion.drag = 0 }
     }
 
     private func loadMore() async {
@@ -530,50 +519,19 @@ struct ShortsPlayer: View {
         }
     }
 
-    private func advance(_ delta:Int, fromDragOffset startOffset: CGFloat = 0, height: CGFloat? = nil) {
+    private func advance(_ delta:Int) {
         let next = index + delta
         guard clips.indices.contains(next) else {
             if next == clips.count && !fetching {
                 Task {
                     await loadMore()
-                    if index + 1 == next && clips.indices.contains(next) { advance(1, height: height) }
+                    if index + 1 == next && clips.indices.contains(next) { advance(1) }
                 }
             }
             return
         }
-        let span = max(1, height ?? pageHeight)
-        if reduceMotion || span <= 1 {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                transitionToken = UUID()
-                transitionOutgoing = nil
-                transitionDirection = 0
-                dragOffset = 0
-                transitionOffset = 0
-                index = next
-            }
-        } else {
-            let outgoing = clips[index]
-            let token = UUID()
-            transitionToken = token
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                transitionOutgoing = outgoing
-                transitionDirection = delta
-                dragOffset = 0
-                transitionOffset = CGFloat(delta) * span + startOffset
-                index = next
-            }
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.88), completionCriteria: .logicallyComplete) {
-                transitionOffset = 0
-            } completion: {
-                guard transitionToken == token else { return }
-                transitionOutgoing = nil
-                transitionDirection = 0
-            }
-        }
+        motion.drag = 0
+        index = next
         if !library.privateMode { library.flow.expose(clips[next].id) }
         p.shortsCache.move(clips,at:next)
         p.play(clips[next],at:0,show:false)
