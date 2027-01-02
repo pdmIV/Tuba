@@ -2,6 +2,33 @@ import XCTest
 @testable import Tuba
 
 final class CommentsTests: XCTestCase {
+    func testVideoTotalsAreIndependentOfThreadCount() throws {
+        let entry = Data(#"{"commentsEntryPointHeaderRenderer":{"commentCount":{"simpleText":"2.7K"}}}"#.utf8)
+        XCTAssertEqual(try FeedParser.parse(entry).commentCount,2700)
+        let continuation = Data(#"{"header":{"commentsHeaderRenderer":{"countText":{"runs":[{"text":"2,729"},{"text":" Comments"}]}}}}"#.utf8)
+        XCTAssertEqual(try FeedParser.parse(continuation).commentCount,2729)
+        let replies = Data(#"{"commentRenderer":{"commentId":"x","replyCount":45,"contentText":"Hi"}}"#.utf8)
+        XCTAssertNil(try FeedParser.parse(replies).commentCount)
+    }
+
+    func testPlaybackIndexAcrossPagesSeeksAndPosts() {
+        let top = DiscussionItem(id:"top",author:"A",text:"Hello")
+        var feed = DiscussionStart(discussion:DiscussionPage(rows:[top]),total:2700)
+        for page in 0..<25 {
+            let batch = (0..<100).map { DiscussionItem(id:"\(page)-\($0)",author:"B",text:"Untimed") }
+            feed.append(batch,next:"next")
+        }
+        feed.append([DiscussionItem(id:"later",author:"J",text:"1:00 and 40:00")],next:nil)
+        XCTAssertEqual(feed.featured(at:2401,duration:3000)?.id,"later")
+        XCTAssertEqual(feed.featured(at:40,duration:3000)?.id,"later")
+        XCTAssertEqual(feed.featured(at:39,duration:3000)?.id,"top")
+        feed.prepend(DiscussionItem(id:"post",author:"Me",text:"Now",playbackSeconds:100.5))
+        XCTAssertEqual(feed.featured(at:100,duration:3000)?.id,"post")
+        XCTAssertEqual(feed.featured(at:60,duration:3000)?.id,"later")
+        XCTAssertEqual(feed.total,2700)
+        XCTAssertEqual(feed.discussion.rows.count,2503)
+    }
+
     func testPlaybackPositionParsingAndEnrichment() throws {
         let data = Data(#"""
         {"contents":[

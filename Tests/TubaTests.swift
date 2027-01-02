@@ -670,6 +670,17 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(credit.used(meter),0.0002345,accuracy:0.000000001)
     }
 
+    func testMiniPlayerRespectsSafeBoundsAndClampsDrag() {
+        let bounds = CGRect(x:0,y:60,width:400,height:700)
+        let size = CGSize(width:192,height:108)
+        let corner = PlayerCorner()
+        XCTAssertEqual(corner.center(in:bounds,size:size),CGPoint(x:294,y:696))
+        XCTAssertEqual(corner.center(in:bounds,size:size,translation:CGSize(width:-800,height:-900)),
+                       CGPoint(x:106,y:124))
+        XCTAssertEqual(PlayerCorner(right:false,bottom:true).center(in:bounds,size:size),CGPoint(x:106,y:696))
+        XCTAssertEqual(PlayerCorner(right:true,bottom:false).center(in:bounds,size:size),CGPoint(x:294,y:124))
+    }
+
     @MainActor func testRotationRestoresMode() {
         let p = Playback(library:Library(ephemeral:true))
         p.current = Clip(id:"a",title:"Movie")
@@ -678,7 +689,8 @@ final class TubaTests: XCTestCase {
             p.expanded = expanded
             p.fullScreen = full
             p.rotate(toLandscape:true)
-            XCTAssertTrue(p.fullScreen && p.expanded)
+            XCTAssertEqual(p.fullScreen,expanded)
+            XCTAssertEqual(p.expanded,expanded)
             p.rotate(toLandscape:false)
             XCTAssertEqual(p.fullScreen,full)
             XCTAssertEqual(p.expanded,expanded)

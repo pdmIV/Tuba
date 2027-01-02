@@ -11,7 +11,7 @@ struct WatchView: View {
     @State private var details = false
     @State private var queue = false
     @State private var comments = false
-    @State private var discussion = DiscussionBuffer()
+    private var discussion:DiscussionBuffer { p.discussion }
     @State private var focusComment:String?
     @State private var playlists = false
     @State private var liveChat = LiveChatFeed()
@@ -109,7 +109,6 @@ struct WatchView: View {
                 .task(id:commentKey(clip)) {
                     await discussion.prefetch(clip:clip,player:p,account:account)
                 }
-                .onDisappear { discussion.reset() }
                 .phoneRotation(p)
                 .oledCanvas()
                 .background { if fullScreen { Color.black.ignoresSafeArea() } }
@@ -169,8 +168,8 @@ struct WatchView: View {
                             comments = true
                         }
                     }
-                } else if let discussion = discussion.value(for:clip.id,account:account) {
-                    FeaturedComment(discussion:discussion) { id in
+                } else if clip != .sample {
+                    FeaturedComment(videoID:clip.id,buffer:discussion) { id in
                         focusComment = id
                         comments = true
                     }
@@ -281,15 +280,21 @@ private struct FeaturedComment: View {
     @AppStorage("timestampRGB") private var timestampRGB = Palette.red
     @Environment(Playback.self) private var playback
     @State private var selectedID:String?
-    let discussion:DiscussionStart
+    @Environment(YouTubeAccount.self) private var account
+    let videoID:String
+    let buffer:DiscussionBuffer
     let open:(String) -> Void
 
     var body:some View {
-        if let row = discussion.featured(at:playback.elapsed,duration:playback.duration,keeping:selectedID) {
+        if let discussion = buffer.value(for:videoID,account:account),
+           let row = discussion.featured(at:playback.elapsed,duration:playback.duration,keeping:selectedID) {
             VStack(alignment:.leading,spacing:7) {
                 Button { TubaHaptic.buttons.play(); open(row.id) } label: {
                     HStack {
-                        Text("Top comment").font(.subheadline.bold())
+                        Text("Comments").font(.subheadline.bold())
+                        if let count = discussion.countLabel {
+                            Text(count).font(.subheadline).foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Image(systemName:"chevron.right").font(.caption)
                     }.contentShape(Rectangle())

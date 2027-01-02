@@ -60,6 +60,10 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Full screen"].firstMatch.waitForExistence(timeout:15))
         minimize.tap()
         XCTAssertTrue(pause.waitForExistence(timeout:10))
+        let floating = app.buttons["Expand player"].firstMatch
+        XCTAssertTrue(floating.waitForExistence(timeout:5))
+        floating.tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout:5))
         XCTAssertEqual(app.state, .runningForeground)
     }
 

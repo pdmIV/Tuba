@@ -296,6 +296,7 @@ struct Page: Sendable {
     var endpoint:String?
     var version = ""
     var visitor = ""
+    var commentCount:Int?
     var commentsToken: String?
     var newestCommentsToken:String?
     var liveChatToken:String?
@@ -789,6 +790,22 @@ enum FeedParser {
                     continue
                 }
                 guard let d = item as? ObjectMap else { continue }
+                // The watch teaser and first continuation can carry the video-wide
+                // count. Never infer it from reply badges or page sizes.
+                if result.commentCount == nil {
+                    let header = d["header"] as? ObjectMap
+                    if let entry = (d["commentsEntryPointHeaderRenderer"] ?? d["commentsEntryPointHeaderViewModel"]
+                        ?? d["commentsHeaderRenderer"] ?? header?["commentsHeaderRenderer"]) as? ObjectMap {
+                        for field in ["commentCount","commentsCount","countText","commentCountText"] {
+                            guard let raw = entry[field] else { continue }
+                            let label = text(raw).split(whereSeparator:{ $0.isWhitespace }).first.map(String.init)
+                            if let total = count(raw) ?? count(label),total >= 0 {
+                                result.commentCount = total
+                                break
+                            }
+                        }
+                    }
+                }
                 if let v = d["videoOwnerRenderer"] as? ObjectMap {
                     let ownerCreator = ChannelInfo.parse(v)
                     let ownerName = text(v["title"] ?? v["attributedTitle"])

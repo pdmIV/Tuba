@@ -130,7 +130,7 @@ final class Playback {
             }
             beforeRotation = nil
         } else if let clip = current, !clip.short, !inShorts, shortSession == nil,
-                  !picture.active, (expanded || playing) {
+                  !picture.active, expanded {
             beforeRotation = (expanded,fullScreen)
             expanded = true
             fullScreen = true
@@ -182,6 +182,7 @@ final class Playback {
             applyLanguagePreference()
         }
     }
+    let discussion = DiscussionBuffer()
     var related = Page()
     var loadingUpNext = false
     private(set) var previewVideo:URL?
@@ -346,6 +347,7 @@ final class Playback {
             artwork = nil
             if Clip.valid(clip.id) { loadDetails(clip,cached:cached?.page) }
         }
+        if current?.id != clip.id { discussion.reset() }
         current = clip
         error = nil
         format = ""
@@ -768,6 +770,7 @@ final class Playback {
         resetTimeline()
         player.replaceCurrentItem(with: nil)
         previewSheets = []; previewVideo = nil
+        discussion.reset()
         current = nil; expanded = false; loading = false; playing = false
         setSleep(0)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil

@@ -356,6 +356,7 @@ struct Browsing: View {
     @State private var visibility = PreviewVisibility()
     @State private var homeImpressions = Set<String>()
     @State private var scroll = HomeScroll()
+    @State private var showTabs = true
     @State private var position = ScrollPosition(idType:String.self)
     @State private var pullUp = false
     @State private var launched = false
@@ -503,26 +504,31 @@ struct Browsing: View {
         .onChange(of:library.privateMode) { _,_ in privateDismissals = ShelfDismissals(); undoShelf = nil }
         .contentMargins(.top,feed == .home ? 60 : 0,for:.scrollContent)
         .scrollPosition($position)
+        .toolbar(showTabs ? .visible : .hidden,for:.tabBar)
         .onChange(of:personalized) { _,_ in
             if feed == .home {
                 scroll = HomeScroll()
+                showTabs = true
                 headerVisibility?(true)
                 position.scrollTo(edge:.top)
             }
         }
         .onChange(of:homeReturn) { _,_ in
             scroll = HomeScroll()
+            showTabs = true
             headerVisibility?(true)
             position.scrollTo(edge:.top)
         }
         .onScrollGeometryChange(for:CGFloat.self) { geometry in
-            guard feed == .home || scrollFeedback else { return 0 }
             let y = geometry.contentOffset.y + geometry.contentInsets.top
             let end = geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
             return max(0,min(y,end))
         } action: { _,y in
             if scrollFeedback && scroll.ticks.shouldTick(at:y,now:ProcessInfo.processInfo.systemUptime) { TubaHaptic.scrolling.play() }
-            if feed == .home,let show = scroll.update(y) { headerVisibility?(show) }
+            if let show = scroll.update(y) {
+                withAnimation(.easeOut(duration:0.18)) { showTabs = show }
+                if feed == .home { headerVisibility?(show) }
+            }
         }
         .onScrollPhaseChange { old,new,context in
             visibility.idle = new == .idle

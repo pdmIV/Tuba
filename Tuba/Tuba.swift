@@ -294,6 +294,7 @@ struct RootView: View {
     @AppStorage("theme") private var theme = "Dark"
     @AppStorage("backgroundRGB") private var backgroundRGB = Palette.unset
     @State private var tab = 0
+    @State private var corner = PlayerCorner()
     @State private var homePath = NavigationPath()
     @State private var showHeader = true
     @State private var homeReturn = 0
@@ -350,23 +351,22 @@ struct RootView: View {
                                 .transition(.move(edge:.top).combined(with:.opacity))
                             }
                         }
-                }.modifier(LegacyMiniPlayerInset())
+                }.overlay { FloatingPlayer(corner:$corner,selected:tab == 0) }
             }
             if !hideShorts {
                 Tab("Shorts", systemImage: "rectangle.portrait.on.rectangle.portrait.fill", value: 1) {
-                    NavigationStack { Browsing(feed:.shorts,autoPlayShorts:directShorts && tab == 1 && !skipDirectShorts).navigationTitle("Shorts") }.modifier(LegacyMiniPlayerInset())
+                    NavigationStack { Browsing(feed:.shorts,autoPlayShorts:directShorts && tab == 1 && !skipDirectShorts).navigationTitle("Shorts") }.overlay { FloatingPlayer(corner:$corner,selected:tab == 1) }
                 }
             }
             Tab("Music", systemImage: "music.note", value: 2) {
-                NavigationStack { MusicFeed() }.modifier(LegacyMiniPlayerInset())
+                NavigationStack { MusicFeed() }.overlay { FloatingPlayer(corner:$corner,selected:tab == 2) }
             }
             Tab("Library", systemImage: "square.stack.fill", value: 3) {
-                NavigationStack { LibraryView(settings: $settings) }.modifier(LegacyMiniPlayerInset())
+                NavigationStack { LibraryView(settings: $settings) }.overlay { FloatingPlayer(corner:$corner,selected:tab == 3) }
             }
         }
         .phoneRotation(p)
-        .tabBarMinimizeBehavior(tab == 0 ? .never : .onScrollDown)
-        .modifier(PlayerAccessory())
+        .tabBarMinimizeBehavior(tab <= 1 ? .never : .onScrollDown)
         .fullScreenCover(item:$p.shortSession,onDismiss:{
             if p.inShorts {
                 p.close()
@@ -394,7 +394,7 @@ struct RootView: View {
         }
     }
     private var lockPortrait:Bool {
-        p.shortSession != nil || (p.expanded && p.current?.short == true)
+        p.shortSession != nil || (p.expanded ? p.current?.short == true : UIDevice.current.userInterfaceIdiom == .phone)
     }
     private func homeIcon(_ title:String,symbol:String) -> some View {
         Label(title,systemImage:symbol).labelStyle(.iconOnly).font(.title3.weight(.semibold))
@@ -402,73 +402,97 @@ struct RootView: View {
     }
 }
 
-private struct PlayerAccessory: ViewModifier {
-    @Environment(Playback.self) private var player
+struct PlayerCorner: Equatable {
+    var right = true
+    var bottom = true
 
-    func body(content: Content) -> some View {
-        if #available(iOS 26.2, *) {
-            // Returning EmptyView alone still leaves a glass capsule on iOS.
-            content.tabViewBottomAccessory(isEnabled: player.current != nil) {
-                if let clip = player.current { MiniPlayer(clip: clip).environment(player) }
-            }
-        } else {
-            content
+    func center(in bounds:CGRect,size:CGSize,translation:CGSize = .zero) -> CGPoint {
+        func coordinate(_ origin:CGFloat,_ length:CGFloat,_ extent:CGFloat,_ far:Bool,_ delta:CGFloat) -> CGFloat {
+            let inset = min(length / 2,extent / 2 + 10)
+            return origin + min(length - inset,max(inset,(far ? length - inset : inset) + delta))
         }
+        return CGPoint(x:coordinate(bounds.minX,bounds.width,size.width,right,translation.width),
+                       y:coordinate(bounds.minY,bounds.height,size.height,bottom,translation.height))
     }
 }
 
-// Earlier versions lack the explicit visibility switch. Reserve space inside
-// the active tab only while a player exists, keeping navigation state intact.
-private struct LegacyMiniPlayerInset: ViewModifier {
-    @Environment(Playback.self) private var player
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.2, *) {
-            content
-        } else {
-            content.safeAreaInset(edge: .bottom, spacing: 0) {
-                if let clip = player.current {
-                    MiniPlayer(clip: clip)
-                        .frame(minHeight: 52)
-                        .glassEffect(.regular, in: Capsule())
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 6)
-                }
-            }
-        }
+private struct PlayerControlStyle: ButtonStyle {
+    func makeBody(configuration:Configuration) -> some View {
+        configuration.label.frame(width:44,height:44).contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
-struct MiniPlayer: View {
-    let clip: Clip
-    @Environment(Playback.self) var p
-    @Environment(\.tabViewBottomAccessoryPlacement) var placement
-    var body: some View {
-        HStack(spacing: 12) {
-            Button { TubaHaptic.buttons.play(); p.expanded = true } label: {
-                HStack {
-                    Poster(clip: clip,size:.compact).frame(width: 55, height: 34).clipShape(.rect(cornerRadius: 7))
-                    VStack(alignment: .leading) {
-                        Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        if placement != .inline {
-                            Text(p.error != nil ? "Playback unavailable" : p.buffering ? "Buffering…" : clip.channel)
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
+private struct FloatingPlayer: View {
+    @Binding var corner:PlayerCorner
+    let selected:Bool
+    @Environment(Playback.self) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var drag = CGSize.zero
+
+    var body:some View {
+        if selected,let clip = p.current,!p.expanded,!p.inShorts,p.shortSession == nil,!p.picture.active {
+            GeometryReader { proxy in
+                let insets = proxy.safeAreaInsets
+                let bounds = CGRect(x:insets.leading,y:insets.top,
+                                    width:max(0,proxy.size.width - insets.leading - insets.trailing),
+                                    height:max(0,proxy.size.height - insets.top - insets.bottom))
+                let width = min(300,max(154,bounds.width * 0.48),max(0,bounds.width - 20))
+                let size = CGSize(width:width,height:width * 9 / 16)
+                tile(clip)
+                    .frame(width:size.width,height:size.height)
+                    .clipShape(.rect(cornerRadius:12))
+                    .shadow(color:.black.opacity(0.35),radius:9,y:3)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(DragGesture(minimumDistance:6,coordinateSpace:.global)
+                        .updating($drag) { value,state,_ in state = value.translation }
+                        .onEnded { value in
+                            let point = corner.center(in:bounds,size:size,translation:value.predictedEndTranslation)
+                            let next = PlayerCorner(right:point.x >= bounds.midX,bottom:point.y >= bounds.midY)
+                            if next != corner { TubaHaptic.swipes.play() }
+                            corner = next
+                        })
+                    .position(corner.center(in:bounds,size:size,translation:drag))
+                    .animation(reduceMotion ? nil : .snappy(duration:0.25),value:drag == .zero)
+            }
+        }
+    }
+
+    private func tile(_ clip:Clip) -> some View {
+        ZStack(alignment:.top) {
+            Button {
+                TubaHaptic.buttons.play()
+                p.expanded = true
+            } label: {
+                ZStack {
+                    Color.black
+                    if p.audioOnly || p.error != nil {
+                        Poster(clip:clip,size:.compact)
+                    } else {
+                        VideoSurface(player:p.player).allowsHitTesting(false)
                     }
-                    Spacer(minLength: 0)
+                    LinearGradient(colors:[.black.opacity(0.55),.clear],startPoint:.top,endPoint:.center)
+                    if p.loading || p.buffering { ProgressView().tint(.white) }
                 }.contentShape(Rectangle())
             }
-            if p.loading { ProgressView() }
-            else if p.error != nil {
-                Button("Retry", systemImage: "arrow.clockwise") { p.play(clip, at: p.elapsed) }
-            } else {
-                Button(p.wantsPlayback ? "Pause" : "Play",systemImage:p.wantsPlayback ? "pause.fill" : "play.fill") { TubaHaptic.buttons.play(); p.toggle() }
+            .accessibilityLabel("Expand player")
+            .accessibilityValue(clip.title)
+            .contextMenu {
+                if p.nextClip != nil { Button("Next",systemImage:"forward.end.fill") { p.next() } }
             }
-            if placement != .inline && p.nextClip != nil {
-                Button("Next", systemImage: "forward.end.fill") { TubaHaptic.buttons.play(); p.next() }
-            }
-            Button("Close player", systemImage: "xmark") { TubaHaptic.buttons.play(); p.close() }
-        }.labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal, 14)
+            HStack {
+                if p.error != nil {
+                    Button("Retry",systemImage:"arrow.clockwise") { p.play(clip,at:p.elapsed) }
+                } else {
+                    Button(p.wantsPlayback ? "Pause" : "Play",systemImage:p.wantsPlayback ? "pause.fill" : "play.fill") {
+                        TubaHaptic.buttons.play()
+                        p.toggle()
+                    }
+                }
+                Spacer()
+                Button("Close player",systemImage:"xmark") { TubaHaptic.buttons.play(); p.close() }
+            }.labelStyle(.iconOnly).font(.title3.bold()).buttonStyle(PlayerControlStyle()).shadow(radius:3)
+        }.buttonStyle(.plain).foregroundStyle(.white)
     }
 }
 
