@@ -11,6 +11,7 @@ struct WatchPlayer: View {
     @Binding var expanded: Bool
     @Binding var web: Bool
     let controlInsets: EdgeInsets
+    let pull: WatchPull
     var showLiveChatOverlay: Binding<Bool>? = nil
     @State private var frames = ScrubFrames()
     @State private var fillVideo = false
@@ -18,7 +19,6 @@ struct WatchPlayer: View {
     @State private var options = false
     @State private var seeking = false
     @State private var timer = 0
-    @State private var pull:CGFloat = 0
     @State private var captions: AVMediaSelectionGroup?
     @State private var selected: AVMediaSelectionOption?
 
@@ -45,8 +45,8 @@ struct WatchPlayer: View {
                 if visible && !voiceOver { visible = false } else { reveal() }
             }, minimize:minimize,drag:{ distance,reset in
                 if reset {
-                    withAnimation(reduceMotion ? nil : .smooth(duration:0.2)) { pull = 0 }
-                } else { pull = distance }
+                    withAnimation(reduceMotion ? nil : .smooth(duration:0.2)) { pull.distance = 0 }
+                } else { pull.distance = distance }
             })
             .accessibilityHidden(true)
             if p.audioOnly && p.error == nil && !p.loading {
@@ -76,9 +76,7 @@ struct WatchPlayer: View {
         }
         .foregroundStyle(.white)
         .background(.black)
-        .clipShape(.rect(cornerRadius:min(18,pull * 0.18)))
-        .scaleEffect(reduceMotion ? 1 : 1 - min(0.32,pull / 520),anchor:.top)
-        .offset(y:reduceMotion ? 0 : pull)
+        .clipped()
         .onChange(of:p.playing) { _,_ in reveal() }
         .simultaneousGesture(MagnifyGesture().onChanged { value in
             guard expanded,!p.loading,!p.audioOnly,!p.picture.active,p.error == nil else { return }
@@ -90,10 +88,13 @@ struct WatchPlayer: View {
         .onGeometryChange(for:Bool.self) { $0.size.width > $0.size.height } action: { _ in
             fillVideo = false
         }
-        .onChange(of:expanded) { _,_ in fillVideo = false; pull = 0 }
+        .onChange(of:expanded) { _,_ in
+            fillVideo = false
+            if p.expanded { pull.distance = 0 }
+        }
         .onChange(of:p.picture.active) { _,active in if active { fillVideo = false } }
-        .onChange(of:clip.id) { _,_ in fillVideo = false; pull = 0; reveal() }
-        .onChange(of:scene) { _,phase in pull = 0; if phase == .active { reveal() } }
+        .onChange(of:clip.id) { _,_ in fillVideo = false; pull.distance = 0; reveal() }
+        .onChange(of:scene) { _,phase in pull.distance = 0; if phase == .active { reveal() } }
         .task(id:canHide ? timer : nil) {
             guard canHide else { return }
             do { try await Task.sleep(for:.seconds(3)) } catch { return }

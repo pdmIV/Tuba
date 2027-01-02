@@ -1,6 +1,21 @@
 import SwiftUI
 
+@MainActor @Observable
+final class WatchPull {
+    var distance: CGFloat = 0
+}
+
+// Only the outer transform needs to observe each pan update.
+private struct WatchPullOffset: ViewModifier {
+    let pull: WatchPull
+
+    func body(content: Content) -> some View {
+        content.offset(y: pull.distance)
+    }
+}
+
 struct WatchView: View {
+    @State private var pull = WatchPull()
     @Environment(Playback.self) private var p
     @Environment(\.displayScale) private var displayScale
     @Environment(Library.self) private var library
@@ -54,7 +69,7 @@ struct WatchView: View {
                         layout {
                             ZStack(alignment:.topLeading) {
                                 WatchPlayer(clip:clip,expanded:$p.fullScreen,web:$web,
-                                            controlInsets:controlInsets,
+                                            controlInsets:controlInsets,pull:pull,
                                             showLiveChatOverlay:canOverlayChat ? liveChatOverlayVisible : nil)
                                 if canOverlayChat && showLiveChatOverlay && !p.picture.active && p.error == nil {
                                     LiveChatOverlay(
@@ -71,7 +86,6 @@ struct WatchView: View {
                                 }
                             }
                             .frame(width:width,height:playerHeight)
-                            .zIndex(1)
                             let paneWidth = fullScreen ? 0 : (sideBySide ? size.width-width : size.width)
                             Group {
                                 if comments && p.isLive && Clip.valid(clip.id) {
@@ -134,6 +148,8 @@ struct WatchView: View {
                 }
             }
         }
+        .modifier(WatchPullOffset(pull:pull))
+        .presentationBackground(.clear)
     }
 
     private func content(_ clip:Clip) -> some View {
