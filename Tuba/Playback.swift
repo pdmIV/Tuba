@@ -34,12 +34,23 @@ struct MediaSource: Sendable {
     // The watch request is already running for metadata. Only accept a
     // matching, playable HLS manifest here so a progressive file can't win
     // over adaptive playback. Keep the normal fallback for MP4-only videos.
-    static func opening(_ clip:Clip,page:Task<Page?,Never>) async throws -> Self {
-        try await firstPlayable(page:{
+    static func opening(_ clip:Clip,page:Task<Page?,Never>,
+                        pending:Task<MediaSource,Error>? = nil) async throws -> Self {
+        defer { pending?.cancel() }
+        return try await firstPlayable(page:{
             guard let media = await page.value?.media,!Task.isCancelled else { return nil }
             return watchCandidate(media,for:clip.id)
         },primary:{
-            try await resolve(clip,audio:false,alternate:false,page:page)
+            if let pending {
+                do { return try await pending.value }
+                catch {
+                    try Task.checkCancellation()
+                    if isAccessDenial(error) { throw error }
+                    guard let media = await page.value?.media,media.id == clip.id else { throw error }
+                    return try media.source(audioOnly:false)
+                }
+            }
+            return try await resolve(clip,audio:false,alternate:false,page:page)
         })
     }
 
@@ -148,7 +159,7 @@ struct RecentStreams {
 final class Playback {
     private(set) var player = AVPlayer()
     private(set) var shortSlot:ShortSlot?
-    let picture = VideoOutput()
+    private(set) var picture = VideoOutput()
     let shortsCache = ShortCache()
     var fullScreen = false
     private var beforeRotation:(expanded:Bool,fullScreen:Bool)?
@@ -284,6 +295,8 @@ final class Playback {
     @ObservationIgnored private var displayStatus:NSKeyValueObservation?
     @ObservationIgnored private var startupWaiters:[UUID:AsyncStream<Void>.Continuation] = [:]
     @ObservationIgnored private var startupTime:TimeInterval?
+    @ObservationIgnored private var expeditedStart = false
+    @ObservationIgnored private var previewLimits = false
     @ObservationIgnored private var startupPath = "cold"
     var startupSamples = StartupSamples()
     private static let startupLog = Logger(subsystem:"io.github.pdmiv.Tuba",category:"Startup")
@@ -414,7 +427,8 @@ final class Playback {
         if localFile != nil { shortsCache.pool.discard(clip.id) }
         let regular = !retry && !inShorts && !clip.short && !audioOnly && clip.live != true &&
             localFile == nil && Clip.valid(clip.id)
-        let handoff = regular && current == nil ? preview?.take(for:clip.id) : nil
+        let handoff = regular && current == nil && !picture.active ? preview?.take(for:clip.id) : nil
+        if let handoff { picture = handoff.output }
         let session = account?.sessionID
         if streamSession != session || library.privateMode {
             recentStreams = RecentStreams()
@@ -422,9 +436,12 @@ final class Playback {
         }
         let reusable = regular && !library.privateMode && handoff == nil
             ? recentStreams.take(clip.id,now:began) : nil
+        let pending = regular && current == nil && handoff == nil && reusable == nil
+            ? preview?.takeResolution(for:clip.id) : nil
         if retry { startupPath = "retry" }
         else if localFile != nil { startupPath = "local" }
-        else if let handoff { startupPath = handoff.player == nil ? "preview-source" : "preview" }
+        else if let handoff { startupPath = handoff.ready ? "preview" : "preview-source" }
+        else if pending != nil { startupPath = "preview-lookup" }
         else if reusable != nil { startupPath = "recent" }
         else { startupPath = inShorts ? "short" : "cold" }
         let promoted = switchSurface(to:clip,allowPool:cached != nil && localFile == nil,previewPlayer:handoff?.player)
@@ -469,7 +486,7 @@ final class Playback {
         }
         nowPlaying()
         request = Task { [weak self] in
-            guard let self else { return }
+            guard let self,!Task.isCancelled else { pending?.cancel(); return }
             do {
                 var media:MediaSource
                 var prepared:AVPlayerItem?
@@ -479,7 +496,7 @@ final class Playback {
                     media = original
                 } else if let handoff {
                     media = handoff.source
-                    prepared = handoff.player?.currentItem
+                    prepared = handoff.player.currentItem
                 } else if let reusable {
                     media = reusable
                 } else if let cached {
@@ -495,7 +512,7 @@ final class Playback {
                         media = try await MediaSource.resolve(clip,audio:false,alternate:false,page:watchPage)
                     }
                 } else if regular,let watchPage {
-                    media = try await MediaSource.opening(clip,page:watchPage)
+                    media = try await MediaSource.opening(clip,page:watchPage,pending:pending)
                 } else {
                     media = try await MediaSource.resolve(clip, audio:audioOnly && !inShorts,alternate:retry,page:watchPage)
                 }
@@ -520,12 +537,16 @@ final class Playback {
                 if !media.url.isFileURL && !isLive {
                     item.preferredForwardBufferDuration = inShorts ? 4 : 3
                 }
-                if handoff?.player != nil,abs(item.currentTime().seconds - startOffset) < 0.25 {
-                    startOffset = 0
+                if handoff != nil {
+                    if abs(item.currentTime().seconds - startOffset) < 0.25 { startOffset = 0 }
+                    // Keep a decoded preview stable through the transition. A
+                    // different resume point needs fresh segments at full quality.
+                    previewLimits = handoff?.ready == true && startOffset == 0 && height == 0 && wantsPlayback
+                    if !previewLimits { item.preferredPeakBitRate = 0 }
                 }
-                observeItem(item, token: token)
+                observeItem(item,token:token)
                 if player.currentItem !== item { player.replaceCurrentItem(with:item) }
-                applyQuality()
+                if !previewLimits { applyQuality() }
                 measureFirstFrame(token:token)
                 if inShorts { shortsCache.warmNeighbors() }
                 // AVPlayer's language criteria are already set. Resolve the more
@@ -556,8 +577,9 @@ final class Playback {
         }
     }
 
-    private func recordFrameIfReady() {
-        guard displayStatus != nil,player.currentItem?.status == .readyToPlay else { return }
+    func recordFrameIfReady() {
+        guard displayStatus != nil,!loading,seekTarget == nil,
+              shortSlot != nil || picture.mounted,player.currentItem?.status == .readyToPlay else { return }
         let surface = shortSlot?.layer ?? picture.layer
         guard surface.player === player,surface.isReadyForDisplay else { return }
         milestone("frame-ready")
@@ -732,6 +754,27 @@ final class Playback {
         }
         startAtCurrentPosition()
     }
+    // A contiguous range covering the playhead is required. Summing ranges
+    // across a seek gap can make a nearly empty buffer look full.
+    nonisolated static func hasStartupBuffer(_ ranges:[ClosedRange<Double>],at time:Double,
+                                             speed:Float,preview:Bool) -> Bool {
+        guard time.isFinite,time >= 0,speed.isFinite,speed > 0 else { return false }
+        let required = (preview ? 1.0 : 2.0) * max(1,Double(speed))
+        return ranges.contains { $0.contains(time) && $0.upperBound - time >= required }
+    }
+
+    private func expediteBufferedStart() {
+        guard !startupComplete,!expeditedStart,!loading,wantsPlayback,error == nil,
+              !inShorts,!isLive,!audioOnly,seekTarget == nil,!seekFailed,
+              !player.isExternalPlaybackActive,player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+              player.reasonForWaitingToPlay == .toMinimizeStalls,
+              let item = player.currentItem,item.status == .readyToPlay,!item.isPlaybackBufferEmpty,
+              Self.hasStartupBuffer(buffered,at:item.currentTime().seconds,speed:speed,preview:previewLimits)
+        else { return }
+        expeditedStart = true
+        player.playImmediately(atRate:speed)
+    }
+
     private func startAtCurrentPosition() {
         guard wantsPlayback,seekTarget == nil,player.currentItem?.status == .readyToPlay else { return }
         do {
@@ -842,12 +885,15 @@ final class Playback {
                 if finished { self.savePosition() }
                 // Superseded completions returned above. Respect pause/interruption
                 // even when the user changed intent after the seek began.
+                self.recordFrameIfReady()
                 if self.wantsPlayback { self.startAtCurrentPosition() }
                 self.nowPlaying()
             }
         }
     }
     private func resetTimeline() {
+        expeditedStart = false
+        previewLimits = false
         displayStatus?.invalidate()
         displayStatus = nil
         seekID = nil
@@ -1000,6 +1046,10 @@ final class Playback {
         }
     }
     private func applyQuality() {
+        if previewLimits {
+            previewLimits = false
+            player.currentItem?.preferredPeakBitRate = 0
+        }
         let resolution:CGSize = height > 0 ?
             CGSize(width: CGFloat(height) * 16 / 9, height: CGFloat(height)) : .zero
         player.currentItem?.preferredMaximumResolution = resolution
@@ -1075,12 +1125,12 @@ final class Playback {
                 case .readyToPlay:
                     guard self.loading else { return }
                     self.milestone("item-ready")
-                    self.recordFrameIfReady()
                     self.loading = false
                     if self.inShorts { self.shortsCache.warmNeighbors() }
                     self.updateTimeline(item)
                     if self.startOffset > 0 && !self.isLive { self.seek(self.startOffset) }
                     self.startOffset = 0
+                    self.recordFrameIfReady()
                     if self.wantsPlayback { self.resume() }
                     self.nowPlaying()
                 default: break
@@ -1101,6 +1151,7 @@ final class Playback {
                         self.lastBufferGrowth = ProcessInfo.processInfo.systemUptime
                     }
                     self.buffered = ranges
+                    if !self.startupComplete { self.expediteBufferedStart() }
                 }
             }
         }
@@ -1141,11 +1192,13 @@ final class Playback {
                         self.startupComplete = true
                         self.releaseStartupWaiters()
                         self.milestone("playing")
+                        if self.previewLimits { self.applyQuality() }
                         if !self.inShorts,!self.isLive,item.preferredForwardBufferDuration == 3 {
                             item.preferredForwardBufferDuration = 12
                         }
                     }
                 }
+                if self.waitingForData { self.expediteBufferedStart() }
                 if !self.playing { self.savePosition() }
                 self.nowPlaying()
             }

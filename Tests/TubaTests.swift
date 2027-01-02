@@ -132,6 +132,29 @@ final class TubaTests: XCTestCase {
         XCTAssertFalse(playback.seekFailed)
     }
 
+    @MainActor func testPreviewTransferSurvivesCardRemoval() async throws {
+        guard ResourcePolicy.shared.allowSpeculativeMedia else { throw XCTSkip("Previews disabled") }
+        let card = HomePreview()
+        defer { card.stop() }
+        card.show(Clip(id:"fixture",title:"Preview"))
+        let deadline = ContinuousClock.now + .seconds(45)
+        while card.player == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        let player = try XCTUnwrap(card.player)
+        let item = try XCTUnwrap(player.currentItem)
+        let layer = card.output.layer
+        XCTAssertNil(card.take(for:"other"))
+        let handoff = try XCTUnwrap(card.take(for:"fixture"))
+        card.stop()
+        XCTAssertNil(card.player)
+        XCTAssertTrue(handoff.player === player)
+        XCTAssertTrue(handoff.player.currentItem === item)
+        XCTAssertTrue(handoff.output.layer === layer)
+        XCTAssertTrue(layer.player === player)
+        XCTAssertNil(card.take(for:"fixture"))
+    }
+
     @MainActor func testSeekSpeedAndForegroundClock() async throws {
         let p = Playback(library:Library(ephemeral:true))
         defer { p.close() }
@@ -273,6 +296,24 @@ final class TubaTests: XCTestCase {
         XCTAssertFalse(range.contains(5,duration:9))
         XCTAssertFalse(SponsorRange(segment:[],category:"sponsor",actionType:"skip").contains(4,duration:50))
     }
+    func testStartupBufferRequiresContiguousPlaybackTime() {
+        XCTAssertFalse(Playback.hasStartupBuffer([],at:0,speed:1,preview:true))
+        XCTAssertFalse(Playback.hasStartupBuffer([0...1,2...12],at:0,speed:1,preview:false))
+        XCTAssertFalse(Playback.hasStartupBuffer([0...10],at:8,speed:2,preview:false))
+        XCTAssertTrue(Playback.hasStartupBuffer([0...10],at:8,speed:2,preview:true))
+        XCTAssertTrue(Playback.hasStartupBuffer([0...10],at:6,speed:2,preview:false))
+        XCTAssertFalse(Playback.hasStartupBuffer([0...10],at:.nan,speed:1,preview:true))
+    }
+
+    func testOpeningReusesInFlightPreviewSource() async throws {
+        let url = try XCTUnwrap(URL(string:"https://cdn.googlevideo.com/master.m3u8"))
+        let source = MediaSource(url:url,title:nil,label:"HLS",adaptive:true)
+        let pending = Task<MediaSource,Error> { source }
+        let page = Task<Page?,Never> { nil }
+        let opened = try await MediaSource.opening(Clip(id:"abcdefghijk",title:"Sample"),page:page,pending:pending)
+        XCTAssertEqual(opened.url,url)
+    }
+
     func testWatchCandidateRequiresMatchingPlayableAdaptiveVideo() throws {
         let url = try XCTUnwrap(URL(string:"https://cdn.googlevideo.com/master.m3u8"))
         var media = PublicMedia(id:"abcdefghijk",status:"OK",title:"Sample")

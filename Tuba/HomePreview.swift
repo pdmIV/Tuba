@@ -4,10 +4,15 @@ import SwiftUI
 @MainActor @Observable
 final class HomePreview {
     struct Handoff {
-        let player:AVPlayer?
+        let player:AVPlayer
+        let output:VideoOutput
         let source:MediaSource
+        let ready:Bool
     }
     @ObservationIgnored private var prepared:MediaSource?
+    @ObservationIgnored private var preparing:AVPlayer?
+    @ObservationIgnored private var resolution:Task<MediaSource,Error>?
+    private(set) var output = VideoOutput()
     @ObservationIgnored private var pixelWidth:CGFloat = 960
     private(set) var active:String?
     private(set) var player:AVPlayer?
@@ -56,37 +61,42 @@ final class HomePreview {
                 try await Task.sleep(for:.milliseconds(policy.conservePreviews ? 950 : 550))
                 guard policy.allowSpeculativeMedia else { return }
                 var fallbackPage:Page?
-                let source:MediaSource
+                let media:MediaSource
                 do {
-                    source = try await MediaSource.resolve(clip,audio:false,alternate:false)
+                    try Task.checkCancellation()
+                    let lookup = Task {
+                        let source = try await MediaSource.resolve(clip,audio:false,alternate:false)
+                        try Task.checkCancellation()
+                        return await source.prioritizingAudio()
+                    }
+                    self?.resolution = lookup
+                    media = try await lookup.value
                 } catch {
                     try Task.checkCancellation()
+                    self?.resolution = nil
                     let loaded = try? await Catalog.shared.page(.related(clip.id))
-                    guard let media = loaded?.media,media.id == clip.id else { throw error }
+                    guard let fallback = loaded?.media,fallback.id == clip.id else { throw error }
                     fallbackPage = loaded
-                    source = try media.source(audioOnly:false)
+                    let source = try fallback.source(audioOnly:false)
+                    media = await source.prioritizingAudio()
                 }
-                guard let self,!Task.isCancelled,source.live != true else { return }
-                // Prepare the same audio ladder as full playback before buffering.
-                let media = await source.prioritizingAudio()
-                guard !Task.isCancelled,self.active == clip.id else { return }
+                guard let self,!Task.isCancelled,self.active == clip.id,media.live != true else { return }
+                self.resolution = nil
                 self.prepared = media
                 let asset = media.master?.asset() ?? AVURLAsset(url:media.url)
                 let item = AVPlayerItem(asset:asset)
                 self.limit(item)
                 let player = AVPlayer(playerItem:item)
+                self.preparing = player
                 player.allowsExternalPlayback = false
                 player.appliesMediaSelectionCriteriaAutomatically = false
                 async let loadedAudio = try? asset.loadMediaSelectionGroup(for:.audible)
                 async let loadedCaptions = try? asset.loadMediaSelectionGroup(for:.legible)
-                if let audio = await loadedAudio,!audio.options.isEmpty {
-                    guard !Task.isCancelled else { return }
-                    self.audioGroup = audio
-                    if let option = PreferredLanguage.bestAudioOption(in:audio) {
-                        item.select(option,in:audio)
-                    }
-                }
-                guard !Task.isCancelled else { return }
+                let audio = await loadedAudio
+                guard !Task.isCancelled,self.preparing === player else { return }
+                self.audioGroup = audio
+                self.preparing = nil
+                self.output.layer.player = player
                 self.player = player
                 self.applySound()
                 player.play()
@@ -131,26 +141,37 @@ final class HomePreview {
 
     func take(for id:String) -> Handoff? {
         guard active == id,let prepared else { return nil }
-        guard let player,let item = player.currentItem,item.status == .readyToPlay else {
-            let failed = self.player?.currentItem?.status == .failed
-            stop()
-            return failed ? nil : Handoff(player:nil,source:prepared)
-        }
-        player.pause()
-        item.preferredPeakBitRate = 0
-        item.preferredMaximumResolution = .zero
+        guard let incoming = player ?? preparing,let item = incoming.currentItem,
+              item.status != .failed,incoming.status != .failed else { stop(); return nil }
+        let ready = item.status == .readyToPlay && output.layer.isReadyForDisplay
+        incoming.pause()
         if let captions { item.select(nil,in:captions) }
-        // Relinquish ownership before stop() so disappearance of the card
-        // cannot detach the active item or discard its buffered segments.
-        self.player = nil
+        let handoff = Handoff(player:incoming,output:output,source:prepared,ready:ready)
+        // Transfer the layer and item together before cancelling preview work.
+        output = VideoOutput()
+        player = nil
+        preparing = nil
         stop()
-        return Handoff(player:player,source:prepared)
+        return handoff
+    }
+
+    // A tap during source discovery can join the request the card started.
+    func takeResolution(for id:String) -> Task<MediaSource,Error>? {
+        guard active == id,let resolution else { return nil }
+        self.resolution = nil
+        stop()
+        return resolution
     }
 
     func stop() {
+        resolution?.cancel()
+        resolution = nil
         request?.cancel()
         request = nil
         prepared = nil
+        preparing?.replaceCurrentItem(with:nil)
+        preparing = nil
+        output.layer.player = nil
         player?.pause()
         player?.replaceCurrentItem(with:nil)
         player = nil
@@ -172,13 +193,43 @@ final class HomePreview {
     }
 }
 
+// A sublayer can move into Cinema without tearing down a decoded preview.
+private struct PreviewSurface:UIViewRepresentable {
+    let output:VideoOutput
+
+    final class Host:UIView {
+        weak var video:AVPlayerLayer?
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let video,video.superlayer === layer else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            video.frame = bounds
+            CATransaction.commit()
+        }
+    }
+
+    func makeUIView(context:Context) -> Host { Host() }
+    func updateUIView(_ host:Host,context:Context) {
+        let layer = output.layer
+        guard host.video !== layer else { return }
+        if host.video?.superlayer === host.layer { host.video?.removeFromSuperlayer() }
+        host.video = layer
+        host.layer.addSublayer(layer)
+        host.setNeedsLayout()
+    }
+    static func dismantleUIView(_ host:Host,coordinator:()) {
+        if host.video?.superlayer === host.layer { host.video?.removeFromSuperlayer() }
+    }
+}
+
 struct HomePreviewPicture: View {
     @Environment(\.displayScale) private var scale
     let preview:HomePreview
     let player:AVPlayer
 
     var body:some View {
-        VideoSurface(player:player,opaque:false)
+        PreviewSurface(output:preview.output)
             .onGeometryChange(for:CGFloat.self) { $0.size.width } action: { width in
                 if preview.player === player { preview.sizePreview(width * scale) }
             }

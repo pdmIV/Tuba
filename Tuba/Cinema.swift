@@ -8,12 +8,13 @@ final class VideoOutput: NSObject, @MainActor AVPictureInPictureControllerDelega
     private var pip: AVPictureInPictureController?
     private var observation: NSKeyValueObservation?
     private weak var playback: Playback?
+    var mounted:Bool { playback != nil && layer.superlayer != nil }
     private(set) var possible = false
     private(set) var active = false
 
     func attach(_ playback: Playback) {
         self.playback = playback
-        layer.player = playback.player
+        if layer.player !== playback.player { layer.player = playback.player }
         guard pip == nil, AVPictureInPictureController.isPictureInPictureSupported(),
               let controller = AVPictureInPictureController(playerLayer:layer) else { return }
         pip = controller
@@ -78,6 +79,8 @@ struct Cinema: UIViewRepresentable {
         surface.output = output
         output.attach(playback)
         surface.layer.addSublayer(output.layer)
+        // A promoted preview can already be display-ready before this view exists.
+        Task { @MainActor [weak playback] in playback?.recordFrameIfReady() }
         context.coordinator.install(on:surface)
         return surface
     }

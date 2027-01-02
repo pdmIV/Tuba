@@ -21,8 +21,8 @@ struct StartupSamples {
 struct PerformanceView:View {
     @Environment(Playback.self) private var player
     @State private var report:MXMetricPayload?
-    private let labels = ["cold":"New stream","preview":"Buffered preview","preview-source":"Resolved preview",
-                          "recent":"Recent stream","short":"Shorts","local":"Downloads","retry":"Retried stream"]
+    private let labels = ["cold":"New stream","preview":"Buffered preview","preview-source":"Preparing preview",
+                          "preview-lookup":"Preview lookup","recent":"Recent stream","short":"Shorts","local":"Downloads","retry":"Retried stream"]
 
     var body:some View {
         Form {
@@ -37,7 +37,8 @@ struct PerformanceView:View {
                                 Text("\(ms) ms").monospacedDigit()
                             } label: {
                                 Text(labels[path] ?? path)
-                                Text("\(samples.times[path]?.count ?? 0) starts")
+                                let count = samples.times[path]?.count ?? 0
+                                Text(count == 1 ? "1 start" : "\(count) starts")
                             }
                         }
                     }
