@@ -356,18 +356,18 @@ struct RootView: View {
                                 .transition(.move(edge:.top).combined(with:.opacity))
                             }
                         }
-                }.overlay { FloatingPlayer(corner:$corner,selected:tab == 0) }
+                }.modifier(MiniPlayerLayout(corner:$corner,selected:tab == 0))
             }
             if !hideShorts {
                 Tab("Shorts", systemImage: "rectangle.portrait.on.rectangle.portrait.fill", value: 1) {
-                    NavigationStack { Browsing(feed:.shorts,autoPlayShorts:directShorts && tab == 1 && !skipDirectShorts).navigationTitle("Shorts") }.overlay { FloatingPlayer(corner:$corner,selected:tab == 1) }
+                    NavigationStack { Browsing(feed:.shorts,autoPlayShorts:directShorts && tab == 1 && !skipDirectShorts).navigationTitle("Shorts") }.modifier(MiniPlayerLayout(corner:$corner,selected:tab == 1))
                 }
             }
             Tab("Music", systemImage: "music.note", value: 2) {
-                NavigationStack { MusicFeed() }.overlay { FloatingPlayer(corner:$corner,selected:tab == 2) }
+                NavigationStack { MusicFeed() }.modifier(MiniPlayerLayout(corner:$corner,selected:tab == 2))
             }
             Tab("Library", systemImage: "square.stack.fill", value: 3) {
-                NavigationStack { LibraryView(settings: $settings) }.overlay { FloatingPlayer(corner:$corner,selected:tab == 3) }
+                NavigationStack { LibraryView(settings: $settings) }.modifier(MiniPlayerLayout(corner:$corner,selected:tab == 3))
             }
         }
         .phoneRotation(p)
@@ -428,30 +428,85 @@ private struct PlayerControlStyle: ButtonStyle {
     }
 }
 
-private struct FloatingPlayer: View {
+private struct MiniPlayerLayout: ViewModifier {
     @Binding var corner:PlayerCorner
     let selected:Bool
+    @AppStorage("classicMiniPlayer") private var classic = false
+    @Environment(Playback.self) private var p
+
+    func body(content:Content) -> some View {
+        let visible = selected && !p.expanded && !p.inShorts && p.shortSession == nil && !p.picture.active
+        ZStack {
+            content.safeAreaInset(edge:.bottom,spacing:0) {
+                if visible,classic,let clip = p.current {
+                    ClassicMiniPlayer(clip:clip)
+                        .frame(minHeight:52)
+                        .glassEffect(.regular,in:Capsule())
+                        .padding(.horizontal,16)
+                        .padding(.bottom,6)
+                }
+            }
+            if visible,!classic,let clip = p.current {
+                FloatingPlayer(corner:$corner,clip:clip)
+            }
+        }
+    }
+}
+
+private struct ClassicMiniPlayer: View {
+    let clip: Clip
+    @Environment(Playback.self) var p
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { TubaHaptic.buttons.play(); p.expanded = true } label: {
+                HStack {
+                    Poster(clip: clip,size:.compact).frame(width: 55, height: 34).clipShape(.rect(cornerRadius: 7))
+                    VStack(alignment: .leading) {
+                        Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(p.error != nil ? "Playback unavailable" : p.buffering ? "Buffering…" : clip.channel)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }
+            .accessibilityLabel("Expand player")
+            .accessibilityValue(clip.title)
+            .accessibilityIdentifier("classic-mini-player")
+            if p.loading { ProgressView() }
+            else if p.error != nil {
+                Button("Retry", systemImage: "arrow.clockwise") { p.play(clip, at: p.elapsed) }
+            } else {
+                Button(p.wantsPlayback ? "Pause" : "Play",systemImage:p.wantsPlayback ? "pause.fill" : "play.fill") { TubaHaptic.buttons.play(); p.toggle() }
+            }
+            if p.nextClip != nil {
+                Button("Next", systemImage: "forward.end.fill") { TubaHaptic.buttons.play(); p.next() }
+            }
+            Button("Close player", systemImage: "xmark") { TubaHaptic.buttons.play(); p.close() }
+        }.labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal, 14)
+    }
+}
+
+private struct FloatingPlayer: View {
+    @Binding var corner:PlayerCorner
+    let clip:Clip
     @Environment(Playback.self) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var drag = CGSize.zero
 
     var body:some View {
-        if selected,let clip = p.current,!p.expanded,!p.inShorts,p.shortSession == nil,!p.picture.active {
-            GeometryReader { proxy in
-                let insets = proxy.safeAreaInsets
-                let bounds = CGRect(x:insets.leading,y:insets.top,
-                                    width:max(0,proxy.size.width - insets.leading - insets.trailing),
-                                    height:max(0,proxy.size.height - insets.top - insets.bottom))
-                let width = min(300,max(154,bounds.width * 0.48),max(0,bounds.width - 20))
-                let size = CGSize(width:width,height:width * 9 / 16)
-                tile(clip,bounds:bounds,size:size)
-                    .frame(width:size.width,height:size.height)
-                    .clipShape(.rect(cornerRadius:12))
-                    .shadow(color:.black.opacity(0.35),radius:9,y:3)
-                    .contentShape(Rectangle())
-                    .position(corner.center(in:bounds,size:size,translation:drag))
-                    .animation(reduceMotion ? nil : .snappy(duration:0.25),value:drag == .zero)
-            }
+        // As a sibling of the navigation stack this reader gets the tab's
+        // usable area. Applying the tab bar inset again leaves an extra gap.
+        GeometryReader { proxy in
+            let bounds = CGRect(origin:.zero,size:proxy.size)
+            let width = min(300,max(154,bounds.width * 0.48),max(0,bounds.width - 20))
+            let size = CGSize(width:width,height:width * 9 / 16)
+            tile(clip,bounds:bounds,size:size)
+                .frame(width:size.width,height:size.height)
+                .clipShape(.rect(cornerRadius:12))
+                .shadow(color:.black.opacity(0.35),radius:9,y:3)
+                .contentShape(Rectangle())
+                .position(corner.center(in:bounds,size:size,translation:drag))
+                .animation(reduceMotion ? nil : .snappy(duration:0.25),value:drag == .zero)
         }
     }
 

@@ -34,9 +34,26 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Play Orchestra"].firstMatch.exists)
     }
 
+    @MainActor func testClassicMiniPlayer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-classicMiniPlayer","YES"]
+        app.launch()
+        let video = app.buttons["Play The art of sound"].firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout:15))
+        video.tap()
+        let minimize = app.buttons["Minimize"].firstMatch
+        XCTAssertTrue(minimize.waitForExistence(timeout:10))
+        minimize.tap()
+        let bar = app.buttons["classic-mini-player"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Close player"].firstMatch.isHittable)
+        bar.tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout:5))
+    }
+
     @MainActor func testNativeMovie() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-fixture"]
+        app.launchArguments = ["-fixture","-classicMiniPlayer","NO"]
         app.launch()
         let video = app.buttons["Play The art of sound"].firstMatch
         XCTAssertTrue(video.waitForExistence(timeout:15))
@@ -63,6 +80,13 @@ final class TubaUITests: XCTestCase {
         let floating = app.buttons["Expand player"].firstMatch
         XCTAssertTrue(floating.waitForExistence(timeout:5))
         let screen = app.frame
+        let home = app.buttons["Home"].firstMatch
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertTrue(home.waitForExistence(timeout:5))
+            let gap = home.frame.minY - floating.frame.maxY
+            XCTAssertGreaterThanOrEqual(gap,-4)
+            XCTAssertLessThan(gap,40,"The tab bar clearance should only be applied once")
+        }
         let center = floating.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.65))
         let upperLeft = app.coordinate(withNormalizedOffset:CGVector(dx:0.2,dy:0.2))
         center.press(forDuration:0.8,thenDragTo:upperLeft,withVelocity:.slow,thenHoldForDuration:0.2)

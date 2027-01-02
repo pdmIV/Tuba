@@ -82,6 +82,7 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
         case chatOverlayRGB
         case showContinue
         case hideShorts
+        case classicMiniPlayer
         case exploreIncludeShorts
         case directShorts
         case preloadShorts
@@ -118,7 +119,7 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
             case .surfaceRGB: .int(Palette.unset)
             case .chatOverlayRGB: .int(Palette.unset)
             case .showContinue: .bool(true)
-            case .hideShorts: .bool(false)
+            case .hideShorts, .classicMiniPlayer: .bool(false)
             case .exploreIncludeShorts: .bool(true)
             case .directShorts: .bool(false)
             case .preloadShorts: .bool(true)
@@ -201,7 +202,7 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
             return .int(raw < 0 ? Palette.unset : (raw & 0xFFFFFF))
         case .showContinue, .exploreIncludeShorts, .preloadShorts, .showLiveChatOverlay, .muteHomePreviews, .notifyCommentReplies:
             return .bool(defaults.object(forKey: key.rawValue) as? Bool ?? true)
-        case .hideShorts, .directShorts, .autoplay, .sponsors, .flowNeuro, .flowDiscovery:
+        case .hideShorts, .classicMiniPlayer, .directShorts, .autoplay, .sponsors, .flowNeuro, .flowDiscovery:
             return .bool(defaults.bool(forKey: key.rawValue))
         case .preferredLanguage:
             return .string(PreferredLanguage.normalize(defaults.string(forKey: key.rawValue)))
@@ -258,7 +259,7 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
         case (.backgroundRGB, .int(let v)), (.surfaceRGB, .int(let v)), (.chatOverlayRGB, .int(let v)):
             defaults.set(v < 0 ? Palette.unset : (v & 0xFFFFFF), forKey: key.rawValue)
             return true
-        case (.showContinue, .bool(let v)), (.hideShorts, .bool(let v)),
+        case (.classicMiniPlayer, .bool(let v)), (.showContinue, .bool(let v)), (.hideShorts, .bool(let v)),
              (.exploreIncludeShorts, .bool(let v)), (.directShorts, .bool(let v)),
              (.preloadShorts, .bool(let v)), (.showLiveChatOverlay, .bool(let v)),
              (.muteHomePreviews, .bool(let v)), (.autoplay, .bool(let v)),

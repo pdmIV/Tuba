@@ -342,6 +342,7 @@ final class CloudSyncTests: XCTestCase {
         defaults.set(0xFF8A32, forKey: "badgeRGB")
         defaults.set(0x16181D, forKey: "chatOverlayRGB")
         defaults.set(true, forKey: "autoplay")
+        defaults.set(true, forKey: "classicMiniPlayer")
         // Disallowed keys that must never enter preferences payload:
         defaults.set(true, forKey: "private")
         defaults.set(true, forKey: "youtubeWriteGrant")
@@ -362,6 +363,7 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(snapshot.settings["badgeRGB"]?.value, .int(0xFF8A32))
         XCTAssertEqual(snapshot.settings["chatOverlayRGB"]?.value, .int(0x16181D))
         XCTAssertEqual(snapshot.settings["autoplay"]?.value, .bool(true))
+        XCTAssertEqual(snapshot.settings["classicMiniPlayer"]?.value, .bool(true))
         XCTAssertNil(snapshot.settings["private"])
         XCTAssertNil(snapshot.settings["youtubeWriteGrant"])
         XCTAssertNil(snapshot.settings["youtubeDriveGrant"])
