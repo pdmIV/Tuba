@@ -531,29 +531,58 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(current.channels.isEmpty)
     }
 
-    func testHeaderChangesOnlyAfterDeliberateDirectionChanges() {
+    func testFeedFlickCanFinishBeforeFirstGeometryUpdate() {
         let scroll = HomeScroll()
-        XCTAssertNil(scroll.update(0))
-        XCTAssertEqual(scroll.update(45),false)
-        for y in 46...2000 { XCTAssertNil(scroll.update(CGFloat(y))) }
-        XCTAssertNil(scroll.update(1990))
-        XCTAssertEqual(scroll.update(1980),true)
-        XCTAssertNil(scroll.update(1982))
-        XCTAssertNil(scroll.update(0))
+        XCTAssertEqual(scroll.position(y:0,travel:2000),true)
+        XCTAssertNil(scroll.drag(x:1,y:-14))
+        XCTAssertNil(scroll.drag(x:1,y:-14,projected:-180))
+        scroll.resetDrag()
+        XCTAssertEqual(scroll.position(y:40,travel:2000),false)
+        XCTAssertNil(scroll.position(y:100,travel:2000))
+        XCTAssertEqual(scroll.drag(x:0,y:9,projected:140),true)
     }
 
-    func testFeedIgnoresBarInsetsAndBounce() {
+    func testFeedReversesDuringSameDragWithoutFollowingLayoutChanges() {
         let scroll = HomeScroll()
-        scroll.setInteracting(true,at:0)
-        XCTAssertEqual(scroll.movement(to:60,layoutChanged:false,atEnd:false),false)
-        XCTAssertNil(scroll.movement(to:30,layoutChanged:true,atEnd:false))
-        XCTAssertNil(scroll.movement(to:200,layoutChanged:false,atEnd:true))
-        scroll.setInteracting(false,at:200)
-        XCTAssertNil(scroll.movement(to:130,layoutChanged:false,atEnd:false))
-        scroll.setInteracting(true,at:130)
-        XCTAssertEqual(scroll.movement(to:110,layoutChanged:false,atEnd:false),true)
-        XCTAssertNil(scroll.movement(to:180,layoutChanged:true,atEnd:false))
-        XCTAssertNil(scroll.movement(to:189,layoutChanged:false,atEnd:false))
+        XCTAssertNil(scroll.position(y:300,travel:2000))
+        XCTAssertNil(scroll.drag(x:1,y:-18))
+        XCTAssertEqual(scroll.drag(x:1,y:-28),false)
+        XCTAssertNil(scroll.position(y:245,travel:1920))
+        XCTAssertNil(scroll.drag(x:2,y:-50))
+        XCTAssertNil(scroll.drag(x:2,y:-42))
+        XCTAssertEqual(scroll.drag(x:2,y:-38),true)
+        XCTAssertNil(scroll.position(y:325,travel:2000))
+        XCTAssertEqual(scroll.drag(x:0,y:-66),false)
+        scroll.resetDrag()
+        XCTAssertNil(scroll.position(y:1920,travel:1920))
+        XCTAssertNil(scroll.position(y:1850,travel:1920))
+        XCTAssertEqual(scroll.position(y:0,travel:2000),true)
+    }
+
+    func testFeedCancelledFlickCannotHideOnLaterLayoutChange() {
+        let scroll = HomeScroll()
+        XCTAssertEqual(scroll.position(y:0,travel:1000),true)
+        XCTAssertNil(scroll.drag(x:0,y:0))
+        XCTAssertNil(scroll.drag(x:0,y:-31))
+        scroll.resetDrag()
+        scroll.settled()
+        XCTAssertNil(scroll.position(y:50,travel:900))
+        XCTAssertEqual(scroll.drag(x:0,y:-30),false)
+        scroll.resetDrag()
+        XCTAssertEqual(scroll.drag(x:0,y:15),true)
+    }
+
+    func testFeedIgnoresHorizontalShelvesAndShortContent() {
+        let scroll = HomeScroll()
+        XCTAssertNil(scroll.position(y:80,travel:500))
+        XCTAssertNil(scroll.drag(x:16,y:-3))
+        XCTAssertNil(scroll.drag(x:110,y:-60,projected:-160))
+        scroll.resetDrag()
+        XCTAssertNil(scroll.position(y:25,travel:35))
+        XCTAssertNil(scroll.drag(x:0,y:-60))
+        scroll.reset()
+        XCTAssertNil(scroll.position(y:500,travel:500))
+        XCTAssertEqual(scroll.drag(x:1,y:13),true)
     }
 
     func testShortsDragAndFlick() {

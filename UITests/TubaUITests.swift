@@ -294,11 +294,22 @@ final class TubaUITests: XCTestCase {
         app.launchArguments = ["-fixture","-long-home"]
         app.launch()
         let settings = app.buttons["Settings"].firstMatch
+        let home = app.buttons["Home"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout:15))
+        XCTAssertTrue(home.waitForExistence(timeout:6))
         app.swipeUp()
         XCTAssertTrue(settings.waitForNonExistence(timeout:6))
-        app.swipeDown()
+        XCTAssertTrue(home.wait(for:\.isHittable,toEqual:false,timeout:6))
+        // Reveal well before returning to the beginning of the feed.
+        let middle = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.45))
+        let lower = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.55))
+        middle.press(forDuration:0.05,thenDragTo:lower,withVelocity:.slow,thenHoldForDuration:0.2)
         XCTAssertTrue(settings.waitForExistence(timeout:6))
+        XCTAssertTrue(home.wait(for:\.isHittable,toEqual:true,timeout:6))
+        lower.press(forDuration:0.05,thenDragTo:middle,withVelocity:.slow,thenHoldForDuration:0.2)
+        XCTAssertTrue(home.wait(for:\.isHittable,toEqual:false,timeout:6))
+        app.swipeDown()
+        XCTAssertTrue(home.wait(for:\.isHittable,toEqual:true,timeout:6))
     }
 
     @MainActor func testExploreGridAndTopicNavigation() {
@@ -327,8 +338,11 @@ final class TubaUITests: XCTestCase {
         app.swipeUp()
         app.swipeUp()
         XCTAssertFalse(first.exists && first.isHittable)
+        let middle = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.45))
+        let lower = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.55))
+        middle.press(forDuration:0.05,thenDragTo:lower,withVelocity:.slow,thenHoldForDuration:0.2)
         let home = app.buttons["Home"].firstMatch
-        XCTAssertTrue(home.waitForExistence(timeout:6))
+        XCTAssertTrue(home.wait(for:\.isHittable,toEqual:true,timeout:6))
         home.doubleTap()
         XCTAssertTrue(first.waitForExistence(timeout:8))
         XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:8))

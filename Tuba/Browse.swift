@@ -238,54 +238,81 @@ struct FeedScrollFeedback:ViewModifier {
 
 private struct FeedOffset:Equatable {
     let y:CGFloat
-    let viewport:CGFloat
-    let atEnd:Bool
+    let travel:CGFloat
 
-    init(_ geometry:ScrollGeometry) {
+    nonisolated init(_ geometry:ScrollGeometry) {
         let insets = geometry.contentInsets
-        viewport = geometry.containerSize.height - insets.top - insets.bottom
-        let end = max(0,geometry.contentSize.height - viewport)
-        let raw = geometry.contentOffset.y + insets.top
-        y = max(0,min(raw,end))
-        atEnd = raw >= end
+        let viewport = geometry.containerSize.height - insets.top - insets.bottom
+        travel = max(0,geometry.contentSize.height - viewport)
+        y = max(0,min(geometry.contentOffset.y + insets.top,travel))
     }
 }
 
-// Track direction without publishing every point of motion to the grid.
+// Measure finger travel in screen coordinates. The tab bar changes the feed's
+// safe area, so content offset alone cannot reliably indicate a reversal.
 final class HomeScroll {
     let ticks = ScrollTicks()
-    private var anchor:CGFloat = 0
-    private var visible = true
-    private var interacting = false
-    func setInteracting(_ active:Bool,at y:CGFloat) {
-        interacting = active
-        anchor = y
+    private var vertical:Bool?
+    private var lowest:CGFloat = 0
+    private var highest:CGFloat = 0
+    private var canHide = false
+    private var atTop = true
+    private var pendingHide = false
+
+    func resetDrag() {
+        vertical = nil
+        lowest = 0
+        highest = 0
     }
 
-    // Ignore safe-area changes caused by the bar itself, inertial bounce
-    // and LazyVStack corrections while the finger is off the screen.
-    func movement(to y:CGFloat,layoutChanged:Bool,atEnd:Bool) -> Bool? {
-        if y <= 8 && !layoutChanged { return update(y) }
-        guard interacting,!layoutChanged,!atEnd else { anchor = y; return nil }
-        return update(y)
+    func settled() {
+        pendingHide = false
+        ticks.setDragAnchor(nil)
     }
 
-    func update(_ y:CGFloat) -> Bool? {
-        if y <= 8 {
-            anchor = 0
-            guard !visible else { return nil }
-            visible = true
-        } else if visible {
-            anchor = min(y,anchor)
-            guard y - anchor >= 40 else { return nil }
-            visible = false
-        } else {
-            anchor = max(y,anchor)
-            guard anchor - y >= 16 else { return nil }
-            visible = true
+    func reset() {
+        resetDrag()
+        settled()
+    }
+
+    // A short flick can end before the first scroll update. Only act on a
+    // pending hide once content has actually moved away from the top.
+    func position(y:CGFloat,travel:CGFloat) -> Bool? {
+        atTop = y <= 8
+        canHide = travel >= 96
+        if atTop { return true }
+        if pendingHide && canHide {
+            pendingHide = false
+            return false
         }
-        anchor = y
-        return visible
+        return nil
+    }
+
+    func drag(x:CGFloat,y:CGFloat,projected:CGFloat? = nil) -> Bool? {
+        if vertical == nil {
+            guard max(abs(x),abs(y)) >= 8 else { return nil }
+            pendingHide = false
+            vertical = abs(y) > abs(x)
+        }
+        guard vertical == true else { return nil }
+        // Measure a reversal from the furthest point, even when the user
+        // changes direction without lifting their finger.
+        lowest = min(lowest,y)
+        highest = max(highest,y)
+        let momentum = (projected ?? y) - y
+        if y - lowest >= (momentum >= 60 ? 8 : 12) {
+            highest = y
+            lowest = y
+            pendingHide = false
+            return true
+        }
+        if highest - y >= (momentum <= -60 ? 10 : 28) {
+            lowest = y
+            highest = y
+            pendingHide = atTop && canHide
+            if !atTop && canHide { return false }
+        }
+        return nil
     }
 }
 
@@ -396,6 +423,7 @@ struct Browsing: View {
     @State private var homeImpressions = Set<String>()
     @State private var scroll = HomeScroll()
     @State private var showTabs = true
+    @GestureState private var draggingFeed = false
     @State private var position = ScrollPosition(idType:String.self)
     @State private var pullUp = false
     @State private var launched = false
@@ -544,33 +572,25 @@ struct Browsing: View {
         .contentMargins(.top,feed == .home ? 60 : 0,for:.scrollContent)
         .scrollPosition($position)
         .toolbar(showTabs ? .visible : .hidden,for:.tabBar)
+        .simultaneousGesture(feedDrag)
+        .onChange(of:draggingFeed) { _,active in
+            if !active { scroll.resetDrag() }
+        }
+        .onAppear { restoreBars() }
         .onChange(of:personalized) { _,_ in
-            if feed == .home {
-                scroll = HomeScroll()
-                showTabs = true
-                headerVisibility?(true)
-                position.scrollTo(edge:.top)
-            }
+            if feed == .home { returnToStart() }
         }
-        .onChange(of:homeReturn) { _,_ in
-            scroll = HomeScroll()
-            showTabs = true
-            headerVisibility?(true)
-            position.scrollTo(edge:.top)
-        }
-        .onScrollGeometryChange(for:FeedOffset.self) { FeedOffset($0) } action: { previous,current in
+        .onChange(of:homeReturn) { _,_ in returnToStart() }
+        .onScrollGeometryChange(for:FeedOffset.self) { FeedOffset($0) } action: { _,current in
             if scrollFeedback && scroll.ticks.shouldTick(at:current.y,now:ProcessInfo.processInfo.systemUptime) { TubaHaptic.scrolling.play() }
-            if let show = scroll.movement(to:current.y,layoutChanged:previous.viewport != current.viewport,
-                                          atEnd:current.atEnd) {
-                showTabs = show
-                if feed == .home { headerVisibility?(show) }
-            }
+            setBars(scroll.position(y:current.y,travel:current.travel))
         }
         .onScrollPhaseChange { old,new,context in
             visibility.idle = new == .idle
-            scroll.setInteracting(new == .interacting,at:FeedOffset(context.geometry).y)
-            let offset = context.geometry.contentOffset.y + context.geometry.contentInsets.top
-            scroll.ticks.setDragAnchor(new == .interacting && scrollFeedback ? max(0,offset) : nil)
+            let current = FeedOffset(context.geometry)
+            setBars(scroll.position(y:current.y,travel:current.travel))
+            if new == .idle { scroll.settled() }
+            scroll.ticks.setDragAnchor(new == .interacting && scrollFeedback ? current.y : nil)
             // Require a deliberate drag past the end, never momentum alone.
             guard feed == .home, old == .interacting, new == .idle || new == .decelerating, !busy else { return }
             let g = context.geometry
@@ -593,7 +613,7 @@ struct Browsing: View {
             }
         }
         .onChange(of:key) { _,_ in undoShelf = nil; discoveryTask?.cancel(); shortMetadataTask?.cancel() }
-        .onChange(of:feed) { _,_ in if channelHeader != nil { position.scrollTo(edge:.top) } }
+        .onChange(of:feed) { _,_ in if channelHeader != nil { returnToStart() } }
         .modifier(PreviewSelection(rows:rows,visibility:visibility,preview:preview,enabled:allowPreviews && !busy))
         .onDisappear {
             discoveryTask?.cancel()
@@ -607,6 +627,36 @@ struct Browsing: View {
             let task = Task { await load() }
             await task.value
         }
+    }
+
+    private var feedDrag:some Gesture {
+        DragGesture(minimumDistance:8,coordinateSpace:.global)
+            .updating($draggingFeed) { _,active,_ in active = true }
+            .onChanged { value in
+                setBars(scroll.drag(x:value.translation.width,y:value.translation.height))
+            }
+            .onEnded { value in
+                setBars(scroll.drag(x:value.translation.width,y:value.translation.height,
+                                    projected:value.predictedEndTranslation.height))
+                scroll.resetDrag()
+            }
+    }
+
+    private func setBars(_ visible:Bool?) {
+        guard let visible,showTabs != visible else { return }
+        showTabs = visible
+        headerVisibility?(visible)
+    }
+
+    private func restoreBars() {
+        scroll.reset()
+        showTabs = true
+        headerVisibility?(true)
+    }
+
+    private func returnToStart() {
+        restoreBars()
+        position.scrollTo(edge:.top)
     }
 
     @ViewBuilder private func feedBlocks(_ rows:[Clip]) -> some View {
@@ -913,7 +963,7 @@ struct Browsing: View {
                 print("Home \(stage) data ready after \(started.duration(to:.now))")
             }
             #endif
-            if returnToTop && !result.page.clips.isEmpty { position.scrollTo(edge:.top) }
+            if returnToTop && !result.page.clips.isEmpty { returnToStart() }
             if request == .home && !flowActive && !account.connected && !more && !result.page.clips.isEmpty && !library.privateMode && !TubaApp.testing {
                 library.data.cacheHome(result.page)
             }
