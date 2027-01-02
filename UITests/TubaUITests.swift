@@ -62,6 +62,23 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(pause.waitForExistence(timeout:10))
         let floating = app.buttons["Expand player"].firstMatch
         XCTAssertTrue(floating.waitForExistence(timeout:5))
+        let screen = app.frame
+        let center = floating.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.65))
+        let upperLeft = app.coordinate(withNormalizedOffset:CGVector(dx:0.2,dy:0.2))
+        center.press(forDuration:0.8,thenDragTo:upperLeft,withVelocity:.slow,thenHoldForDuration:0.2)
+        XCTAssertTrue(floating.waitForExistence(timeout:3))
+        XCTAssertLessThan(floating.frame.midX,screen.midX)
+        XCTAssertLessThan(floating.frame.midY,screen.midY)
+        XCTAssertFalse(minimize.exists)
+
+        let lowerRight = app.coordinate(withNormalizedOffset:CGVector(dx:0.8,dy:0.8))
+        floating.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.65))
+            .press(forDuration:0.05,thenDragTo:lowerRight,withVelocity:.fast,thenHoldForDuration:0)
+        XCTAssertTrue(floating.waitForExistence(timeout:3))
+        XCTAssertGreaterThan(floating.frame.midX,screen.midX)
+        XCTAssertGreaterThan(floating.frame.midY,screen.midY)
+        XCTAssertFalse(minimize.exists)
+
         floating.tap()
         XCTAssertTrue(minimize.waitForExistence(timeout:5))
         XCTAssertEqual(app.state, .runningForeground)

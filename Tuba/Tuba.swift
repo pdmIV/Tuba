@@ -444,58 +444,67 @@ private struct FloatingPlayer: View {
                                     height:max(0,proxy.size.height - insets.top - insets.bottom))
                 let width = min(300,max(154,bounds.width * 0.48),max(0,bounds.width - 20))
                 let size = CGSize(width:width,height:width * 9 / 16)
-                tile(clip)
+                tile(clip,bounds:bounds,size:size)
                     .frame(width:size.width,height:size.height)
                     .clipShape(.rect(cornerRadius:12))
                     .shadow(color:.black.opacity(0.35),radius:9,y:3)
                     .contentShape(Rectangle())
-                    .simultaneousGesture(DragGesture(minimumDistance:6,coordinateSpace:.global)
-                        .updating($drag) { value,state,_ in state = value.translation }
-                        .onEnded { value in
-                            let point = corner.center(in:bounds,size:size,translation:value.predictedEndTranslation)
-                            let next = PlayerCorner(right:point.x >= bounds.midX,bottom:point.y >= bounds.midY)
-                            if next != corner { TubaHaptic.swipes.play() }
-                            corner = next
-                        })
                     .position(corner.center(in:bounds,size:size,translation:drag))
                     .animation(reduceMotion ? nil : .snappy(duration:0.25),value:drag == .zero)
             }
         }
     }
 
-    private func tile(_ clip:Clip) -> some View {
-        ZStack(alignment:.top) {
-            Button {
-                TubaHaptic.buttons.play()
-                p.expanded = true
-            } label: {
-                ZStack {
-                    Color.black
-                    if p.audioOnly || p.error != nil {
-                        Poster(clip:clip,size:.compact)
-                    } else {
-                        VideoSurface(player:p.player).allowsHitTesting(false)
-                    }
-                    LinearGradient(colors:[.black.opacity(0.55),.clear],startPoint:.top,endPoint:.center)
-                    if p.loading || p.buffering { ProgressView().tint(.white) }
-                }.contentShape(Rectangle())
+    private func expand() {
+        TubaHaptic.buttons.play()
+        p.expanded = true
+    }
+
+    private func tile(_ clip:Clip,bounds:CGRect,size:CGSize) -> some View {
+        let move = DragGesture(minimumDistance:6,coordinateSpace:.global)
+            .updating($drag) { value,state,_ in state = value.translation }
+            .onEnded { value in
+                let point = corner.center(in:bounds,size:size,translation:value.predictedEndTranslation)
+                let next = PlayerCorner(right:point.x >= bounds.midX,bottom:point.y >= bounds.midY)
+                if next != corner { TubaHaptic.swipes.play() }
+                corner = next
             }
+
+        return ZStack(alignment:.top) {
+            ZStack {
+                Color.black
+                if p.audioOnly || p.error != nil {
+                    Poster(clip:clip,size:.compact)
+                } else {
+                    VideoSurface(player:p.player).allowsHitTesting(false)
+                }
+                LinearGradient(colors:[.black.opacity(0.55),.clear],startPoint:.top,endPoint:.center)
+                if p.loading || p.buffering { ProgressView().tint(.white) }
+            }.contentShape(Rectangle())
+            // Once a drag wins, releasing it cannot also activate the video.
+            .gesture(move.exclusively(before:TapGesture().onEnded { _ in expand() }))
+            .accessibilityElement(children:.ignore)
+            .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Expand player")
             .accessibilityValue(clip.title)
-            .contextMenu {
-                if p.nextClip != nil { Button("Next",systemImage:"forward.end.fill") { p.next() } }
-            }
+            .accessibilityAction { expand() }
             HStack {
                 if p.error != nil {
                     Button("Retry",systemImage:"arrow.clockwise") { p.play(clip,at:p.elapsed) }
+                        .highPriorityGesture(move)
                 } else {
                     Button(p.wantsPlayback ? "Pause" : "Play",systemImage:p.wantsPlayback ? "pause.fill" : "play.fill") {
                         TubaHaptic.buttons.play()
                         p.toggle()
                     }
+                    .highPriorityGesture(move)
+                    .contextMenu {
+                        if p.nextClip != nil { Button("Next",systemImage:"forward.end.fill") { p.next() } }
+                    }
                 }
                 Spacer()
                 Button("Close player",systemImage:"xmark") { TubaHaptic.buttons.play(); p.close() }
+                    .highPriorityGesture(move)
             }.labelStyle(.iconOnly).font(.title3.bold()).buttonStyle(PlayerControlStyle()).shadow(radius:3)
         }.buttonStyle(.plain).foregroundStyle(.white)
     }
