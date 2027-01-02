@@ -93,7 +93,7 @@ struct VideoCard: View {
             previewTime:preview?.resumeOffset(for:clip.id),
             savedPosition:saved
         )
-        p.play(clip,at:offset)
+        p.play(clip,at:offset,preview:preview)
     }
     var body: some View {
         let layout = compact ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) :

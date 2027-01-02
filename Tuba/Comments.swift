@@ -716,6 +716,8 @@ final class DiscussionBuffer {
                 } while !policy.allowSpeculativeMedia || !player.playing || player.buffering
             }
             if !active.ready {
+                try await player.waitForStartup(clip.id)
+                guard active === entry,player.error == nil else { return }
                 let source = await player.discussionSource(for:clip.id)
                 try Task.checkCancellation()
                 guard active === entry,player.current?.id == clip.id,!player.isLive else { return }

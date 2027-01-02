@@ -273,6 +273,38 @@ final class TubaTests: XCTestCase {
         XCTAssertFalse(range.contains(5,duration:9))
         XCTAssertFalse(SponsorRange(segment:[],category:"sponsor",actionType:"skip").contains(4,duration:50))
     }
+    func testWatchCandidateRequiresMatchingPlayableAdaptiveVideo() throws {
+        let url = try XCTUnwrap(URL(string:"https://cdn.googlevideo.com/master.m3u8"))
+        var media = PublicMedia(id:"abcdefghijk",status:"OK",title:"Sample")
+        media.combined = url
+        XCTAssertNil(MediaSource.watchCandidate(media,for:media.id))
+        media.manifest = url
+        XCTAssertEqual(MediaSource.watchCandidate(media,for:media.id)?.url,url)
+        XCTAssertNil(MediaSource.watchCandidate(media,for:"anotherClip"))
+        media.live = true
+        XCTAssertNil(MediaSource.watchCandidate(media,for:media.id))
+        let denied = PublicMedia(id:media.id,status:"ERROR",title:nil,manifest:url)
+        XCTAssertNil(MediaSource.watchCandidate(denied,for:media.id))
+    }
+
+    func testRecentStreamsExpireAndNeverCacheLiveOrUnpreparedSources() throws {
+        var cache = RecentStreams()
+        let url = try XCTUnwrap(URL(string:"https://cdn.googlevideo.com/master.m3u8"))
+        var source = MediaSource(url:url,title:nil,label:"HLS",adaptive:true)
+        cache.remember(source,id:"native",now:0)
+        XCTAssertNil(cache.take("native",now:1))
+        source.master = AudioPriorityMaster(Data())
+        source.live = true
+        cache.remember(source,id:"live",now:1)
+        XCTAssertNil(cache.take("live",now:2))
+        source.live = false
+        for id in ["a","b","c","d"] { cache.remember(source,id:id,now:3) }
+        XCTAssertNil(cache.take("a",now:4))
+        XCTAssertEqual(cache.take("b",now:62)?.url,url)
+        XCTAssertNil(cache.take("b",now:62))
+        XCTAssertNil(cache.take("c",now:63))
+    }
+
     func testAudioPriorityKeepsLowResolutionVideoAndSignedURLs() throws {
         let index = #"""
         #EXTM3U
@@ -289,6 +321,9 @@ final class TubaTests: XCTestCase {
         XCTAssertTrue(result.contains("240.m3u8?sig=x%2By"))
         XCTAssertTrue(result.contains("high.m3u8?itag=234&sig=a%2Bb"))
         XCTAssertNil(AudioPriorityMaster.rewrite(result))
+        XCTAssertEqual(AudioPriorityMaster.rewrite(result,keepValidatedOriginal:true),result)
+        let relative = result.replacingOccurrences(of:"https://cdn.googlevideo.com/240.m3u8",with:"240.m3u8")
+        XCTAssertNil(AudioPriorityMaster.rewrite(relative,keepValidatedOriginal:true))
         for (before,after) in [
             (#"GROUP-ID="hi",LANGUAGE="en""#,#"GROUP-ID="hi",LANGUAGE="es""#),
             (#"GROUP-ID="hi""#,#"GROUP-ID="hi",CHARACTERISTICS="public.accessibility.describes-video""#),

@@ -3,6 +3,11 @@ import SwiftUI
 
 @MainActor @Observable
 final class HomePreview {
+    struct Handoff {
+        let player:AVPlayer?
+        let source:MediaSource
+    }
+    @ObservationIgnored private var prepared:MediaSource?
     private(set) var active:String?
     private(set) var player:AVPlayer?
     @ObservationIgnored private var request:Task<Void,Never>?
@@ -36,7 +41,11 @@ final class HomePreview {
                     source = try media.source(audioOnly:false)
                 }
                 guard let self,!Task.isCancelled,source.live != true else { return }
-                let asset = AVURLAsset(url:source.url)
+                // Prepare the same audio ladder as full playback before buffering.
+                let media = await source.prioritizingAudio()
+                guard !Task.isCancelled,self.active == clip.id else { return }
+                self.prepared = media
+                let asset = media.master?.asset() ?? AVURLAsset(url:media.url)
                 let item = AVPlayerItem(asset:asset)
                 item.preferredPeakBitRate = 900_000
                 item.preferredForwardBufferDuration = 3
@@ -92,9 +101,27 @@ final class HomePreview {
         return Self.resolveStartOffset(previewTime:player.currentTime().seconds,savedPosition:nil)
     }
 
+    func take(for id:String) -> Handoff? {
+        guard active == id,let prepared else { return nil }
+        guard let player,let item = player.currentItem,item.status == .readyToPlay else {
+            let failed = self.player?.currentItem?.status == .failed
+            stop()
+            return failed ? nil : Handoff(player:nil,source:prepared)
+        }
+        player.pause()
+        item.preferredPeakBitRate = 0
+        if let captions { item.select(nil,in:captions) }
+        // Relinquish ownership before stop() so disappearance of the card
+        // cannot detach the active item or discard its buffered segments.
+        self.player = nil
+        stop()
+        return Handoff(player:player,source:prepared)
+    }
+
     func stop() {
         request?.cancel()
         request = nil
+        prepared = nil
         player?.pause()
         player?.replaceCurrentItem(with:nil)
         player = nil

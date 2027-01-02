@@ -79,9 +79,9 @@ struct WatchPlayer: View {
             do { try await Task.sleep(for:.seconds(3)) } catch { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration:0.2)) { visible = false }
         }
-        .task(id:PreviewKey(id:clip.id,ready:!p.loading && p.duration > 0 && !p.isLive,
+        .task(id:PreviewKey(id:clip.id,ready:(p.startupComplete || !p.wantsPlayback) && !p.loading && p.duration > 0 && !p.isLive,
                              sheets:p.previewSheets,source:p.previewVideo)) {
-            guard !p.loading,p.duration > 0,!p.isLive,let item = p.player.currentItem else {
+            guard p.startupComplete || !p.wantsPlayback,!p.loading,p.duration > 0,!p.isLive,let item = p.player.currentItem else {
                 frames.stop()
                 return
             }

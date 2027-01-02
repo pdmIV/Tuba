@@ -3,6 +3,7 @@ import MediaPlayer
 import Observation
 import YouTubeKit
 import UIKit
+import OSLog
 
 struct MediaSource: Sendable {
     let url: URL
@@ -21,7 +22,7 @@ struct MediaSource: Sendable {
     }
 
     static func resolve(_ clip: Clip, audio: Bool, alternate: Bool, page: Task<Page?, Never>? = nil) async throws -> Self {
-        do { return try await primary(clip, audio:audio, alternate:alternate) }
+        do { return try await primary(clip, audio:audio, alternate:alternate,needsTitle:page == nil) }
         catch {
             try Task.checkCancellation()
             if isAccessDenial(error) { throw error }
@@ -30,6 +31,23 @@ struct MediaSource: Sendable {
             return try media.source(audioOnly:audio)
         }
     }
+    // The watch request is already running for metadata. Only accept a
+    // matching, playable HLS manifest here so a progressive file can't win
+    // over adaptive playback. Keep the normal fallback for MP4-only videos.
+    static func opening(_ clip:Clip,page:Task<Page?,Never>) async throws -> Self {
+        try await firstPlayable(page:{
+            guard let media = await page.value?.media,!Task.isCancelled else { return nil }
+            return watchCandidate(media,for:clip.id)
+        },primary:{
+            try await resolve(clip,audio:false,alternate:false,page:page)
+        })
+    }
+
+    static func watchCandidate(_ media:PublicMedia,for id:String) -> Self? {
+        guard media.id == id,media.status == "OK",media.live != true,media.manifest != nil else { return nil }
+        return try? media.source(audioOnly:false)
+    }
+
     static func shortTitle(_ id:String) async -> String? {
         let video = YouTube(videoID:id,methods:[.local])
         return (try? await video.metadata)?.title
@@ -48,7 +66,7 @@ struct MediaSource: Sendable {
             throw DownloadError.unsupported
         } onCancel: { page.cancel() }
     }
-    private static func primary(_ clip: Clip, audio: Bool, alternate: Bool) async throws -> Self {
+    private static func primary(_ clip: Clip, audio: Bool, alternate: Bool,needsTitle:Bool) async throws -> Self {
         #if DEBUG && targetEnvironment(simulator)
         if clip.id == "fixture" || clip.id == "shortA" || clip.id == "shortB" { return try await PlaybackFixture.makeMovie() }
         #endif
@@ -62,9 +80,8 @@ struct MediaSource: Sendable {
         try Task.checkCancellation()
         let hls = try? await video.livestreams.first(where: { $0.streamType == .hls })
         try Task.checkCancellation()
-        // Shorts receive metadata from the parallel watch page and reel batch.
-        // A separate metadata request must never hold up their first frame.
-        let title = !clip.short && clip.channel.isEmpty ? (try? await video.metadata)?.title : nil
+        // During watch playback, the parallel page supplies the title.
+        let title = needsTitle && !clip.short && clip.channel.isEmpty ? (try? await video.metadata)?.title : nil
         try Task.checkCancellation()
         if let hls,clip.live == true || (!audio && !alternate) {
             return Self(url:hls.url,title:title,label:clip.live == true ? "Live HLS" : "Adaptive HLS",adaptive:true)
@@ -110,6 +127,23 @@ enum PlaybackError: LocalizedError {
     }
 }
 
+struct RecentStreams {
+    private var entries:[(id:String,source:MediaSource,created:TimeInterval)] = []
+
+    mutating func remember(_ source:MediaSource,id:String,now:TimeInterval) {
+        entries.removeAll { $0.id == id || now - $0.created >= 60 }
+        guard source.adaptive,source.live != true,source.master != nil else { return }
+        entries.append((id,source,now))
+        if entries.count > 3 { entries.removeFirst() }
+    }
+
+    mutating func take(_ id:String,now:TimeInterval) -> MediaSource? {
+        entries.removeAll { now - $0.created >= 60 }
+        guard let index = entries.firstIndex(where:{ $0.id == id }) else { return nil }
+        return entries.remove(at:index).source
+    }
+}
+
 @MainActor @Observable
 final class Playback {
     private(set) var player = AVPlayer()
@@ -149,7 +183,9 @@ final class Playback {
     var expanded = false
     var playing = false
     var loading = false
-    private(set) var wantsPlayback = false
+    private(set) var wantsPlayback = false {
+        didSet { if !wantsPlayback { releaseStartupWaiters() } }
+    }
     private var waitingForData = false
     private(set) var seekTarget:Double?
     private(set) var seekFailed = false
@@ -228,6 +264,21 @@ final class Playback {
     @ObservationIgnored private var scrubSource:Task<URL?,Never>?
     @ObservationIgnored private var sizeStatus:NSKeyValueObservation?
     @ObservationIgnored private var indexedSource:MediaSource?
+    @ObservationIgnored private var recentStreams = RecentStreams()
+    @ObservationIgnored private var streamSession:UUID?
+    @ObservationIgnored private var displayStatus:NSKeyValueObservation?
+    @ObservationIgnored private var startupWaiters:[UUID:AsyncStream<Void>.Continuation] = [:]
+    @ObservationIgnored private var startupTime:TimeInterval?
+    @ObservationIgnored private var startupPath = "cold"
+    private static let startupLog = Logger(subsystem:"io.github.pdmiv.Tuba",category:"Startup")
+    private(set) var startupComplete = false
+
+    private func milestone(_ stage:String) {
+        guard let startupTime else { return }
+        let ms = Int((ProcessInfo.processInfo.systemUptime - startupTime) * 1000)
+        let path = startupPath
+        Self.startupLog.info("Playback \(path,privacy:.public) \(stage,privacy:.public) \(ms) ms")
+    }
     @ObservationIgnored private var itemStatus: NSKeyValueObservation?
     @ObservationIgnored private var bufferStatus:NSKeyValueObservation?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -265,14 +316,14 @@ final class Playback {
 
     // Stop the old audio clock before handing control to the incoming player.
     // A parked item never changes players, so it keeps its decoder and buffer.
-    private func switchSurface(to clip:Clip,allowPool:Bool) -> AVPlayerItem? {
+    private func switchSurface(to clip:Clip,allowPool:Bool,previewPlayer:AVPlayer?) -> AVPlayerItem? {
         let incoming = allowPool ? shortsCache.pool.take(clip.id) : nil
         let previous = shortSlot
         shortSlot = nil
         let keepPrevious = allowPool && previous?.id != clip.id &&
             previous.map { shortsCache.canPark($0.id) } == true &&
             player.currentItem?.status == .readyToPlay && !isLive
-        if incoming != nil || keepPrevious {
+        if incoming != nil || keepPrevious || previewPlayer != nil {
             observations.forEach { $0.invalidate() }
             observations.removeAll()
             if let clock { player.removeTimeObserver(clock); self.clock = nil }
@@ -284,7 +335,8 @@ final class Playback {
                 previous?.releasePlayer()
                 player.replaceCurrentItem(with:nil)
             }
-            player = incoming?.player ?? shortsCache.pool.acquire()
+            player = previewPlayer ?? incoming?.player ?? shortsCache.pool.acquire()
+            player.appliesMediaSelectionCriteriaAutomatically = true
             configurePlayer()
             observePlayer()
         } else {
@@ -301,14 +353,21 @@ final class Playback {
         shortsCache.move(clips,at:index)
         _ = shortsCache.current(clips[index])
     }
-    func play(_ clip: Clip, at offset: Double? = nil, show: Bool = true, retry: Bool = false) {
+    func play(_ clip: Clip, at offset: Double? = nil, show: Bool = true, retry: Bool = false,preview:HomePreview? = nil) {
         if show && clip.short && !expanded && !inShorts {
             prepareShorts([clip],initial:clip.id)
             shortSession = ShortSession(clips:[clip],initial:clip.id,start:offset ?? 0)
             return
         }
+        let began = ProcessInfo.processInfo.systemUptime
+        if !retry { startupTime = began }
+        startupComplete = false
+        releaseStartupWaiters()
         endBoost()
-        if retry || error != nil { shortsCache.discard(clip.id) }
+        if retry || error != nil {
+            shortsCache.discard(clip.id)
+            _ = recentStreams.take(clip.id,now:began)
+        }
         let cached = inShorts && !retry ? shortsCache.current(clip) : nil
         if !retry {
             if current?.id != clip.id {
@@ -326,6 +385,7 @@ final class Playback {
         retried = retry && indexedSource == nil
         wantsResume = false
         player.pause()
+        playing = false
         resetTimeline()
         var original = retry ? indexedSource : nil
         original?.master = nil
@@ -333,7 +393,22 @@ final class Playback {
         let localFile = library.downloads.file(for:clip.id)
         if !inShorts || !clip.short { shortsCache.clear() }
         if localFile != nil { shortsCache.pool.discard(clip.id) }
-        let promoted = switchSurface(to:clip,allowPool:cached != nil && localFile == nil)
+        let regular = !retry && !inShorts && !clip.short && !audioOnly && clip.live != true &&
+            localFile == nil && Clip.valid(clip.id)
+        let handoff = regular && current == nil ? preview?.take(for:clip.id) : nil
+        let session = account?.sessionID
+        if streamSession != session || library.privateMode {
+            recentStreams = RecentStreams()
+            streamSession = session
+        }
+        let reusable = regular && !library.privateMode && handoff == nil
+            ? recentStreams.take(clip.id,now:began) : nil
+        if retry { startupPath = "retry" }
+        else if localFile != nil { startupPath = "local" }
+        else if let handoff { startupPath = handoff.player == nil ? "preview-source" : "preview" }
+        else if reusable != nil { startupPath = "recent" }
+        else { startupPath = inShorts ? "short" : "cold" }
+        let promoted = switchSurface(to:clip,allowPool:cached != nil && localFile == nil,previewPlayer:handoff?.player)
         if current?.id != clip.id || retry || error != nil {
             if !inShorts { watchPage?.cancel() }
             watchPage = nil
@@ -345,7 +420,7 @@ final class Playback {
             previewVideo = nil
             previewSheets = []
             artwork = nil
-            if Clip.valid(clip.id) { loadDetails(clip,cached:cached?.page) }
+            if Clip.valid(clip.id) { loadDetails(clip,cached:cached?.page,deferPage:handoff != nil || reusable != nil || localFile != nil) }
         }
         if current?.id != clip.id { discussion.reset() }
         current = clip
@@ -383,6 +458,11 @@ final class Playback {
                     media = MediaSource(url:local,title:nil,label:"Downloaded MP4",adaptive:false,live:false)
                 } else if let original {
                     media = original
+                } else if let handoff {
+                    media = handoff.source
+                    prepared = handoff.player?.currentItem
+                } else if let reusable {
+                    media = reusable
                 } else if let cached {
                     do {
                         let source = try await cached.source.value
@@ -395,15 +475,23 @@ final class Playback {
                         guard cached.speculative else { throw error }
                         media = try await MediaSource.resolve(clip,audio:false,alternate:false,page:watchPage)
                     }
+                } else if regular,let watchPage {
+                    media = try await MediaSource.opening(clip,page:watchPage)
                 } else {
                     media = try await MediaSource.resolve(clip, audio:audioOnly && !inShorts,alternate:retry,page:watchPage)
                 }
-                if prepared == nil && !retry && !isLive && (!audioOnly || inShorts) {
+                guard token == generation,!Task.isCancelled else { return }
+                milestone("source")
+                if prepared == nil && handoff == nil && !retry && !isLive && (!audioOnly || inShorts) {
                     media = await media.prioritizingAudio()
                 }
                 guard token == generation, !Task.isCancelled else { return }
                 // AVAssetResourceLoader keeps a weak delegate. Retain the index
                 // until this item leaves playback, with the original URL for retry.
+                milestone("manifest")
+                if regular,reusable == nil,!isLive,!library.privateMode,session == account?.sessionID {
+                    recentStreams.remember(media,id:clip.id,now:began)
+                }
                 indexedSource = media.master == nil ? nil : media
                 if let title = media.title { current?.title = title }
                 if let live = media.live { current?.live = live }
@@ -411,12 +499,19 @@ final class Playback {
                 adaptive = media.adaptive
                 let item = prepared ?? AVPlayerItem(asset:media.master?.asset() ?? AVURLAsset(url:media.url))
                 if !media.url.isFileURL && !isLive {
-                    item.preferredForwardBufferDuration = inShorts ? 4 : 12
+                    item.preferredForwardBufferDuration = inShorts ? 4 : 3
+                }
+                if handoff?.player != nil,abs(item.currentTime().seconds - startOffset) < 0.25 {
+                    startOffset = 0
                 }
                 observeItem(item, token: token)
                 if player.currentItem !== item { player.replaceCurrentItem(with:item) }
                 applyQuality()
+                measureFirstFrame(token:token)
                 if inShorts { shortsCache.warmNeighbors() }
+                // AVPlayer's language criteria are already set. Resolve the more
+                // specific track match in parallel with item preparation.
+                await selectPreferredAudio(on:item,token:token)
             } catch {
                 guard token == generation, !Task.isCancelled else { return }
                 loading = false
@@ -431,11 +526,58 @@ final class Playback {
             }
         }
     }
-    private func loadDetails(_ clip:Clip,cached:Task<Page?,Never>?) {
-        let page = cached ?? Task { try? await Catalog.shared.page(.related(clip.id)) }
+    private func measureFirstFrame(token:UUID) {
+        guard (!audioOnly || inShorts),expanded || inShorts else { return }
+        let layer = shortSlot?.layer ?? picture.layer
+        displayStatus = layer.observe(\.isReadyForDisplay,options:[.initial,.new]) { @Sendable [weak self] _,_ in
+            Task { @MainActor [weak self] in
+                guard let self,self.generation == token else { return }
+                self.recordFrameIfReady()
+            }
+        }
+    }
+
+    private func recordFrameIfReady() {
+        guard displayStatus != nil,player.currentItem?.status == .readyToPlay else { return }
+        let surface = shortSlot?.layer ?? picture.layer
+        guard surface.player === player,surface.isReadyForDisplay else { return }
+        milestone("frame-ready")
+        displayStatus?.invalidate()
+        displayStatus = nil
+    }
+
+    private func releaseStartupWaiters() {
+        for waiter in startupWaiters.values { waiter.finish() }
+        startupWaiters.removeAll()
+    }
+
+    // Optional work yields to playback. A paused player should still expose
+    // metadata, comments and scrub previews without requiring a resume.
+    func waitForStartup(_ id:String) async throws {
+        while current?.id == id && !startupComplete && wantsPlayback && error == nil {
+            try Task.checkCancellation()
+            let key = UUID()
+            let (events,continuation) = AsyncStream<Void>.makeStream()
+            startupWaiters[key] = continuation
+            defer { startupWaiters[key] = nil }
+            for await _ in events { }
+        }
+        try Task.checkCancellation()
+        guard current?.id == id else { throw CancellationError() }
+    }
+
+    private func loadDetails(_ clip:Clip,cached:Task<Page?,Never>?,deferPage:Bool) {
+        let page = cached ?? Task<Page?,Never> { [weak self] in
+            if deferPage {
+                do { try await self?.waitForStartup(clip.id) } catch { return nil }
+            }
+            guard !Task.isCancelled else { return nil }
+            return try? await Catalog.shared.page(.related(clip.id))
+        }
         watchPage = page
         artworkRequest?.cancel()
         artworkRequest = Task { [weak self] in
+            do { try await self?.waitForStartup(clip.id) } catch { return }
             if let url = clip.thumbnail,let image = await ArtworkCache.shared.image(for:url),
                !Task.isCancelled,self?.current?.id == clip.id {
                 self?.artwork = Self.makeArtwork(image)
@@ -450,6 +592,7 @@ final class Playback {
                 if self?.related.tags.isEmpty == true { self?.related.tags = meta.tags }
                 if let category = meta.category { self?.current?.category = category }
             }
+            do { try await self?.waitForStartup(clip.id) } catch { return }
             if var result = await page.value, !Task.isCancelled, self?.current?.id == clip.id {
                 if let category = result.media?.category { self?.current?.category = category }
                 if let views = result.media?.views { self?.current?.views = views }
@@ -488,11 +631,12 @@ final class Playback {
                 self?.nowPlaying()
             }
             guard let self,!Task.isCancelled,self.current?.id == clip.id else { return }
-            if clip.short,self.current?.shortTitle == nil {
+            if (clip.short && self.current?.shortTitle == nil) ||
+                (!clip.short && clip.channel.isEmpty && self.current?.title == clip.title && self.related.owner.isEmpty) {
                 // If neither the reel nor the public watch page provided a title,
                 // recover it without blocking stream resolution or a later swipe.
                 if let title = await MediaSource.shortTitle(clip.id),!Task.isCancelled,
-                   self.current?.id == clip.id,self.current?.shortTitle == nil {
+                   self.current?.id == clip.id,(!clip.short || self.current?.shortTitle == nil) {
                     self.current?.title = title
                     self.nowPlaying()
                 }
@@ -685,6 +829,8 @@ final class Playback {
         }
     }
     private func resetTimeline() {
+        displayStatus?.invalidate()
+        displayStatus = nil
         seekID = nil
         seekTarget = nil
         seekFailed = false
@@ -789,6 +935,7 @@ final class Playback {
         }
     }
     func historyModeChanged() {
+        recentStreams = RecentStreams()
         lesson = FlowWatch()
         if library.privateMode {
             watchReporter.reset()
@@ -905,9 +1052,8 @@ final class Playback {
                     self.failed()
                 case .readyToPlay:
                     guard self.loading else { return }
-                    await self.selectPreferredAudio(on:item,token:token)
-                    guard self.generation == token,item === self.player.currentItem,
-                          item.status == .readyToPlay,self.loading else { return }
+                    self.milestone("item-ready")
+                    self.recordFrameIfReady()
                     self.loading = false
                     if self.inShorts { self.shortsCache.warmNeighbors() }
                     self.updateTimeline(item)
@@ -962,7 +1108,17 @@ final class Playback {
                 let playing = status == .playing
                 if self.playing != playing { self.playing = playing }
                 if status == .paused { self.endBoost() }
-                if self.playing { self.loading = false }
+                if self.playing {
+                    self.loading = false
+                    if !self.startupComplete,let item = self.player.currentItem,item.status == .readyToPlay {
+                        self.startupComplete = true
+                        self.releaseStartupWaiters()
+                        self.milestone("playing")
+                        if !self.inShorts,!self.isLive,item.preferredForwardBufferDuration == 3 {
+                            item.preferredForwardBufferDuration = 12
+                        }
+                    }
+                }
                 if !self.playing { self.savePosition() }
                 self.nowPlaying()
             }

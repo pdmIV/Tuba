@@ -77,9 +77,9 @@ final class AudioPriorityMaster:NSObject,AVAssetResourceLoaderDelegate,@unchecke
         }
     }
 
-    static func rewrite(_ input:String) -> String? {
+    static func rewrite(_ input:String,keepValidatedOriginal:Bool = false) -> String? {
         guard input.hasPrefix("#EXTM3U"),input.contains("#EXT-X-STREAM-INF:"),
-              input.contains("TYPE=AUDIO"),!input.contains("#EXT-X-KEY:"),
+              !input.contains("#EXT-X-KEY:"),
               !input.contains("#EXT-X-SESSION-KEY:"),!input.contains("#EXT-X-DEFINE:"),
               !input.contains("#EXT-X-CONTENT-STEERING:") else { return nil }
         var lines = input.replacingOccurrences(of:"\r\n",with:"\n").components(separatedBy:"\n")
@@ -131,7 +131,10 @@ final class AudioPriorityMaster:NSObject,AVAssetResourceLoaderDelegate,@unchecke
             lines[i] = line
             changed = true
         }
-        return changed ? lines.joined(separator:"\n") : nil
+        // AVPlayer can use the fetched bytes even when the audio ladder was
+        // already optimal. Relative child URLs still require the remote base.
+        if changed { return lines.joined(separator:"\n") }
+        return keepValidatedOriginal ? input : nil
     }
 }
 
@@ -144,7 +147,7 @@ extension MediaSource {
               !Task.isCancelled,(response as? HTTPURLResponse)?.statusCode == 200,
               let final = response.url,AudioPriorityMaster.trusted(final.absoluteString),
               data.count <= 2_000_000,let original = String(data:data,encoding:.utf8),
-              let edited = AudioPriorityMaster.rewrite(original) else { return self }
+              let edited = AudioPriorityMaster.rewrite(original,keepValidatedOriginal:true) else { return self }
         var copy = self
         copy.master = AudioPriorityMaster(Data(edited.utf8))
         return copy
