@@ -24,11 +24,24 @@ struct FlowTasteView: View {
     var body: some View {
         let profile = library.flow.state.home
         let persona = profile.persona
+        let collection = TasteCollection(library.flow.state)
         let slot = FlowProfile.slot(Date())
         List {
             Section {
-                Label(persona.title,systemImage:persona.symbol).font(.title2.bold())
-                Text(persona.summary).foregroundStyle(.secondary)
+                VStack(alignment:.leading,spacing:6) {
+                    if let badge = collection.featured {
+                        HStack(spacing:12) {
+                            TasteMedallion(badge:badge)
+                            VStack(alignment:.leading) {
+                                Text(badge.title).font(.title2.bold())
+                                Text("\(badge.medal) · \(persona.title)").foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        Label(persona.title,systemImage:persona.symbol).font(.title2.bold())
+                    }
+                    Text(persona.summary).foregroundStyle(.secondary)
+                }.padding(.vertical,4)
                 ProgressView(value:Double(min(profile.interactions,250)),total:250) {
                     Text("Profile maturity")
                 } currentValueLabel: {
@@ -37,6 +50,26 @@ struct FlowTasteView: View {
                 if library.privateMode {
                     Label("Learning is paused",systemImage:"pause.circle").foregroundStyle(.secondary)
                 }
+                NavigationLink {
+                    TasteBadgesView()
+                } label: {
+                    VStack(alignment:.leading,spacing:5) {
+                        HStack {
+                            Label("Taste badges",systemImage:"medal.fill")
+                            Spacer()
+                            Text("\(collection.medals)/\(collection.total)").monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        if !library.privateMode && !library.flow.storageError {
+                            if let badge = collection.closest, let next = badge.next {
+                                Text("Next · \(TasteBadge.medals[badge.tier+1]) \(badge.title) · \(badge.count) of \(next)")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            } else {
+                                Text("All medals earned").font(.footnote).foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                }.accessibilityIdentifier("taste-badges")
             }
             Section("Taste shape") {
                 let overall = traits(of:profile.general)
@@ -118,6 +151,144 @@ struct FlowTasteView: View {
                   entry.key.range(of:"^UC[A-Za-z0-9_-]{22}$",options:.regularExpression) != nil else { return nil }
             return FeedChannel(id:entry.key,title:title)
         }.prefix(10).map { $0 }
+    }
+}
+
+// Cosmetic goals use the same retained signals as the profiles. No second history
+// or changes to FlowPersona (which influences ranking).
+struct TasteBadge: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    let hint: String
+    let count: Int
+    let goals: [Int]
+
+    var tier: Int { goals.prefix { $0 <= count }.count }
+    static let medals = ["Locked","Bronze","Silver","Gold"]
+    var medal: String { Self.medals[tier] }
+    var next: Int? { goals.first { $0 > count } }
+    var remaining: Int { next.map { $0 - count } ?? .max }
+    var color: Color {
+        switch tier {
+        case 1: .brown
+        case 2: .gray
+        case 3: .orange
+        default: .secondary
+        }
+    }
+}
+
+struct TasteCollection {
+    let badges: [TasteBadge]
+    let featured: TasteBadge?
+    var medals: Int { badges.reduce(0) { $0 + $1.tier } }
+    var total: Int { badges.reduce(0) { $0 + $1.goals.count } }
+    var closest: TasteBadge? {
+        badges.lazy.filter { $0.next != nil }.min { $0.remaining < $1.remaining }
+    }
+
+    init(_ state: FlowState) {
+        let prefs = state.home.preferences ?? FlowPreferences()
+        let channels = state.home.channelScores.reduce(into:0) { count, item in
+            if item.value > 0.5 && !prefs.blockedChannels.contains(item.key) { count += 1 }
+        }
+        let videos = state.home.finished.count
+        let shorts = state.shorts.finished.count
+        let tracks = state.music?.history.count ?? 0
+        let items = [
+            TasteBadge(id:"curator",title:"Curator",symbol:"slider.horizontal.3",
+                       hint:"Choose or boost topics in Interests and searches.",
+                       count:prefs.preferred.count,goals:[1,5,10]),
+            TasteBadge(id:"scout",title:"Channel Scout",symbol:"binoculars.fill",
+                       hint:"Try new channels. Only unblocked channels with an above-neutral rating count.",
+                       count:channels,goals:[3,15,50]),
+            TasteBadge(id:"cinema",title:"Film Buff",symbol:"film.fill",
+                       hint:"Like a video or watch past 85%. Each video counts once.",
+                       count:videos,goals:[5,25,100]),
+            TasteBadge(id:"shorts",title:"Shorts Critic",symbol:"bolt.fill",
+                       hint:"Like a Short or watch past 85%. Each Short counts once.",
+                       count:shorts,goals:[5,25,100]),
+            TasteBadge(id:"music",title:"Crate Digger",symbol:"music.note.list",
+                       hint:"Like a track or play at least half of it in Music. Each track counts once.",
+                       count:tracks,goals:[3,15,50]),
+            TasteBadge(id:"mix",title:"All-Rounder",symbol:"circle.hexagongrid.fill",
+                       hint:"Your lowest count across Film Buff, Shorts Critic and Crate Digger sets your score.",
+                       count:min(videos,shorts,tracks),goals:[3,10,25])
+        ]
+        badges = items
+        featured = items.first { $0.id == prefs.featuredBadge && $0.tier > 0 }
+    }
+}
+
+private struct TasteMedallion: View {
+    let badge: TasteBadge
+    var body: some View {
+        Image(systemName:badge.symbol)
+            .font(.title3.bold())
+            .foregroundStyle(badge.color)
+            .frame(width:46,height:46)
+            .background(badge.color.opacity(0.12),in:Circle())
+            .overlay { Circle().strokeBorder(badge.color.gradient,lineWidth:2) }
+            .accessibilityHidden(true)
+    }
+}
+
+private struct TasteBadgesView: View {
+    @Environment(Library.self) private var library
+    var body: some View {
+        let collection = TasteCollection(library.flow.state)
+        let paused = library.privateMode || library.flow.storageError
+        List {
+            Section {
+                ProgressView(value:Double(collection.medals),total:Double(collection.total)) {
+                    Text("\(collection.medals) of \(collection.total) medals")
+                        .font(.headline)
+                }
+                if !paused {
+                    NavigationLink("Choose interests") { FlowInterests() }
+                }
+            } footer: {
+                Text(paused ? "Learning is paused." : "Earn bronze, silver and gold for each title. Pin a title to Your taste. Medals reflect your current profile and can change when you edit or reset it.")
+            }
+            Section {
+                ForEach(collection.badges) { badge in
+                    VStack(alignment:.leading,spacing:10) {
+                        HStack(spacing:12) {
+                            TasteMedallion(badge:badge)
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(badge.title).font(.headline)
+                                Text(badge.medal).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if badge.tier > 0 {
+                                let pinned = collection.featured?.id == badge.id
+                                Button(pinned ? "Unpin" : "Pin",systemImage:pinned ? "pin.fill" : "pin") {
+                                    let selection = pinned ? nil : badge.id
+                                    library.flow.edit { $0.home.tastes { $0.featuredBadge = selection } }
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(paused)
+                                .accessibilityLabel(pinned ? "Unpin \(badge.title)" : "Pin \(badge.title)")
+                            }
+                        }
+                        Text(badge.hint).font(.subheadline).foregroundStyle(.secondary)
+                        if let next = badge.next {
+                            ProgressView(value:Double(badge.count),total:Double(next)) {
+                                Text("Next · \(TasteBadge.medals[badge.tier+1])")
+                            } currentValueLabel: { Text("\(badge.count) / \(next)") }
+                            .font(.caption.monospacedDigit())
+                        } else {
+                            Label("All three medals earned",systemImage:"checkmark.seal.fill")
+                                .font(.subheadline).foregroundStyle(.tint)
+                        }
+                    }.padding(.vertical,6)
+                }
+            }
+        }
+        .oledList()
+        .navigationTitle("Taste badges")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -62,6 +62,7 @@ struct FlowPreferences:Codable,Sendable {
     var blockedChannels = Set<String>()
     var onboarded = false
     var followRecent = true
+    var featuredBadge: String?
 }
 struct FlowCandidate {
     let clip:Clip

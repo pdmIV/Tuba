@@ -504,6 +504,31 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching:.any)["music-rhythm-0"].firstMatch.waitForExistence(timeout:8))
     }
 
+    @MainActor func testAIIntegrationAndTasteBadges() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture","-flowNeuro","YES","-private","NO"]
+        app.launch()
+        func open(_ name:String) {
+            let button = app.buttons[name].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout:10))
+            if !button.wait(for:\.isHittable,toEqual:true,timeout:2) { app.swipeUp() }
+            XCTAssertTrue(button.wait(for:\.isHittable,toEqual:true,timeout:5))
+            button.tap()
+        }
+        open("Settings")
+        open("AI Integration")
+        XCTAssertTrue(app.navigationBars["AI Integration"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.descendants(matching:.any)["Transcript summaries"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.descendants(matching:.any)["Chapter generation"].firstMatch.waitForExistence(timeout:5))
+        app.navigationBars["AI Integration"].buttons.firstMatch.tap()
+        open("flow-taste")
+        open("taste-badges")
+        XCTAssertTrue(app.navigationBars["Taste badges"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.staticTexts["Curator"].waitForExistence(timeout:8))
+        open("Choose interests")
+        XCTAssertTrue(app.navigationBars["Interests"].waitForExistence(timeout:8))
+    }
+
     @MainActor func testPerformanceSettings() {
         let app = XCUIApplication()
         app.launchArguments = ["-fixture"]

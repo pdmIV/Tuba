@@ -67,7 +67,7 @@ enum CloudCategory: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var summary: String {
         switch self {
-        case .preferences: "Theme, colors, playback, feed, language, Transcript Insights and alert settings."
+        case .preferences: "Theme, colors, playback, feed, language, AI Integration and alert settings."
         case .library: "Watch Later, local likes, dislikes, follows, hidden videos and local playlists."
         case .history: "Encrypted local watch history, progress positions and recent searches (opt-in)."
         case .flowNeuro: "Encrypted video, Shorts, Music (including imported Spotify history) and HomeQuality personalization profiles."

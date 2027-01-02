@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct TranscriptInsightsSettings: View {
+struct AIIntegrationSettings: View {
     @Environment(Library.self) private var library
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
@@ -29,8 +29,17 @@ struct TranscriptInsightsSettings: View {
                 } else if insights.provider == .openAI {
                     LabeledContent("OpenAI model",value:OpenAITranscript.model)
                 }
-            } header: { Text("Transcript analysis") } footer: {
-                Text("Apple Intelligence runs on this device. Remote providers receive captions only when you request a summary or chapters. FlowNeuro can use topics from the selected provider when you watch or rate a video. Discover related videos can use learned topics in YouTube searches.")
+            } header: { Text("AI provider") } footer: {
+                Text("This provider applies to all AI features. Apple Intelligence runs on this device. Remote providers receive captions only when you request a summary or chapters.")
+            }
+
+            Section {
+                Label("Transcript summaries",systemImage:"text.alignleft")
+                Label("Chapter generation",systemImage:"list.number")
+            } header: {
+                Text("AI features")
+            } footer: {
+                Text("Tap a video’s title to request a summary or generate chapters when none are provided. Both use captions and pause with history. FlowNeuro can learn topics from summaries when you watch or rate a video. Discover related videos can use those topics in YouTube searches.")
             }
 
             if insights.keychainError && (insights.provider == .compatible || insights.provider == .openAI) {
@@ -99,7 +108,7 @@ struct TranscriptInsightsSettings: View {
                 }
             }
             }.tubaRowBackground()
-        }.oledList().navigationTitle("Transcript Insights").navigationBarTitleDisplayMode(.inline)
+        }.oledList().navigationTitle("AI Integration").navigationBarTitleDisplayMode(.inline)
             .task(id:insights.provider) {
                 apiKey = ""
                 error = nil
@@ -324,7 +333,7 @@ struct TranscriptInsightSection: View {
                 }
                 if insights.provider == .off || (insights.provider == .openAI && !insights.hasAPIKey)
                     || (insights.provider == .compatible && insights.custom == nil) {
-                    NavigationLink("Set up transcript analysis") { TranscriptInsightsSettings() }
+                    NavigationLink("Set up transcript analysis") { AIIntegrationSettings() }
                 } else {
                     Button("Analyze with \(insights.provider.rawValue)",systemImage:"sparkles") {
                         let page = player.transcriptSource(for:clip.id)
@@ -335,7 +344,7 @@ struct TranscriptInsightSection: View {
                     } else if insights.provider == .compatible,let endpoint = insights.custom {
                         Text("Sends caption text to \(endpoint.url.host ?? "") using \(endpoint.model). Your provider may charge for this request.")
                             .font(.caption).foregroundStyle(.secondary)
-                        NavigationLink("Server settings") { TranscriptInsightsSettings() }
+                        NavigationLink("Server settings") { AIIntegrationSettings() }
                     } else if insights.provider == .apple && !insights.canAnalyze && insights.runningVideo == nil {
                         Text(insights.appleStatus).font(.caption).foregroundStyle(.secondary)
                     }
@@ -356,7 +365,7 @@ struct ChapterRequestSection:View {
                 ProgressView("Finding chapter breaks…")
             } else if insights.provider == .off || (insights.provider == .openAI && !insights.hasAPIKey)
                         || (insights.provider == .compatible && insights.custom == nil) {
-                NavigationLink("Set up AI chapters") { TranscriptInsightsSettings() }
+                NavigationLink("Set up AI chapters") { AIIntegrationSettings() }
             } else {
                 Button("Generate chapters",systemImage:"sparkles") {
                     Task { await insights.generateChapters(clip,player:player) }

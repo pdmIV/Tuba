@@ -309,7 +309,7 @@ enum TranscriptError: LocalizedError {
         case .captionNetwork: "Couldn't download the transcript from YouTube. Check your connection and try again."
         case .noCaptions: "YouTube didn't list any public captions or transcript for this video."
         case .noSummary: "The model didn’t return a usable summary."
-        case .missingKey: "Save an OpenAI API key in Transcript Insights settings."
+        case .missingKey: "Save an OpenAI API key in AI Integration settings."
         case .invalidKey: "Enter a valid API key without spaces."
         case .invalidEndpoint: "Enter a model ID and an HTTPS URL without credentials, query parameters or a fragment."
         case .compatible(401),.compatible(403): "The endpoint rejected the request. Check its API key and model access."

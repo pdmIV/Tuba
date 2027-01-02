@@ -100,7 +100,7 @@ struct CloudPreferencesPayload: Codable, Equatable, Sendable {
         case flowDiscovery
         case flowHistoryLimit
 
-        // Transcript Insights (non-secret configuration only)
+        // AI Integration (non-secret configuration only)
         case transcriptProvider
         case transcriptEndpoint
 

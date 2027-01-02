@@ -421,7 +421,7 @@ final class TranscriptInsights {
     static func appleProblem(_ error:Error) -> String {
         if let message = (error as? TranscriptError)?.errorDescription { return message }
         guard let generation = error as? LanguageModelSession.GenerationError else {
-            return "Apple Intelligence couldn’t generate a summary. Try the on-device test in Transcript Insights settings."
+            return "Apple Intelligence couldn’t generate a summary. Try the on-device test in AI Integration settings."
         }
         switch generation {
         case .assetsUnavailable: return "The Apple Intelligence model is still unavailable. Check its download in iOS Settings."

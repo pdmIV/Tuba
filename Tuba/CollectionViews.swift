@@ -365,14 +365,14 @@ struct Preferences: View {
                             }.accessibilityIdentifier("flow-taste")
                         }
                         NavigationLink {
-                            TranscriptInsightsSettings()
-                        } label: { Label("Transcript Insights",systemImage:"text.bubble") }
+                            AIIntegrationSettings()
+                        } label: { Label("AI Integration",systemImage:"sparkles.rectangle.stack") }
                     }
                     Section("Appearance") {
-                        Toggle("Show Continue Watching",isOn:$showContinue)
                         Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }
                         NavigationLink("Colors") { ColorSettings() }
                         NavigationLink("Haptics") { HapticSettings() }
+                        Toggle("Show Continue Watching",isOn:$showContinue)
                         Toggle("Use classic mini-player bar",isOn:$classicMiniPlayer)
                     }
                     Section("Feeds and Shorts") {
@@ -393,7 +393,7 @@ struct Preferences: View {
                         Toggle("Autoplay related videos",isOn:$player.autoplay)
                         Toggle("Skip creator sponsorships",isOn:$player.skipSponsors)
                     } header: { Text("Playback") } footer: {
-                        Text("Preferred language applies to video audio tracks, previews, captions and Transcript Insights when available. Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback. Optional SponsorBlock sends a four-character hash prefix to sponsor.ajay.app. Pausing history disables lookups.")
+                        Text("Preferred language applies to video audio tracks, previews, captions and AI features when available. Tuba plays program streams and skips separate ad entries. Ads embedded in the stream may still play. YouTube can restrict unofficial playback. Optional SponsorBlock sends a four-character hash prefix to sponsor.ajay.app. Pausing history disables lookups.")
                     }
                     Section {
                         Toggle("Pause history and searches",isOn:$store.privateMode)

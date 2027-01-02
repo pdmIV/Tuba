@@ -1055,6 +1055,54 @@ final class TubaTests: XCTestCase {
         XCTAssertEqual(FlowAction.watch(0.6,0.2).shortWeight,0.06,accuracy:1e-10)
     }
 
+    func testTasteBadgeProgressAndPinning() throws {
+        var state = FlowState()
+        let empty = TasteCollection(state)
+        XCTAssertEqual(empty.total,18)
+        XCTAssertEqual(empty.medals,0)
+        XCTAssertEqual(empty.closest?.id,"curator")
+        let legacy = #"{"preferred":["art"],"blocked":[],"blockedChannels":[],"onboarded":true,"followRecent":true}"#
+        state.home.preferences = try JSONDecoder().decode(FlowPreferences.self,from:Data(legacy.utf8))
+        XCTAssertNil(state.home.preferences?.featuredBadge)
+        let original = state.home.persona
+        state.home.tastes { $0.featuredBadge = "curator" }
+        XCTAssertEqual(TasteCollection(state).featured?.medal,"Bronze")
+        XCTAssertEqual(TasteCollection(state).featured?.next,5)
+        XCTAssertEqual(TasteCollection(state).featured?.remaining,4)
+        state.home.tastes { $0.preferred = Set((0..<5).map { "topic\($0)" }) }
+        let restored = try JSONDecoder().decode(FlowState.self,from:JSONEncoder().encode(state))
+        XCTAssertEqual(TasteCollection(restored).featured?.medal,"Silver")
+        XCTAssertEqual(restored.home.persona,original)
+        state.home.tastes { $0.preferred.removeAll() }
+        XCTAssertNil(TasteCollection(state).featured)
+        XCTAssertEqual(TasteCollection(state).medals,0)
+    }
+
+    func testTasteBadgeCollectionAcrossProfiles() throws {
+        var state = FlowState()
+        state.home.channelScores = ["a":0.7,"b":0.8,"c":0.6,"d":0.5]
+        state.home.tastes { $0.blockedChannels.insert("c") }
+        XCTAssertEqual(TasteCollection(state).medals,0)
+        state.home.tastes { $0.blockedChannels.removeAll() }
+        XCTAssertEqual(TasteCollection(state).medals,1)
+        state.home.finished = (0..<100).map { "video\($0)" }
+        state.shorts.finished = (0..<100).map { "short\($0)" }
+        state.home.tastes { $0.featuredBadge = "mix" }
+        XCTAssertNil(TasteCollection(state).featured)
+        var music = FlowMusic()
+        for i in 0..<50 { music.history["track\(i)"] = [Date()] }
+        state.music = music
+        state.home.channelScores = Dictionary(uniqueKeysWithValues:(0..<50).map { ("channel\($0)",0.7) })
+        state.home.tastes { $0.preferred = Set((0..<10).map { "topic\($0)" }) }
+        let complete = TasteCollection(state)
+        XCTAssertEqual(complete.featured?.medal,"Gold")
+        XCTAssertEqual(complete.medals,complete.total)
+        XCTAssertNil(complete.closest)
+        state.music = nil
+        XCTAssertNil(TasteCollection(state).featured)
+        XCTAssertEqual(TasteCollection(state).medals,12)
+    }
+
     func testFlowPersonaAndOlderProfiles() throws {
         var profile = FlowProfile()
         XCTAssertEqual(profile.persona,.initiate)
