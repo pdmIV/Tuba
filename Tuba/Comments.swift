@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct DiscussionItem: Identifiable, Sendable {
+struct DiscussionItem: Identifiable, Sendable, Codable {
     let id:String
     let author:String
     var authorChannelID:String? = nil
@@ -15,7 +15,12 @@ struct DiscussionItem: Identifiable, Sendable {
     var isPinned = false
     var pinnedLabel:String? = nil
     var isHeartedByCreator = false
-    let timestamps:[CommentTimestamp]
+    // Ranges belong to the decoded String and must be computed again on read.
+    var timestamps:[CommentTimestamp] = []
+    private enum CodingKeys:String,CodingKey {
+        case id,author,authorChannelID,text,replies,token,likes,dislikes,published,playbackSeconds
+        case imageURL,isPinned,pinnedLabel,isHeartedByCreator
+    }
 
     init(id:String,author:String,authorChannelID:String? = nil,text:String,replies:Int = 0,token:String? = nil,likes:Int? = nil,
          dislikes:Int? = nil,published:Date? = nil,imageURL:URL? = nil,isPinned:Bool = false,
@@ -114,12 +119,33 @@ enum CommentPosition {
 enum DiscussionSort:String,CaseIterable {
     case relevance = "Relevance", likes = "Likes", recent = "Recency"
 
-    func order(_ items:[DiscussionItem]) -> [DiscussionItem] {
+    private func precedes(_ lhs:DiscussionItem,_ rhs:DiscussionItem) -> Bool {
         switch self {
-        case .relevance: items
-        case .likes: items.sorted { ($0.likes ?? -1) > ($1.likes ?? -1) }
-        case .recent: items.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
+        case .relevance: false
+        case .likes: (lhs.likes ?? -1) > (rhs.likes ?? -1)
+        case .recent: (lhs.published ?? .distantPast) > (rhs.published ?? .distantPast)
         }
+    }
+
+    func order(_ items:[DiscussionItem]) -> [DiscussionItem] {
+        self == .relevance ? items : items.sorted(by:precedes)
+    }
+
+    func merging(_ incoming:ArraySlice<DiscussionItem>,into existing:[DiscussionItem]) -> [DiscussionItem] {
+        guard !incoming.isEmpty else { return existing }
+        let batch = order(Array(incoming))
+        var merged = [DiscussionItem]()
+        merged.reserveCapacity(existing.count + batch.count)
+        var index = 0
+        for row in batch {
+            while index < existing.count && !precedes(row,existing[index]) {
+                merged.append(existing[index])
+                index += 1
+            }
+            merged.append(row)
+        }
+        merged.append(contentsOf:existing.dropFirst(index))
+        return merged
     }
 }
 
@@ -128,8 +154,11 @@ struct DiscussionStart: Sendable {
     var page:Page?
     var usePublic = false
     var total:Int?
+    var loaded:Int?
     // Each position lives in one 20-second bucket. A seek or playback tick
     // visits just the current bucket and its two neighbors.
+    private var front = 0
+    private var highlights:[Int] = []
     private var moments:[Int:[(time:Double,index:Int)]] = [:]
 
     init(discussion:DiscussionPage,page:Page? = nil,usePublic:Bool = false,total:Int? = nil) {
@@ -140,9 +169,14 @@ struct DiscussionStart: Sendable {
         indexRows(from:0)
     }
 
-    private mutating func indexRows(from first:Int) {
-        for index in first..<discussion.rows.count {
-            let row = discussion.rows[index]
+    private mutating func indexRows(from first:Int,end:Int? = nil) {
+        for position in first..<(end ?? discussion.rows.count) {
+            let row = discussion.rows[position]
+            let index = position - front
+            if position < 24,row.timestamps.isEmpty,row.playbackSeconds == nil {
+                if index < 0 { highlights.insert(index,at:0) }
+                else { highlights.append(index) }
+            }
             if let time = row.playbackSeconds,time.isFinite,time >= 0,time < 1e9 {
                 moments[Int(time / 20),default:[]].append((time,index))
             }
@@ -161,13 +195,14 @@ struct DiscussionStart: Sendable {
 
     mutating func prepend(_ row:DiscussionItem) {
         discussion.rows.insert(row,at:0)
-        moments.removeAll(keepingCapacity:true)
-        indexRows(from:0)
+        front += 1
+        indexRows(from:0,end:1)
     }
 
     var countLabel:String? {
         if let total { return total.formatted(.number.notation(.compactName)) }
-        return discussion.rows.isEmpty ? nil : "\(discussion.rows.count.formatted()) loaded"
+        let count = loaded ?? discussion.rows.count
+        return count == 0 ? nil : "\(count.formatted()) loaded"
     }
 
     @MainActor static func load(clip:Clip,source:Page,account:YouTubeAccount,sort:DiscussionSort = .relevance) async throws -> Self {
@@ -211,14 +246,15 @@ struct DiscussionStart: Sendable {
         return Self(discussion:DiscussionPage(rows:next.discussion,next:next.commentsToken),page:next,usePublic:true,total:next.commentCount ?? base.commentCount)
     }
 
-    func featured(at seconds:Double,duration:Double,keeping currentID:String? = nil) -> DiscussionItem? {
+    func featured(at seconds:Double,duration:Double,keeping currentID:String? = nil,recent:[String] = [],rotateFallback:Bool = false) -> DiscussionItem? {
         guard seconds.isFinite,seconds >= 0,seconds < 1e9 else { return discussion.rows.first }
         let bucket = Int(seconds / 20)
         var winner:Int?
         var best = Double.infinity
         for key in (bucket - 1)...(bucket + 1) {
             guard let entries = moments[key] else { continue }
-            for (time,index) in entries {
+            for (time,keyIndex) in entries {
+                let index = keyIndex + front
                 let gap = abs(time - seconds)
                 guard gap <= 20,duration <= 0 || time <= duration else { continue }
                 let row = discussion.rows[index]
@@ -226,13 +262,20 @@ struct DiscussionStart: Sendable {
                 score -= min(2,log10(Double(max(0,row.likes ?? 0)) + 1))
                 if row.isPinned || row.isHeartedByCreator { score -= 1 }
                 if row.id == currentID { score -= 2 }
+                else if recent.contains(row.id) { score += 4 }
                 if score < best || (score == best && index < (winner ?? Int.max)) {
                     best = score
                     winner = index
                 }
             }
         }
-        return winner.map { discussion.rows[$0] } ?? discussion.rows.first
+        if let winner { return discussion.rows[winner] }
+        // Anchor untimed highlights to playback, so pauses keep the same text
+        // and the same seek always lands on the same highlight.
+        if rotateFallback,seconds >= 45,!highlights.isEmpty {
+            return discussion.rows[highlights[Int(seconds / 45) % highlights.count] + front]
+        }
+        return discussion.rows.first
     }
 }
 
@@ -366,11 +409,16 @@ struct DiscussionFeedState: Sendable {
     var rows:[DiscussionItem] = []
     var cursor:String?
 
-    mutating func append(_ page:DiscussionPage) -> Int {
-        var seen = Set(rows.map(\.id))
+    private var seen = Set<String>()
+
+    mutating func insert(_ row:DiscussionItem) {
+        if seen.insert(row.id).inserted { rows.insert(row,at:0) }
+    }
+
+    mutating func append(_ page:DiscussionPage,allowOverlap:Bool = false) -> Int {
         let fresh = page.rows.filter { seen.insert($0.id).inserted }
         rows += fresh
-        if let next = page.next,next != cursor,!fresh.isEmpty {
+        if let next = page.next,next != cursor,allowOverlap || !fresh.isEmpty {
             cursor = next
         } else {
             cursor = nil
@@ -380,115 +428,321 @@ struct DiscussionFeedState: Sendable {
 
     mutating func reset() {
         rows = []
+        seen.removeAll()
         cursor = nil
     }
 }
 
-// One relevance feed per active video/account. Scrolling and playback share
-// in-flight requests, but background work never instantiates any media views.
+struct DiscussionPacing {
+    static func delay(ahead:Double?,remaining:Double,expensive:Bool,short:Bool,reading:Bool,
+                      count:Int,timed:Int,requestTime:Double) -> Double? {
+        if let ahead,ahead < min(remaining,short ? 1 : 3) { return nil }
+        let density = Double(timed) / Double(max(1,count))
+        var seconds = reading ? 0.75 : (count < 500 ? 1.5 : 3.0)
+        if !reading && count >= 1000 && density < 0.01 { seconds *= 2 }
+        if !reading && count >= 5000 { seconds *= 2 }
+        if (ahead ?? 10) < 6 { seconds *= 2 }
+        if expensive || short { seconds = max(seconds,reading ? 4 : 10) }
+        return max(seconds,min(30,requestTime * 2))
+    }
+}
+
+@MainActor
+final class DiscussionEntry {
+    let video:String
+    let session:UUID
+    let privateMode:Bool
+    let archive:DiscussionArchive
+    var size = DiscussionArchive.Size()
+    var visited = Set<String>()
+    var page:Page?
+    var usePublic = false
+    var total:Int?
+    var next:String?
+    var ready = false
+    var posted:[DiscussionItem] = []
+    var overflow:[DiscussionItem] = []
+    var storageFailed = false
+    var lastRequest:Double = 0
+    var count:Int { size.rows + overflow.count }
+    var canPrefetch:Bool {
+        !storageFailed && size.bytes < (privateMode ? 6 : 96) * 1024 * 1024
+    }
+
+    init(video:String,session:UUID,privateMode:Bool) {
+        self.video = video
+        self.session = session
+        self.privateMode = privateMode
+        archive = DiscussionArchive(memory:privateMode)
+    }
+
+    func matches(_ id:String,_ account:YouTubeAccount,_ mode:Bool) -> Bool {
+        video == id && session == account.sessionID && privateMode == mode
+    }
+
+    func accept(_ batch:DiscussionPage,continuation:Page?,cursor:String?) async throws {
+        if !storageFailed {
+            do { size = try await archive.append(batch.rows) }
+            catch is CancellationError { throw CancellationError() }
+            catch { storageFailed = true }
+        }
+        // If the scratch volume fills, keep the current page and switch to
+        // explicit scrolling. Previously committed pages remain readable.
+        if storageFailed { overflow.append(contentsOf:batch.rows) }
+        if let cursor { visited.insert(cursor) }
+        next = batch.next.flatMap { $0.isEmpty || visited.contains($0) ? nil : $0 }
+        if let continuation {
+            total = total ?? continuation.commentCount
+            page = Page(endpoint:continuation.endpoint,version:continuation.version,
+                        visitor:continuation.visitor,commentsToken:next)
+        }
+        ready = true
+    }
+
+    func rows(after offset:Int) async throws -> [DiscussionItem] {
+        if offset < size.rows { return try await archive.page(after:offset) }
+        return Array(overflow.dropFirst(offset - size.rows).prefix(100))
+    }
+
+    func window(at seconds:Int) async throws -> DiscussionStart {
+        var rows = size.rows > 0 ? try await archive.window(around:seconds) : []
+        rows.append(contentsOf:overflow.prefix(100))
+        var seen = Set<String>()
+        rows = (posted + rows).filter { seen.insert($0.id).inserted }
+        var result = DiscussionStart(discussion:DiscussionPage(rows:rows,next:next),page:page,usePublic:usePublic,total:total)
+        result.loaded = count + posted.count
+        return result
+    }
+}
+
+// Idle entries retain only the continuation and their temporary database.
+@MainActor
+enum RecentDiscussions {
+    private(set) static var entries:[(entry:DiscussionEntry,expires:TimeInterval)] = []
+    private static var expiry:Task<Void,Never>?
+    static var now:TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    static func trim(activeBytes:Int = 0,slots:Int = 10,at time:TimeInterval? = nil) {
+        let cutoff = time ?? now
+        entries.removeAll { $0.expires <= cutoff }
+        var bytes = entries.reduce(activeBytes) { $0 + $1.entry.size.bytes }
+        while !entries.isEmpty && (entries.count > slots || bytes > 100 * 1024 * 1024) {
+            bytes -= entries.removeFirst().entry.size.bytes
+        }
+    }
+
+    static func park(_ entry:DiscussionEntry) {
+        guard entry.ready,!entry.privateMode,!entry.storageFailed else { return }
+        entries.removeAll { $0.entry.video == entry.video && $0.entry.session == entry.session }
+        Task { await entry.archive.releaseWindow() }
+        entries.append((entry,now + 1800))
+        trim()
+        if expiry == nil {
+            expiry = Task {
+                while let deadline = entries.first?.expires {
+                    do { try await Task.sleep(for:.seconds(max(0,deadline - now))) } catch { return }
+                    trim()
+                }
+                expiry = nil
+            }
+        }
+    }
+
+    static func take(_ id:String,session:UUID,privateMode:Bool) -> DiscussionEntry {
+        trim()
+        if !privateMode,let i = entries.firstIndex(where:{ $0.entry.video == id && $0.entry.session == session }) {
+            return entries.remove(at:i).entry
+        }
+        trim(slots:9)
+        return DiscussionEntry(video:id,session:session,privateMode:privateMode)
+    }
+
+    static func clear() {
+        expiry?.cancel()
+        expiry = nil
+        entries.removeAll()
+    }
+}
+
 @MainActor @Observable
 final class DiscussionBuffer {
-    private var video:String?
-    private var session:UUID?
+    private var entry:DiscussionEntry?
     private var snapshot:DiscussionStart?
-    @ObservationIgnored private var ids = Set<String>()
-    @ObservationIgnored private var visited = Set<String>()
-    @ObservationIgnored private var pending:Task<DiscussionStart,Error>?
+    @ObservationIgnored private var pending:Task<Void,Error>?
+    @ObservationIgnored private var windowID = UUID()
+    @ObservationIgnored private var position = 0
+    @ObservationIgnored private var readingUntil:TimeInterval = 0
+    private static var cooldown:TimeInterval = 0
+
+    static func clearRecent(memoryWarning:Bool = false) {
+        RecentDiscussions.clear()
+        if memoryWarning { cooldown = RecentDiscussions.now + 60 }
+    }
 
     func value(for id:String,account:YouTubeAccount) -> DiscussionStart? {
-        video == id && session == account.sessionID ? snapshot : nil
+        entry?.video == id && entry?.session == account.sessionID ? snapshot : nil
     }
 
-    func reset() {
+    func reset(retain:Bool = true) {
         pending?.cancel()
         pending = nil
+        windowID = UUID()
+        if retain,let entry { RecentDiscussions.park(entry) }
+        entry = nil
         snapshot = nil
-        ids.removeAll()
-        visited.removeAll()
-        video = nil
-        session = nil
+        readingUntil = 0
+        position = 0
     }
 
-    func load(clip:Clip,source:Page,account:YouTubeAccount,after cursor:String?) async throws -> DiscussionStart {
+    func invalidateIfNeeded(account:YouTubeAccount,privateMode:Bool) {
+        if let entry,!entry.matches(entry.video,account,privateMode) { reset(retain:false) }
+        Self.clearRecent()
+    }
+
+    private func activate(_ clip:Clip,account:YouTubeAccount,player:Playback) throws -> DiscussionEntry {
         try Task.checkCancellation()
-        if video != clip.id || session != account.sessionID {
-            reset()
-            video = clip.id
-            session = account.sessionID
-        }
-        if let snapshot,cursor == nil || cursor != snapshot.discussion.next { return snapshot }
+        guard player.current?.id == clip.id,!player.isLive else { throw CancellationError() }
+        let mode = player.library.privateMode
+        if let entry,entry.matches(clip.id,account,mode) { return entry }
+        reset(retain:entry?.session == account.sessionID && entry?.privateMode == mode)
+        let active = RecentDiscussions.take(clip.id,session:account.sessionID,privateMode:mode)
+        entry = active
+        position = Self.anchor(player.elapsed)
+        return active
+    }
+
+    static func anchor(_ seconds:Double) -> Int {
+        guard seconds.isFinite,seconds >= 0,seconds < 1e9 else { return 0 }
+        return Int(seconds / 15) * 15
+    }
+
+    func reposition(video:String,at anchor:Int) async {
+        guard let entry,entry.video == video,position != anchor else { return }
+        position = anchor
+        if entry.ready { try? await refresh(entry) }
+    }
+
+    private func refresh(_ active:DiscussionEntry) async throws {
+        guard entry === active else { throw CancellationError() }
+        let ticket = UUID()
+        windowID = ticket
+        let result = try await active.window(at:position)
+        guard entry === active,windowID == ticket else { return }
+        snapshot = result
+    }
+
+    private func fetch(_ active:DiscussionEntry,clip:Clip,source:Page,account:YouTubeAccount,player:Playback) async throws {
+        try Task.checkCancellation()
+        guard active === entry else { throw CancellationError() }
         if let pending { return try await pending.value }
-        let task = Task<DiscussionStart,Error> { [self] in
-            try Task.checkCancellation()
-            if let cursor,snapshot != nil {
-                let batch:DiscussionPage
-                var continuation:Page?
-                if snapshot?.usePublic == true,let base = snapshot?.page {
+        let task = Task<Void,Error> { [self] in
+            let began = RecentDiscussions.now
+            let cursor = active.next
+            let batch:DiscussionPage
+            let continuation:Page?
+            if !active.ready {
+                let first = try await DiscussionStart.load(clip:clip,source:source,account:account)
+                batch = first.discussion
+                continuation = first.page
+                active.total = first.total
+                active.usePublic = first.usePublic
+            } else if let cursor {
+                if active.usePublic,let base = active.page {
                     let page = try await Catalog.shared.page(.related(clip.id),after:base,comments:true)
-                    continuation = page
                     batch = DiscussionPage(rows:page.discussion,next:page.commentsToken)
+                    continuation = page
                 } else {
                     batch = try await account.discussion(video:clip.id,parent:nil,cursor:cursor)
+                    continuation = nil
                 }
-                try Task.checkCancellation()
-                guard session == account.sessionID,video == clip.id else { throw CancellationError() }
-                // Commit only after success so retries can reuse the same cursor.
-                visited.insert(cursor)
-                let fresh = batch.rows.filter { ids.insert($0.id).inserted }
-                let next:String? = batch.next.flatMap { visited.contains($0) || $0.isEmpty ? nil : $0 }
-                snapshot?.page = continuation
-                if snapshot?.total == nil { snapshot?.total = continuation?.commentCount }
-                snapshot?.append(fresh,next:next)
-            } else {
-                let first = try await DiscussionStart.load(clip:clip,source:source,account:account)
-                try Task.checkCancellation()
-                guard session == account.sessionID,video == clip.id else { throw CancellationError() }
-                ids = Set(first.discussion.rows.map(\.id))
-                snapshot = first
-            }
-            guard let snapshot else { throw CancellationError() }
-            return snapshot
+            } else { return }
+            try Task.checkCancellation()
+            guard active === entry,active.matches(clip.id,account,player.library.privateMode) else { throw CancellationError() }
+            active.lastRequest = RecentDiscussions.now - began
+            try await active.accept(batch,continuation:continuation,cursor:cursor)
+            try Task.checkCancellation()
+            guard active === entry else { throw CancellationError() }
+            RecentDiscussions.trim(activeBytes:active.size.bytes,slots:9)
+            position = Self.anchor(player.elapsed)
+            try await refresh(active)
         }
         pending = task
         defer { if pending == task { pending = nil } }
-        return try await task.value
+        try await task.value
+    }
+
+    // A reader consumes locally cached pages before requesting more from YouTube.
+    func read(clip:Clip,source:Page,account:YouTubeAccount,player:Playback,offset:Int,focus:String?) async throws -> (DiscussionStart,Int) {
+        let active = try activate(clip,account:account,player:player)
+        readingUntil = RecentDiscussions.now + 20
+        if !active.ready || (offset >= active.count && active.next != nil) {
+            try await fetch(active,clip:clip,source:source,account:account,player:player)
+        }
+        if snapshot == nil { try await refresh(active) }
+        var rows = try await active.rows(after:offset)
+        try Task.checkCancellation()
+        guard active === entry,active.matches(clip.id,account,player.library.privateMode) else { throw CancellationError() }
+        let end = offset + rows.count
+        if offset == 0 {
+            rows.insert(contentsOf:active.posted,at:0)
+            if let focus,!rows.contains(where:{ $0.id == focus }),
+               let featured = snapshot?.discussion.rows.first(where:{ $0.id == focus }) {
+                rows.insert(featured,at:0)
+            }
+        }
+        let next = end < active.count ? "cached-\(end)" : active.next
+        return (DiscussionStart(discussion:DiscussionPage(rows:rows,next:next),page:active.page,
+                                usePublic:active.usePublic,total:active.total),end)
     }
 
     func record(_ row:DiscussionItem,for id:String,account:YouTubeAccount) {
-        guard video == id,session == account.sessionID else { return }
-        if ids.insert(row.id).inserted { snapshot?.prepend(row) }
+        guard let entry,entry.video == id,entry.session == account.sessionID else { return }
+        entry.posted.insert(row,at:0)
+        snapshot?.prepend(row)
+        snapshot?.loaded = entry.count + entry.posted.count
     }
 
     func prefetch(clip:Clip,player:Playback,account:YouTubeAccount) async {
         guard !Task.isCancelled else { return }
-        if video != clip.id || session != account.sessionID || player.isLive { reset() }
-        guard Clip.valid(clip.id),!player.isLive else { return }
+        if player.isLive || !Clip.valid(clip.id) { reset(); return }
         let policy = ResourcePolicy.shared
         do {
-            if clip.short {
-                // Don't compete with the first frame or short-lived swipes.
+            let active = try activate(clip,account:account,player:player)
+            if active.ready { try await refresh(active) }
+            if clip.short && !active.ready {
                 repeat {
                     try await Task.sleep(for:.seconds(4))
-                    guard player.current?.id == clip.id,!player.isLive else { return }
+                    guard active === entry,player.current?.id == clip.id,!player.isLive else { return }
                 } while !policy.allowSpeculativeMedia || !player.playing || player.buffering
             }
-            let source = await player.discussionSource(for:clip.id)
-            try Task.checkCancellation()
-            guard player.current?.id == clip.id,!player.isLive else { return }
-            _ = try await load(clip:clip,source:source,account:account,after:nil)
-            while snapshot?.discussion.next != nil {
-                // Slow down on cellular, on Shorts, and for very large discussions.
-                // Explicit scrolling still joins or starts the next request immediately.
-                let delay = policy.isExpensiveNetwork || clip.short ? 8 : (ids.count >= 5000 ? 5 : 2)
-                try await Task.sleep(for:.seconds(delay))
-                guard player.current?.id == clip.id,!player.isLive,session == account.sessionID,
-                      let cursor = snapshot?.discussion.next else { return }
-                guard player.playing,!player.buffering,policy.allowSpeculativeMedia,
-                      UIApplication.shared.applicationState == .active else { continue }
-                _ = try await load(clip:clip,source:source,account:account,after:cursor)
+            if !active.ready {
+                let source = await player.discussionSource(for:clip.id)
+                try Task.checkCancellation()
+                guard active === entry,player.current?.id == clip.id,!player.isLive else { return }
+                if !active.ready { try await fetch(active,clip:clip,source:source,account:account,player:player) }
+            }
+            var last = RecentDiscussions.now
+            while active.next != nil && active.canPrefetch {
+                try await Task.sleep(for:.seconds(1))
+                guard active === entry,active.matches(clip.id,account,player.library.privateMode),
+                      player.current?.id == clip.id,!player.isLive else { return }
+                let now = RecentDiscussions.now
+                guard now >= Self.cooldown,player.playing,!player.buffering,!player.loading,
+                      policy.allowSpeculativeMedia,UIApplication.shared.applicationState == .active else { continue }
+                let time = player.elapsed
+                let range = player.buffered.first { $0.contains(time) }
+                if range == nil && !player.buffered.isEmpty { continue }
+                let ahead = range.map { ($0.upperBound - time) / max(0.1,Double(player.speed)) }
+                let remaining = player.duration > 0 ? (player.duration - time) / max(0.1,Double(player.speed)) : .infinity
+                guard let delay = DiscussionPacing.delay(ahead:ahead,remaining:remaining,
+                    expensive:policy.isExpensiveNetwork,short:clip.short,reading:now < readingUntil,
+                    count:active.count,timed:active.size.timed,requestTime:active.lastRequest),
+                    now - last >= delay,active.next != nil,active.canPrefetch else { continue }
+                try await fetch(active,clip:clip,source:Page(),account:account,player:player)
+                last = RecentDiscussions.now
             }
         } catch {
-            // Leave the last good cursor available for an explicit scroll/retry.
+            // The panel can retry the last successful continuation.
         }
     }
 }
@@ -540,7 +794,8 @@ struct CommentsInlinePanel: View {
         if let total = buffer.value(for:clip.id,account:account)?.total ?? source.commentCount {
             return total.formatted(.number.notation(.compactName))
         }
-        return loadedCount > 0 ? "\(loadedCount.formatted()) loaded" : nil
+        let count = max(loadedCount,buffer.value(for:clip.id,account:account)?.loaded ?? 0)
+        return count > 0 ? "\(count.formatted()) loaded" : nil
     }
 
     var body: some View {
@@ -589,6 +844,8 @@ private struct CommentsPanelContent: View {
     @Environment(YouTubeAccount.self) private var account
     @Environment(Playback.self) private var playback
     @State private var state = DiscussionFeedState()
+    @State private var offset = 0
+    @State private var sortedRows:[DiscussionItem] = []
     @State private var page:Page?
     @State private var busy = false
     @State private var problem:String?
@@ -603,7 +860,14 @@ private struct CommentsPanelContent: View {
     @State private var scrolledToFocus = false
     @FocusState private var focused:Bool
 
-    private var ordered:[DiscussionItem] { sort.order(state.rows) }
+    private var ordered:[DiscussionItem] { sort == .relevance ? state.rows : sortedRows }
+
+    private func updateOrder(appended:Int? = nil) {
+        if sort == .relevance { sortedRows = [] }
+        else if let appended,sortedRows.count + appended == state.rows.count {
+            sortedRows = sort.merging(state.rows.suffix(appended),into:sortedRows)
+        } else { sortedRows = sort.order(state.rows) }
+    }
 
     var body: some View {
         ScrollViewReader { reader in
@@ -672,6 +936,8 @@ private struct CommentsPanelContent: View {
         }
         .task(id:sort == .recent) {
             state.reset()
+            offset = 0
+            sortedRows = []
             onCountChange?(0)
             page = nil
             started = false
@@ -680,14 +946,7 @@ private struct CommentsPanelContent: View {
             scrolledToFocus = false
             await load()
         }
-        .onChange(of:buffer.value(for:clip.id,account:account)?.discussion.rows.count) { _,_ in
-            // Append only. Leave a visible likes/recency sort untouched.
-            guard started,!busy,sort == .relevance,let latest = buffer.value(for:clip.id,account:account) else { return }
-            merge(latest)
-        }
-        .onChange(of:sort) { previous,sort in
-            if previous == .likes,sort == .relevance,let latest = buffer.value(for:clip.id,account:account) { merge(latest) }
-        }
+        .onChange(of:sort) { _,_ in updateOrder() }
         .accountProblem($postError)
     }
 
@@ -827,7 +1086,8 @@ private struct CommentsPanelContent: View {
             if let target { posted[target.id,default:[]].append(row) }
             else {
                 row.playbackSeconds = row.playbackSeconds ?? position
-                state.rows.insert(row,at:0)
+                state.insert(row)
+                updateOrder()
                 buffer.record(row,for:clip.id,account:account)
                 onCountChange?(state.rows.count)
             }
@@ -844,9 +1104,14 @@ private struct CommentsPanelContent: View {
         defer { busy = false }
         do {
             if sort != .recent {
-                let latest = try await buffer.load(clip:clip,source:source,account:account,after:state.cursor)
+                let (latest,end) = try await buffer.read(clip:clip,source:source,account:account,
+                                                         player:playback,offset:offset,focus:focusID)
                 try Task.checkCancellation()
-                merge(latest)
+                apply(latest)
+                offset = end
+                let added = state.append(latest.discussion,allowOverlap:true)
+                updateOrder(appended:added)
+                onCountChange?(state.rows.count)
                 return
             }
             let result:DiscussionPage
@@ -866,7 +1131,8 @@ private struct CommentsPanelContent: View {
                 result = DiscussionPage(rows:next.discussion,next:next.commentsToken)
             }
             try Task.checkCancellation()
-            _ = state.append(result)
+            let added = state.append(result)
+            updateOrder(appended:added)
             onCountChange?(state.rows.count)
         } catch AccountError.disabled {
             disabled = true
@@ -878,13 +1144,6 @@ private struct CommentsPanelContent: View {
                     : "Couldn’t load more comments."
             }
         }
-    }
-
-    private func merge(_ start:DiscussionStart) {
-        apply(start)
-        state.rows = start.discussion.rows
-        state.cursor = start.discussion.next
-        onCountChange?(state.rows.count)
     }
 
     private func apply(_ start:DiscussionStart) {

@@ -105,6 +105,9 @@ struct TubaApp: App {
                         spotify.syncIfNeeded(into: player.library.flow, privateMode: player.library.privateMode)
                     }
                 }
+                .onChange(of:account.sessionID) { _,_ in
+                    player.discussion.invalidateIfNeeded(account:account,privateMode:player.library.privateMode)
+                }
                 .onChange(of: account.channel?.id) { _, channelID in
                     cloud.refreshAccountBinding()
                     if scene == .active {
@@ -112,6 +115,7 @@ struct TubaApp: App {
                     }
                 }
                 .onChange(of: player.library.privateMode) { _, paused in
+                    player.discussion.invalidateIfNeeded(account:account,privateMode:paused)
                     if paused {
                         account.homeSession.stopReading(cancelReports: true)
                         spotify.stopAutoSync()
@@ -123,6 +127,7 @@ struct TubaApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     account.homeSession.stopReading(cancelReports: true)
+                    DiscussionBuffer.clearRecent(memoryWarning:true)
                     Task { await ArtworkCache.shared.trim() }
                 }
                 .onChange(of:scene) { _,phase in

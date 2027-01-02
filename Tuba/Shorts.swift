@@ -281,7 +281,7 @@ struct ShortsPlayer: View {
         .onReceive(NotificationCenter.default.publisher(for:Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             p.shortsCache.updatePolicy()
         }
-        .task(id:(p.current?.id ?? "") + account.sessionID.uuidString) {
+        .task(id:(p.current?.id ?? "") + account.sessionID.uuidString + (library.privateMode ? "-private" : "")) {
             guard let clip = p.current,clips.indices.contains(index),clips[index].id == clip.id else { return }
             await commentBuffer.prefetch(clip:clip,player:p,account:account)
         }
@@ -291,7 +291,7 @@ struct ShortsPlayer: View {
                 LiveChatView(clip:item,source:p.related,detents:[Self.commentsSheetDetent])
             } else {
                 CommentsView(clip:item,source:p.related,buffer:commentBuffer,detents:[Self.commentsSheetDetent])
-                    .id(account.sessionID)
+                    .id(account.sessionID.uuidString + (library.privateMode ? "-private" : ""))
             }
         }
         .sheet(item:$channelClip) { owner in

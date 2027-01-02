@@ -187,7 +187,7 @@ struct WatchView: View {
         }.modifier(FeedScrollFeedback()).id(clip.id)
     }
 
-    private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString + (p.isLive ? "-live" : "") }
+    private func commentKey(_ clip:Clip) -> String { clip.id + account.sessionID.uuidString + (p.isLive ? "-live" : "") + (library.privateMode ? "-private" : "") }
 
     @ViewBuilder private func channel(_ clip:Clip) -> some View {
         let channels = clip.channels
@@ -280,6 +280,7 @@ private struct FeaturedComment: View {
     @AppStorage("timestampRGB") private var timestampRGB = Palette.red
     @Environment(Playback.self) private var playback
     @State private var selectedID:String?
+    @State private var recent:[String] = []
     @Environment(YouTubeAccount.self) private var account
     let videoID:String
     let buffer:DiscussionBuffer
@@ -287,7 +288,7 @@ private struct FeaturedComment: View {
 
     var body:some View {
         if let discussion = buffer.value(for:videoID,account:account),
-           let row = discussion.featured(at:playback.elapsed,duration:playback.duration,keeping:selectedID) {
+           let row = discussion.featured(at:playback.elapsed,duration:playback.duration,keeping:selectedID,recent:recent,rotateFallback:true) {
             VStack(alignment:.leading,spacing:7) {
                 Button { TubaHaptic.buttons.play(); open(row.id) } label: {
                     HStack {
@@ -326,7 +327,15 @@ private struct FeaturedComment: View {
                     }.buttonStyle(.plain)
                 }
             }.padding(12).tubaCardBackground(in:.rect(cornerRadius:14))
-                .onChange(of:row.id,initial:true) { _,id in selectedID = id }
+                .task(id:DiscussionBuffer.anchor(playback.elapsed)) {
+                    await buffer.reposition(video:videoID,at:DiscussionBuffer.anchor(playback.elapsed))
+                }
+                .onChange(of:row.id,initial:true) { _,id in
+                    if let previous = selectedID,previous != id {
+                        recent = Array(([previous] + recent.filter { $0 != previous }).prefix(6))
+                    }
+                    selectedID = id
+                }
         }
     }
 }

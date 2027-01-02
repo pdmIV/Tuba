@@ -2,6 +2,111 @@ import XCTest
 @testable import Tuba
 
 final class CommentsTests: XCTestCase {
+    @MainActor func testArchivePagingSeekingAndRestoringTimestamps() async throws {
+        for memory in [true,false] {
+            let archive = DiscussionArchive(memory:memory)
+            let rows = (0..<200).map { DiscussionItem(id:String($0),author:"A",text:"Untimed") }
+            let late = DiscussionItem(id:"late",author:"Jo",text:"🎧 12:30",token:"reply",playbackSeconds:812)
+            let pinned = DiscussionItem(id:"pin",author:"B",text:"Read this",isPinned:true)
+            _ = try await archive.append(rows)
+            let size = try await archive.append([rows[0],late,pinned,late])
+            XCTAssertEqual(size.rows,202)
+            XCTAssertEqual(size.timed,1)
+            XCTAssertGreaterThan(size.bytes,0)
+            let first = try await archive.page(after:0)
+            let end = try await archive.page(after:200)
+            XCTAssertEqual(first.count,100)
+            XCTAssertEqual(end.map(\.id),["late","pin"])
+            XCTAssertEqual(end[0].timestamps.map(\.seconds),[750])
+            XCTAssertEqual(end[0].token,"reply")
+            let beginning = try await archive.window(around:0)
+            XCTAssertTrue(beginning.contains { $0.isPinned })
+            XCTAssertFalse(beginning.contains { $0.id == late.id })
+            await archive.releaseWindow()
+            let nearby = try await archive.window(around:750)
+            XCTAssertEqual(nearby.filter { $0.id == late.id }.count,1)
+            let feed = DiscussionStart(discussion:DiscussionPage(rows:nearby))
+            XCTAssertEqual(feed.featured(at:812,duration:900)?.id,"late")
+        }
+    }
+
+    @MainActor func testIdleCacheLimitsAndIsolation() {
+        RecentDiscussions.clear()
+        defer { RecentDiscussions.clear() }
+        let session = UUID()
+        func make(_ id:String,_ mode:Bool = false) -> DiscussionEntry {
+            let entry = DiscussionEntry(video:id,session:session,privateMode:mode)
+            entry.ready = true
+            entry.size.bytes = 1024 * 1024
+            return entry
+        }
+        RecentDiscussions.park(make("private",true))
+        XCTAssertTrue(RecentDiscussions.entries.isEmpty)
+        for n in 0..<11 { RecentDiscussions.park(make(String(n))) }
+        XCTAssertEqual(RecentDiscussions.entries.count,10)
+        XCTAssertEqual(RecentDiscussions.entries.first?.entry.video,"1")
+        let original = RecentDiscussions.take("1",session:session,privateMode:false)
+        XCTAssertTrue(original.ready)
+        RecentDiscussions.park(original)
+        RecentDiscussions.trim(activeBytes:99 * 1024 * 1024)
+        XCTAssertEqual(RecentDiscussions.entries.count,1)
+        XCTAssertTrue(RecentDiscussions.entries.first?.entry === original)
+        XCTAssertFalse(RecentDiscussions.take("1",session:UUID(),privateMode:false).ready)
+        XCTAssertFalse(RecentDiscussions.take("1",session:session,privateMode:true).ready)
+        RecentDiscussions.trim(at:RecentDiscussions.now + 1801)
+        XCTAssertTrue(RecentDiscussions.entries.isEmpty)
+    }
+
+    func testUntimedHighlightsStayStableUntilNextInterval() {
+        let rows = ["a","b","c"].map { DiscussionItem(id:$0,author:"A",text:"Untimed") }
+        let feed = DiscussionStart(discussion:DiscussionPage(rows:rows))
+        XCTAssertEqual(feed.featured(at:44,duration:150,rotateFallback:true)?.id,"a")
+        XCTAssertEqual(feed.featured(at:45,duration:150,rotateFallback:true)?.id,"b")
+        XCTAssertEqual(feed.featured(at:89,duration:150,rotateFallback:true)?.id,"b")
+        XCTAssertEqual(feed.featured(at:135,duration:150,rotateFallback:true)?.id,"a")
+    }
+
+    func testIncrementalSortPreservesTies() {
+        let rows = [12,8,4,8,20,1].enumerated().map { index,likes in
+            DiscussionItem(id:String(index),author:"A",text:"Hi",likes:likes,
+                           published:Date(timeIntervalSince1970:Double(likes)))
+        }
+        for sort in DiscussionSort.allCases {
+            let first = sort.order(Array(rows.prefix(3)))
+            let merged = sort.merging(rows.suffix(3),into:first)
+            XCTAssertEqual(merged.map(\.id),sort.order(rows).map(\.id))
+        }
+    }
+
+    func testAdaptivePrefetchPrioritizesPlayback() {
+        func delay(_ ahead:Double,reading:Bool = false,cellular:Bool = false,timed:Int = 50) -> Double {
+            DiscussionPacing.delay(ahead:ahead,remaining:120,expensive:cellular,short:false,
+                reading:reading,count:2000,timed:timed,requestTime:0.2) ?? .infinity
+        }
+        XCTAssertEqual(delay(1,reading:true),Double.infinity)
+        XCTAssertGreaterThan(delay(4),delay(12))
+        XCTAssertGreaterThan(delay(12,cellular:true),delay(12))
+        XCTAssertGreaterThan(delay(12,timed:0),delay(12))
+        XCTAssertLessThan(delay(12,reading:true),delay(12))
+    }
+
+    @MainActor func testContinuationCyclesAndPostedRows() async throws {
+        let entry = DiscussionEntry(video:"test",session:UUID(),privateMode:true)
+        let row = DiscussionItem(id:"a",author:"A",text:"0:10")
+        try await entry.accept(DiscussionPage(rows:[row],next:"a"),continuation:nil,cursor:nil)
+        try await entry.accept(DiscussionPage(rows:[row],next:"b"),continuation:nil,cursor:"a")
+        try await entry.accept(DiscussionPage(rows:[row],next:"a"),continuation:nil,cursor:"b")
+        XCTAssertNil(entry.next)
+        XCTAssertEqual(entry.count,1)
+        var feed = try await entry.window(at:0)
+        feed.prepend(DiscussionItem(id:"b",author:"B",text:"0:40"))
+        feed.prepend(DiscussionItem(id:"c",author:"C",text:"1:10"))
+        feed.append([DiscussionItem(id:"d",author:"D",text:"1:40")],next:nil)
+        for (time,id) in [(10.0,"a"),(40.0,"b"),(70.0,"c"),(100.0,"d")] {
+            XCTAssertEqual(feed.featured(at:time,duration:120)?.id,id)
+        }
+    }
+
     func testVideoTotalsAreIndependentOfThreadCount() throws {
         let entry = Data(#"{"commentsEntryPointHeaderRenderer":{"commentCount":{"simpleText":"2.7K"}}}"#.utf8)
         XCTAssertEqual(try FeedParser.parse(entry).commentCount,2700)
