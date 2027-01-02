@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import MediaPlayer
 import Observation
 import YouTubeKit
@@ -54,6 +54,20 @@ struct MediaSource: Sendable {
         })
     }
 
+    static func audioOpening(_ clip:Clip,page:Task<Page?,Never>) async throws -> Self {
+        try await firstPlayable(page:{
+            guard let media = await page.value?.media,media.id == clip.id,!Task.isCancelled,
+                  media.status == "OK",media.live != true else { return nil }
+            if let audio = try? media.source(audioOnly:true) { return audio }
+            guard let manifest = watchCandidate(media,for:clip.id) else { return nil }
+            let indexed = await manifest.prioritizingAudio()
+            guard let url = indexed.master?.audioPlaylist(preferred:PreferredLanguage.resolvedCode()) else { return nil }
+            return MediaSource(url:url,title:media.title,label:"Audio HLS",adaptive:false,live:false)
+        },primary:{
+            try await primary(clip,audio:true,alternate:false,needsTitle:false)
+        })
+    }
+
     static func watchCandidate(_ media:PublicMedia,for id:String) -> Self? {
         guard media.id == id,media.status == "OK",media.live != true,media.manifest != nil else { return nil }
         return try? media.source(audioOnly:false)
@@ -89,26 +103,34 @@ struct MediaSource: Sendable {
         let video = YouTube(videoID: clip.id, methods: [.local])
         try await video.checkAvailability()
         try Task.checkCancellation()
+        if audio {
+            guard clip.live != true else { throw PlaybackError.unsupported }
+            let streams = try await video.streams.filter { $0.isNativelyPlayable }
+            try Task.checkCancellation()
+            guard let track = streams.filterAudioOnly().highestAudioBitrateStream() else { throw PlaybackError.unsupported }
+            try await track.waitUntilAvailable()
+            try Task.checkCancellation()
+            return Self(url:track.url,title:nil,label:"Audio",adaptive:false,live:false)
+        }
         let hls = try? await video.livestreams.first(where: { $0.streamType == .hls })
         try Task.checkCancellation()
         // During watch playback, the parallel page supplies the title.
         let title = needsTitle && !clip.short && clip.channel.isEmpty ? (try? await video.metadata)?.title : nil
         try Task.checkCancellation()
-        if let hls,clip.live == true || (!audio && !alternate) {
+        if let hls,clip.live == true || !alternate {
             return Self(url:hls.url,title:title,label:clip.live == true ? "Live HLS" : "Adaptive HLS",adaptive:true)
         }
         if clip.live == true { throw PlaybackError.unsupported }
         let streams = try await video.streams.filter { $0.isNativelyPlayable }
         try Task.checkCancellation()
-        let chosen = audio ? streams.filterAudioOnly().highestAudioBitrateStream() :
-            streams.filterVideoAndAudio().highestResolutionStream()
+        let chosen = streams.filterVideoAndAudio().highestResolutionStream()
         guard let chosen else {
             if let hls { return Self(url: hls.url, title: title, label: "Adaptive HLS", adaptive: true) }
             throw PlaybackError.unsupported
         }
         try await chosen.waitUntilAvailable()
         try Task.checkCancellation()
-        let format = chosen.videoResolution.map { "\($0)p" } ?? (audio ? "Audio" : "Video")
+        let format = chosen.videoResolution.map { "\($0)p" } ?? "Video"
         return Self(url: chosen.url, title: title, label: format, adaptive: false)
     }
 }
@@ -225,7 +247,8 @@ final class Playback {
     var isLive:Bool { current?.live ?? liveTimeline }
     var format = ""
     var adaptive = false
-    var audioOnly = false
+    private(set) var audioOnly = false
+    @ObservationIgnored private var audioTimeout:Task<Void,Never>?
     var repeatOne = false
     var inShorts = false
     var shortSession: ShortSession?
@@ -246,6 +269,10 @@ final class Playback {
     }
     let discussion = DiscussionBuffer()
     var related = Page()
+    var chapters:[Chapter] {
+        guard related.chapters.isEmpty,let current,!library.privateMode,!isLive else { return related.chapters }
+        return library.transcriptInsights.chapters(for:current.id)
+    }
     var loadingUpNext = false
     private(set) var previewVideo:URL?
     private(set) var previewSheets:[ScrubSheet] = []
@@ -385,12 +412,46 @@ final class Playback {
         shortsCache.move(clips,at:index)
         _ = shortsCache.current(clips[index])
     }
+    func toggleAudioOnly() {
+        guard let current,!inShorts,!isLive,!picture.active else { return }
+        let time = player.currentTime().seconds
+        let position = seekTarget ?? (time.isFinite && !loading && error == nil ? time : elapsed)
+        let resume = wantsPlayback || error != nil
+        audioOnly.toggle()
+        play(current,at:position,show:false)
+        if !resume { pause() }
+    }
+
+    private func watchAudioStartup(_ token:UUID) {
+        audioTimeout?.cancel()
+        audioTimeout = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(12)) } catch { return }
+            guard let self,self.generation == token,self.audioOnly,!self.startupComplete,self.error == nil,
+                  self.loading || self.seekTarget != nil || self.wantsPlayback else { return }
+            self.elapsed = self.seekTarget ?? self.elapsed
+            self.generation = UUID()
+            self.request?.cancel()
+            self.resetTimeline()
+            self.player.pause()
+            self.player.replaceCurrentItem(with:nil)
+            self.playing = false
+            self.loading = false
+            self.wantsPlayback = false
+            self.error = "Audio timed out. Retry or return to video."
+        }
+    }
+
     func play(_ clip: Clip, at offset: Double? = nil, show: Bool = true, retry: Bool = false,preview:HomePreview? = nil) {
         if show && clip.short && !expanded && !inShorts {
             prepareShorts([clip],initial:clip.id)
             shortSession = ShortSession(clips:[clip],initial:clip.id,start:offset ?? 0)
             return
         }
+        if clip.live == true || clip == .sample { audioOnly = false }
+        let audio = audioOnly && !inShorts
+        let autoStart = !audio || !retry || wantsPlayback
+        let rendition = audio && !retry && current?.id == clip.id
+            ? indexedSource?.master?.audioPlaylist(preferred:PreferredLanguage.resolvedCode(for:preferredLanguage)) : nil
         let began = ProcessInfo.processInfo.systemUptime
         if !retry { startupTime = began }
         startupComplete = false
@@ -419,7 +480,8 @@ final class Playback {
         player.pause()
         playing = false
         resetTimeline()
-        var original = retry ? indexedSource : nil
+        if audio { watchAudioStartup(token) }
+        var original = retry && !audio ? indexedSource : nil
         original?.master = nil
         indexedSource = nil
         let localFile = library.downloads.file(for:clip.id)
@@ -465,7 +527,7 @@ final class Playback {
         adaptive = false
         liveTimeline = false
         loading = true
-        wantsPlayback = true
+        wantsPlayback = autoStart
         duration = 0
         let start = offset ?? (library.privateMode ? nil : library.data.position[clip.id]) ?? 0
         startOffset = clip.live != true && start.isFinite ? max(0,start) : 0
@@ -491,7 +553,19 @@ final class Playback {
                 var media:MediaSource
                 var prepared:AVPlayerItem?
                 if let local = localFile {
-                    media = MediaSource(url:local,title:nil,label:"Downloaded MP4",adaptive:false,live:false)
+                    media = MediaSource(url:local,title:nil,label:audio ? "Downloaded audio" : "Downloaded MP4",adaptive:false,live:false)
+                    if audio {
+                        let asset = AVURLAsset(url:local)
+                        let composition = AVMutableComposition()
+                        guard let track = try await asset.loadTracks(withMediaType:.audio).first,
+                              let output = composition.addMutableTrack(withMediaType:.audio,preferredTrackID:kCMPersistentTrackID_Invalid)
+                        else { throw PlaybackError.unsupported }
+                        let range = try await track.load(.timeRange)
+                        try output.insertTimeRange(range,of:track,at:.zero)
+                        prepared = AVPlayerItem(asset:composition)
+                    }
+                } else if let rendition {
+                    media = MediaSource(url:rendition,title:nil,label:"Audio HLS",adaptive:false,live:false)
                 } else if let original {
                     media = original
                 } else if let handoff {
@@ -511,10 +585,12 @@ final class Playback {
                         guard cached.speculative else { throw error }
                         media = try await MediaSource.resolve(clip,audio:false,alternate:false,page:watchPage)
                     }
+                } else if audio,!retry,let watchPage {
+                    media = try await MediaSource.audioOpening(clip,page:watchPage)
                 } else if regular,let watchPage {
                     media = try await MediaSource.opening(clip,page:watchPage,pending:pending)
                 } else {
-                    media = try await MediaSource.resolve(clip, audio:audioOnly && !inShorts,alternate:retry,page:watchPage)
+                    media = try await MediaSource.resolve(clip, audio:audio,alternate:retry,page:watchPage)
                 }
                 guard token == generation,!Task.isCancelled else { return }
                 milestone("source")
@@ -892,6 +968,8 @@ final class Playback {
         }
     }
     private func resetTimeline() {
+        audioTimeout?.cancel()
+        audioTimeout = nil
         expeditedStart = false
         previewLimits = false
         displayStatus?.invalidate()
@@ -973,6 +1051,7 @@ final class Playback {
         shortSlot?.layer.player = nil
         shortSlot = nil
         picture.stop()
+        audioOnly = false
         pause()
         watchReporter.reset()
         generation = UUID()
@@ -1190,6 +1269,8 @@ final class Playback {
                     self.loading = false
                     if !self.startupComplete,let item = self.player.currentItem,item.status == .readyToPlay {
                         self.startupComplete = true
+                        self.audioTimeout?.cancel()
+                        self.audioTimeout = nil
                         self.releaseStartupWaiters()
                         self.milestone("playing")
                         if self.previewLimits { self.applyQuality() }

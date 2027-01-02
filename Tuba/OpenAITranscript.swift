@@ -77,15 +77,20 @@ enum OpenAITranscript {
         let usage:Usage?
 
         func summary() throws -> TranscriptSummary {
+            let summary:TranscriptSummary = try decodeText()
+            return try summary.checked()
+        }
+
+        func decodeText<T:Decodable>() throws -> T {
             guard status == "completed",var text = output?.flatMap({ $0.content ?? [] })
                 .first(where:{ $0.type == "output_text" })?.text?.trimmingCharacters(in:.whitespacesAndNewlines)
             else { throw TranscriptError.noSummary }
             if text.hasPrefix("```"),text.hasSuffix("```"),let newline = text.firstIndex(of:"\n") {
                 text = String(text[newline...].dropLast(3))
             }
-            guard let summary = try? JSONDecoder().decode(TranscriptSummary.self,from:Data(text.utf8))
+            guard let value = try? JSONDecoder().decode(T.self,from:Data(text.utf8))
             else { throw TranscriptError.noSummary }
-            return try summary.checked()
+            return value
         }
     }
 
@@ -98,39 +103,43 @@ enum OpenAITranscript {
         let choices:[Choice]
     }
 
-    static func request(_ transcript:String,instructions:String,key:String?,custom:TranscriptEndpoint?) throws -> URLRequest {
+    static func request(_ transcript:String,instructions:String,key:String?,custom:TranscriptEndpoint?,chapters:Bool = false) throws -> URLRequest {
         var request = URLRequest(url:custom?.url ?? endpoint,timeoutInterval:60)
         request.httpMethod = "POST"
         if let key { request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization") }
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         if let custom {
             // Many compatible servers lack strict schema, reasoning and caching options.
-            let prompt = instructions + #"""
-
-                Return ONLY a JSON object of the form {"summary":"...","topics":["..."]}. No Markdown.
-                """#
+            let format = chapters ? #"{"chapters":[{"start":0,"title":"..."}]}"# : #"{"summary":"...","topics":["..."]}"#
+            let prompt = instructions + "\nReturn ONLY a JSON object of the form \(format). No Markdown."
             var body:[String:Any] = ["model":custom.model]
             if custom.usesResponses {
                 body["instructions"] = prompt
                 body["input"] = transcript
                 body["store"] = false
-                body["max_output_tokens"] = 768
+                body["max_output_tokens"] = chapters ? 1200 : 768
             } else {
                 body["messages"] = [["role":"system","content":prompt],["role":"user","content":transcript]]
-                body["max_tokens"] = 768
+                body["max_tokens"] = chapters ? 1200 : 768
             }
             request.httpBody = try JSONSerialization.data(withJSONObject:body)
             return request
         }
         guard key != nil else { throw TranscriptError.missingKey }
-        let schema:[String:Any] = ["type":"object","additionalProperties":false,"required":["summary","topics"],
+        var schema:[String:Any] = ["type":"object","additionalProperties":false,"required":["summary","topics"],
                                   "properties":["summary":["type":"string"],
                                                 "topics":["type":"array","items":["type":"string"]]]]
+        if chapters {
+            let entry:[String:Any] = ["type":"object","additionalProperties":false,"required":["start","title"],
+                                      "properties":["start":["type":"integer"],"title":["type":"string"]]]
+            schema = ["type":"object","additionalProperties":false,"required":["chapters"],
+                      "properties":["chapters":["type":"array","items":entry] as [String:Any]]]
+        }
         let payload:[String:Any] = [
-            "model":model,"store":false,"service_tier":"default","max_output_tokens":384,
+            "model":model,"store":false,"service_tier":"default","max_output_tokens":chapters ? 1200 : 384,
             "reasoning":["effort":"none"],"prompt_cache_options":["mode":"explicit","ttl":"30m"],
             "instructions":instructions,"input":transcript,
-            "text":["format":["type":"json_schema","name":"transcript_summary","strict":true,"schema":schema]]
+            "text":["format":["type":"json_schema","name":chapters ? "video_chapters" : "transcript_summary","strict":true,"schema":schema]]
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject:payload)
         return request
@@ -159,8 +168,8 @@ enum OpenAITranscript {
         return value
     }
 
-    static func analyze(_ transcript:String,instructions:String,key:String?,custom:TranscriptEndpoint?) async throws -> Response {
-        let request = try request(transcript,instructions:instructions,key:key,custom:custom)
+    static func analyze(_ transcript:String,instructions:String,key:String?,custom:TranscriptEndpoint?,chapters:Bool = false) async throws -> Response {
+        let request = try request(transcript,instructions:instructions,key:key,custom:custom,chapters:chapters)
         let (data,response) = try await session.data(for:request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return try decode(data,status:status,custom:custom)

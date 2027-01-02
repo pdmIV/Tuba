@@ -366,8 +366,64 @@ struct ShelfDismissals:Codable {
     mutating func undo(_ key:String) { until.removeValue(forKey:key) }
 }
 
-struct Browsing: View {
+private struct FeedBars:ViewModifier {
+    let headerVisibility:((Bool) -> Void)?
+    var resetID = 0
+    var phaseChanged:((ScrollPhase,ScrollPhase,ScrollGeometry) -> Void)?
     @AppStorage(TubaHaptic.scrolling.rawValue) private var scrollFeedback = false
+    @State private var scroll = HomeScroll()
+    @State private var showTabs = true
+    @GestureState private var draggingFeed = false
+
+    func body(content:Content) -> some View {
+        content
+        .toolbar(showTabs ? .visible : .hidden,for:.tabBar)
+        .simultaneousGesture(feedDrag)
+        .onChange(of:draggingFeed) { _,active in
+            if !active { scroll.resetDrag() }
+        }
+        .onAppear { restoreBars() }
+        .onChange(of:resetID) { _,_ in restoreBars() }
+        .onScrollGeometryChange(for:FeedOffset.self) { FeedOffset($0) } action: { _,current in
+            if scrollFeedback && scroll.ticks.shouldTick(at:current.y,now:ProcessInfo.processInfo.systemUptime) { TubaHaptic.scrolling.play() }
+            setBars(scroll.position(y:current.y,travel:current.travel))
+        }
+        .onScrollPhaseChange { old,new,context in
+            let current = FeedOffset(context.geometry)
+            setBars(scroll.position(y:current.y,travel:current.travel))
+            if new == .idle { scroll.settled() }
+            scroll.ticks.setDragAnchor(new == .interacting && scrollFeedback ? current.y : nil)
+            phaseChanged?(old,new,context.geometry)
+        }
+    }
+
+    private var feedDrag:some Gesture {
+        DragGesture(minimumDistance:8,coordinateSpace:.global)
+            .updating($draggingFeed) { _,active,_ in active = true }
+            .onChanged { value in
+                setBars(scroll.drag(x:value.translation.width,y:value.translation.height))
+            }
+            .onEnded { value in
+                setBars(scroll.drag(x:value.translation.width,y:value.translation.height,
+                                    projected:value.predictedEndTranslation.height))
+                scroll.resetDrag()
+            }
+    }
+
+    private func setBars(_ visible:Bool?) {
+        guard let visible,showTabs != visible else { return }
+        showTabs = visible
+        headerVisibility?(visible)
+    }
+
+    private func restoreBars() {
+        scroll.reset()
+        showTabs = true
+        headerVisibility?(true)
+    }
+}
+
+struct Browsing: View {
     @AppStorage("showContinue") private var showContinue = true
     @AppStorage("exploreIncludeShorts") private var exploreIncludeShorts = true
     @Environment(YouTubeAccount.self) private var account
@@ -414,6 +470,7 @@ struct Browsing: View {
     var owner: Clip?
     var homeReturn = 0
     var headerVisibility:((Bool) -> Void)?
+    var homeReady:(() -> Void)?
     var autoPlayShorts = false
     var allowPreviews = false
     var channelHeader:ChannelHeader?
@@ -421,9 +478,7 @@ struct Browsing: View {
     @State private var preview = HomePreview()
     @State private var visibility = PreviewVisibility()
     @State private var homeImpressions = Set<String>()
-    @State private var scroll = HomeScroll()
-    @State private var showTabs = true
-    @GestureState private var draggingFeed = false
+    @State private var barsReset = 0
     @State private var position = ScrollPosition(idType:String.self)
     @State private var pullUp = false
     @State private var launched = false
@@ -569,34 +624,14 @@ struct Browsing: View {
             }
         }
         .onChange(of:library.privateMode) { _,_ in privateDismissals = ShelfDismissals(); undoShelf = nil }
-        .contentMargins(.top,feed == .home ? 60 : 0,for:.scrollContent)
+        .contentMargins(.top,headerVisibility != nil ? 60 : 0,for:.scrollContent)
         .scrollPosition($position)
-        .toolbar(showTabs ? .visible : .hidden,for:.tabBar)
-        .simultaneousGesture(feedDrag)
-        .onChange(of:draggingFeed) { _,active in
-            if !active { scroll.resetDrag() }
-        }
-        .onAppear { restoreBars() }
+        .modifier(FeedBars(headerVisibility:headerVisibility,resetID:barsReset,phaseChanged:scrollPhase))
         .onChange(of:personalized) { _,_ in
             if feed == .home { returnToStart() }
         }
         .onChange(of:homeReturn) { _,_ in returnToStart() }
-        .onScrollGeometryChange(for:FeedOffset.self) { FeedOffset($0) } action: { _,current in
-            if scrollFeedback && scroll.ticks.shouldTick(at:current.y,now:ProcessInfo.processInfo.systemUptime) { TubaHaptic.scrolling.play() }
-            setBars(scroll.position(y:current.y,travel:current.travel))
-        }
-        .onScrollPhaseChange { old,new,context in
-            visibility.idle = new == .idle
-            let current = FeedOffset(context.geometry)
-            setBars(scroll.position(y:current.y,travel:current.travel))
-            if new == .idle { scroll.settled() }
-            scroll.ticks.setDragAnchor(new == .interacting && scrollFeedback ? current.y : nil)
-            // Require a deliberate drag past the end, never momentum alone.
-            guard feed == .home, old == .interacting, new == .idle || new == .decelerating, !busy else { return }
-            let g = context.geometry
-            let bottom = max(-g.contentInsets.top,g.contentSize.height + g.contentInsets.bottom - g.containerSize.height)
-            if g.contentOffset.y - bottom >= 64 { pullUp = true }
-        }
+
         .task(id:pullUp) {
             guard pullUp else { return }
             defer { pullUp = false }
@@ -629,33 +664,17 @@ struct Browsing: View {
         }
     }
 
-    private var feedDrag:some Gesture {
-        DragGesture(minimumDistance:8,coordinateSpace:.global)
-            .updating($draggingFeed) { _,active,_ in active = true }
-            .onChanged { value in
-                setBars(scroll.drag(x:value.translation.width,y:value.translation.height))
-            }
-            .onEnded { value in
-                setBars(scroll.drag(x:value.translation.width,y:value.translation.height,
-                                    projected:value.predictedEndTranslation.height))
-                scroll.resetDrag()
-            }
-    }
-
-    private func setBars(_ visible:Bool?) {
-        guard let visible,showTabs != visible else { return }
-        showTabs = visible
-        headerVisibility?(visible)
-    }
-
-    private func restoreBars() {
-        scroll.reset()
-        showTabs = true
-        headerVisibility?(true)
+    private func scrollPhase(_ old:ScrollPhase,_ new:ScrollPhase,_ geometry:ScrollGeometry) {
+        visibility.idle = new == .idle
+        // Require a deliberate drag past the end, never momentum alone.
+        guard feed == .home,old == .interacting,new == .idle || new == .decelerating,!busy else { return }
+        let insets = geometry.contentInsets
+        let bottom = max(-insets.top,geometry.contentSize.height + insets.bottom - geometry.containerSize.height)
+        if geometry.contentOffset.y - bottom >= 64 { pullUp = true }
     }
 
     private func returnToStart() {
-        restoreBars()
+        barsReset &+= 1
         position.scrollTo(edge:.top)
     }
 
@@ -861,7 +880,12 @@ struct Browsing: View {
         requestID = id
         message = nil
         busy = true
-        defer { if id == requestID { busy = false } }
+        defer {
+            if id == requestID {
+                busy = false
+                if !Task.isCancelled && !more { homeReady?() }
+            }
+        }
         if let old = loadedKey,old.feed != request || old.session != requested.session ||
             old.homeMode != requested.homeMode || old.homeProfile != requested.homeProfile ||
             old.flow != requested.flow || (old.discover && !requested.discover) ||
@@ -879,6 +903,7 @@ struct Browsing: View {
         if personal && request != .shorts && request != .home { await account.historyRestore?.value }
         guard !Task.isCancelled,id == requestID,requested == key else { return }
         let previousRows = visible
+        if !previousRows.isEmpty { homeReady?() }
         let previousIDs = Set(previousRows.prefix(30).map(\.id))
         var relatedTask:Task<(clips:[Clip],hits:[String:HomeConsensusHit]),Never>?
         defer { relatedTask?.cancel() }
@@ -1352,9 +1377,16 @@ struct SearchView: View {
     @State private var text = ""
     @State private var submitted = ""
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showField = true
+
+    private func searchVisibility(_ visible:Bool) {
+        if !visible { focused = false }
+        showField = visible
+    }
+
     var body: some View {
-        VStack(spacing:0) {
-            searchField
+        Group {
             if submitted.isEmpty {
                 List {
                     if !store.privateMode && !store.data.recent.isEmpty {
@@ -1366,11 +1398,22 @@ struct SearchView: View {
                         }.tubaRowBackground()
                     }
                 }.oledList()
+                .contentMargins(.top,60,for:.scrollContent)
+                .modifier(FeedBars(headerVisibility:searchVisibility))
             } else {
-                Browsing(feed:.search(submitted)).id(submitted)
+                Browsing(feed:.search(submitted),headerVisibility:searchVisibility).id(submitted)
             }
         }
+        .scrollDismissesKeyboard(.immediately)
         .oledCanvas()
+        .overlay(alignment:.top) {
+            searchField
+                .offset(y:showField || reduceMotion ? 0 : -60)
+                .opacity(showField ? 1 : 0)
+                .allowsHitTesting(showField)
+                .accessibilityHidden(!showField)
+                .animation(reduceMotion ? nil : .easeOut(duration:0.18),value:showField)
+        }
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden,for:.navigationBar)
         .onAppear { if !TubaApp.testing && submitted.isEmpty { focused = true } }

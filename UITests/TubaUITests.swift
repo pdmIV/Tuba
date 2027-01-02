@@ -532,6 +532,7 @@ final class TubaUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout:8))
         let done = app.buttons["Done"].firstMatch
         func flip() {
+            for _ in 0..<3 where !toggle.exists || !toggle.isHittable { app.swipeUp() }
             toggle.coordinate(withNormalizedOffset:CGVector(dx:0.9,dy:0.5)).tap()
             done.tap()
             XCTAssertTrue(settings.waitForExistence(timeout:8))

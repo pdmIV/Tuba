@@ -364,12 +364,12 @@ struct Preferences: View {
                                 } icon: { Image(systemName:persona.symbol) }
                             }.accessibilityIdentifier("flow-taste")
                         }
-                        Toggle("Show Continue Watching",isOn:$showContinue)
                         NavigationLink {
                             TranscriptInsightsSettings()
                         } label: { Label("Transcript Insights",systemImage:"text.bubble") }
                     }
                     Section("Appearance") {
+                        Toggle("Show Continue Watching",isOn:$showContinue)
                         Picker("Theme",selection:$theme) { ForEach(["System","Dark","OLED Black","Light"],id:\.self) { Text($0) } }
                         NavigationLink("Colors") { ColorSettings() }
                         NavigationLink("Haptics") { HapticSettings() }

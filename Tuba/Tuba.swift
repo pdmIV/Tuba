@@ -304,6 +304,13 @@ struct RootView: View {
     @State private var corner = PlayerCorner()
     @State private var homePath = NavigationPath()
     @State private var showHeader = true
+    @State private var awaitingHome = !TubaApp.testing
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func finishLaunch() {
+        guard awaitingHome else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration:0.22)) { awaitingHome = false }
+    }
     @State private var homeReturn = 0
     @State private var search = false
     @State private var notifications = false
@@ -327,7 +334,7 @@ struct RootView: View {
                 NavigationStack(path:$homePath) {
                     Browsing(feed:.home,homeReturn:homeReturn,headerVisibility:{ visible in
                         if visible != showHeader { showHeader = visible }
-                    },allowPreviews:tab == 0 && !search && !notifications && !settings && homePath.isEmpty && p.shortSession == nil)
+                    },homeReady:finishLaunch,allowPreviews:tab == 0 && !search && !notifications && !settings && homePath.isEmpty && p.shortSession == nil)
                         .toolbar(.hidden,for:.navigationBar)
                         .navigationDestination(isPresented:$search) { SearchView() }
                         .navigationDestination(for:ExploreDestination.self) { destination in
@@ -372,6 +379,18 @@ struct RootView: View {
             }
             Tab("Library", systemImage: "square.stack.fill", value: 3) {
                 NavigationStack { LibraryView(settings: $settings) }.modifier(MiniPlayerLayout(corner:$corner,selected:tab == 3))
+            }
+        }
+        .accessibilityHidden(awaitingHome)
+        .overlay {
+            if awaitingHome {
+                LaunchMarkView()
+                    .transition(.opacity)
+                    .task {
+                        // Always let the viewer navigate away from a slow or offline feed.
+                        do { try await Task.sleep(for:.seconds(6)) } catch { return }
+                        finishLaunch()
+                    }
             }
         }
         .phoneRotation(p)

@@ -71,6 +71,7 @@ struct WatchView: View {
                                 }
                             }
                             .frame(width:width,height:playerHeight)
+                            .zIndex(1)
                             let paneWidth = fullScreen ? 0 : (sideBySide ? size.width-width : size.width)
                             Group {
                                 if comments && p.isLive && Clip.valid(clip.id) {
@@ -409,6 +410,9 @@ private struct VideoDetails: View {
         NavigationStack {
             List {
                 Group {
+                    if p.chapters.isEmpty && Clip.valid(clip.id) && !p.isLive && !p.library.privateMode {
+                        ChapterRequestSection(clip:clip)
+                    }
                     Section {
                         Text(clip.title).font(.headline).textSelection(.enabled)
                         if !clip.metadata.isEmpty { Text(clip.metadata).font(.caption).foregroundStyle(.secondary) }
@@ -416,9 +420,9 @@ private struct VideoDetails: View {
                             Text(p.related.description).font(.callout).textSelection(.enabled)
                         }
                     }
-                    if !p.related.chapters.isEmpty {
-                        Section("Chapters") {
-                            ForEach(p.related.chapters) { chapter in
+                    if !p.chapters.isEmpty {
+                        Section(p.related.chapters.isEmpty ? "AI chapters" : "Chapters") {
+                            ForEach(p.chapters) { chapter in
                                 Button {
                                     TubaHaptic.buttons.play()
                                     p.seek(Double(chapter.id))
@@ -428,6 +432,11 @@ private struct VideoDetails: View {
                                         Text(WatchTime.label(Double(chapter.id))).monospacedDigit()
                                         Text(chapter.title).foregroundStyle(.primary)
                                     }
+                                }
+                            }
+                            if p.related.chapters.isEmpty {
+                                Button("Remove AI chapters",role:.destructive) {
+                                    p.library.transcriptInsights.removeChapters(for:clip.id)
                                 }
                             }
                         }

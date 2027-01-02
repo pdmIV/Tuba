@@ -18,6 +18,7 @@ struct WatchPlayer: View {
     @State private var options = false
     @State private var seeking = false
     @State private var timer = 0
+    @State private var pull:CGFloat = 0
     @State private var captions: AVMediaSelectionGroup?
     @State private var selected: AVMediaSelectionOption?
 
@@ -42,13 +43,30 @@ struct WatchPlayer: View {
         ZStack {
             Cinema(playback:p,fill:expanded && fillVideo,toggleControls:{
                 if visible && !voiceOver { visible = false } else { reveal() }
-            }, minimize:minimize)
+            }, minimize:minimize,drag:{ distance,reset in
+                if reset {
+                    withAnimation(reduceMotion ? nil : .smooth(duration:0.2)) { pull = 0 }
+                } else { pull = distance }
+            })
             .accessibilityHidden(true)
+            if p.audioOnly && p.error == nil && !p.loading {
+                Poster(clip:clip).opacity(0.5).allowsHitTesting(false)
+                Label("Audio only",systemImage:"headphones")
+                    .font(.caption.bold()).padding(7).background(.black.opacity(0.6),in:Capsule())
+                    .frame(maxHeight:.infinity,alignment:.top).padding(.top,48 + controlInsets.top).allowsHitTesting(false)
+            }
             if let message = p.error {
                 failure(message)
             } else if p.loading {
                 Poster(clip:clip).opacity(0.55).allowsHitTesting(false)
-                ProgressView().tint(.white).allowsHitTesting(false)
+                if p.audioOnly {
+                    VStack(spacing:10) {
+                        ProgressView().tint(.white)
+                        Button("Return to video") { p.toggleAudioOnly() }.buttonStyle(.glass)
+                    }
+                } else {
+                    ProgressView().tint(.white).allowsHitTesting(false)
+                }
             } else if p.picture.active {
                 Button("Return to video",systemImage:"pip.exit") { TubaHaptic.buttons.play(); p.picture.stop() }.buttonStyle(.glass)
             }
@@ -58,7 +76,9 @@ struct WatchPlayer: View {
         }
         .foregroundStyle(.white)
         .background(.black)
-        .clipped()
+        .clipShape(.rect(cornerRadius:min(18,pull * 0.18)))
+        .scaleEffect(reduceMotion ? 1 : 1 - min(0.32,pull / 520),anchor:.top)
+        .offset(y:reduceMotion ? 0 : pull)
         .onChange(of:p.playing) { _,_ in reveal() }
         .simultaneousGesture(MagnifyGesture().onChanged { value in
             guard expanded,!p.loading,!p.audioOnly,!p.picture.active,p.error == nil else { return }
@@ -70,10 +90,10 @@ struct WatchPlayer: View {
         .onGeometryChange(for:Bool.self) { $0.size.width > $0.size.height } action: { _ in
             fillVideo = false
         }
-        .onChange(of:expanded) { _,_ in fillVideo = false }
+        .onChange(of:expanded) { _,_ in fillVideo = false; pull = 0 }
         .onChange(of:p.picture.active) { _,active in if active { fillVideo = false } }
-        .onChange(of:clip.id) { _,_ in fillVideo = false; reveal() }
-        .onChange(of:scene) { _,phase in if phase == .active { reveal() } }
+        .onChange(of:clip.id) { _,_ in fillVideo = false; pull = 0; reveal() }
+        .onChange(of:scene) { _,phase in pull = 0; if phase == .active { reveal() } }
         .task(id:canHide ? timer : nil) {
             guard canHide else { return }
             do { try await Task.sleep(for:.seconds(3)) } catch { return }
@@ -81,7 +101,7 @@ struct WatchPlayer: View {
         }
         .task(id:PreviewKey(id:clip.id,ready:(p.startupComplete || !p.wantsPlayback) && !p.loading && p.duration > 0 && !p.isLive,
                              sheets:p.previewSheets,source:p.previewVideo)) {
-            guard p.startupComplete || !p.wantsPlayback,!p.loading,p.duration > 0,!p.isLive,let item = p.player.currentItem else {
+            guard !p.audioOnly,p.startupComplete || !p.wantsPlayback,!p.loading,p.duration > 0,!p.isLive,let item = p.player.currentItem else {
                 frames.stop()
                 return
             }
@@ -151,7 +171,7 @@ struct WatchPlayer: View {
                             }.accessibilityValue(selected?.displayName ?? "Off")
                         }
                         AirPlayPicker().frame(width:44,height:44)
-                        if p.picture.possible { tool("Picture in Picture","pip.enter") { p.picture.toggle() } }
+                        if !p.audioOnly && p.picture.possible { tool("Picture in Picture","pip.enter") { p.picture.toggle() } }
                         tool("Playback settings","gearshape") { options = true; reveal() }
                     }
                 }
@@ -186,7 +206,9 @@ struct WatchPlayer: View {
             }.scrollBounceBehavior(.basedOnSize)
             HStack {
                 Button("Retry",systemImage:"arrow.clockwise") { p.play(clip,at:p.elapsed) }
-                if clip != .sample {
+                if p.audioOnly {
+                    Button("Return to video",systemImage:"video") { p.toggleAudioOnly() }
+                } else if clip != .sample {
                     Button("Web player",systemImage:"globe") { p.pause(); web = true }
                 }
             }.buttonStyle(.glass)
@@ -290,7 +312,7 @@ private struct TimelineControl: View {
                 Spacer(minLength:0)
             } else if duration > 0 {
                 let labelTime = min(duration,max(0,preview ?? p.seekTarget ?? p.elapsed))
-                let chapters = ChapterTimeline(p.related.chapters,duration:duration)
+                let chapters = ChapterTimeline(p.chapters,duration:duration)
                 HStack(spacing:10) {
                     Text(WatchTime.label(duration)).hidden()
                         .overlay(alignment:.leading) { Text(WatchTime.label(labelTime)) }
@@ -367,15 +389,24 @@ private struct TimelineControl: View {
                 if let preview,let item = p.player.currentItem,let id = p.current?.id {
                     let cardWidth = min(144,max(88,width))
                     let center = min(max(x,cardWidth/2),max(cardWidth/2,width-cardWidth/2))
-                    ScrubFrame(frames:frames,
-                               asset:item.asset,
-                               progressive:p.adaptive || p.audioOnly ? p.previewVideo : nil,
-                               preferAlternate:p.adaptive || p.audioOnly,
-                               time:min(preview,max(0,duration-0.05)),
-                               label:WatchTime.label(preview),
-                               chapter:chapters.title(at:preview),
-                               width:cardWidth) {
-                        await p.scrubVideoSource(for:id)
+                    Group {
+                        if p.audioOnly {
+                            VStack(spacing:2) {
+                                if let title = chapters.title(at:preview) { Text(title).lineLimit(2) }
+                                Text(WatchTime.label(preview)).monospacedDigit()
+                            }
+                            .padding(6).frame(width:cardWidth)
+                            .background(.black.opacity(0.85),in:.rect(cornerRadius:8))
+                        } else {
+                            ScrubFrame(frames:frames,asset:item.asset,
+                                       progressive:p.adaptive ? p.previewVideo : nil,
+                                       preferAlternate:p.adaptive,
+                                       time:min(preview,max(0,duration-0.05)),
+                                       label:WatchTime.label(preview),
+                                       chapter:chapters.title(at:preview),width:cardWidth) {
+                                await p.scrubVideoSource(for:id)
+                            }
+                        }
                     }
                         .fixedSize(horizontal:false,vertical:true)
                         // The whole card grows upward, including wrapped chapter titles.
@@ -771,9 +802,8 @@ private struct PlayerSettings: View {
                             if let current = p.current, current != .sample {
                                 Button(p.audioOnly ? "Return to video" : "Audio only",systemImage:"headphones") {
                                     dismiss()
-                                    p.audioOnly.toggle()
-                                    p.play(current,at:p.elapsed,show:false)
-                                }
+                                    p.toggleAudioOnly()
+                                }.disabled(p.picture.active)
                             }
                             if !p.audioOnly {
                                 Button("Resync audio and video",systemImage:"arrow.triangle.2.circlepath") {

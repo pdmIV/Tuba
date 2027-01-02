@@ -376,6 +376,38 @@ final class TubaTests: XCTestCase {
         }
     }
 
+    func testAudioOnlyNeverFallsBackToVideo() throws {
+        let url = try XCTUnwrap(URL(string:"https://cdn.googlevideo.com/v.m3u8"))
+        var media = PublicMedia(id:"abcdefghijk",status:"OK",title:"Sample",manifest:url)
+        media.combined = url
+        XCTAssertThrowsError(try media.source(audioOnly:true))
+        XCTAssertTrue(try media.source(audioOnly:false).adaptive)
+        media.live = true
+        XCTAssertThrowsError(try media.source(audioOnly:true))
+    }
+
+    func testAudioRenditionMatchesLanguageAndQuality() {
+        let manifest = #"""
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE="en",NAME="English",URI="https://cdn.googlevideo.com/itag/233/low"
+        #EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE="es",NAME="Spanish",URI="https://cdn.googlevideo.com/itag/234/spanish"
+        #EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE="en",NAME="English",URI="https://cdn.googlevideo.com/itag/234/high"
+        """#
+        let index = AudioPriorityMaster(Data(manifest.utf8))
+        XCTAssertEqual(index.audioPlaylist(preferred:"en")?.lastPathComponent,"high")
+        XCTAssertEqual(index.audioPlaylist(preferred:"es")?.lastPathComponent,"spanish")
+        let bad = manifest.replacingOccurrences(of:"cdn.googlevideo.com",with:"cdn.googlevideo.com.example.org")
+        XCTAssertNil(AudioPriorityMaster(Data(bad.utf8)).audioPlaylist(preferred:"en"))
+    }
+
+    func testMinimizeRequiresDeliberateDownwardTravel() {
+        XCTAssertFalse(MinimizeDrag.commits(distance:25,velocity:1800,height:220))
+        XCTAssertFalse(MinimizeDrag.commits(distance:70,velocity:0,height:220))
+        XCTAssertTrue(MinimizeDrag.commits(distance:70,velocity:500,height:220))
+        XCTAssertTrue(MinimizeDrag.commits(distance:160,velocity:0,height:850))
+        XCTAssertFalse(MinimizeDrag.commits(distance:160,velocity:-500,height:850))
+    }
+
     func testAudioOnlyPrefersHigherBitrateWithinLanguage() throws {
         let html = #"""
         <script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","title":"Video"},"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"url":"https://cdn.googlevideo.com/low","mimeType":"audio/mp4","bitrate":48000},{"url":"https://cdn.googlevideo.com/high","mimeType":"audio/mp4","averageBitrate":128000}]}};</script>

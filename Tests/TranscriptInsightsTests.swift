@@ -3,6 +3,56 @@ import FoundationModels
 @testable import Tuba
 
 final class TranscriptInsightsTests:XCTestCase {
+    func testTimedChaptersUseOnlyGroundedOrderedBreaks() throws {
+        let cues:[CaptionCue] = [0,5,20,40,58].map { time in
+            CaptionCue(tStartMs:time*1000,dDurationMs:1000,segs:[.init(utf8:"Part \(time)")])
+        }
+        let transcript = try XCTUnwrap(VideoTranscript(cues:cues))
+        let input = try ChapterInput(transcript,duration:60,local:false)
+        let output = ChapterOutline(chapters:[
+            .init(start:0,title:" Introduction "),.init(start:5,title:"Too close"),
+            .init(start:17,title:"Invented"),.init(start:20,title:"Main idea"),
+            .init(start:20,title:"Duplicate"),.init(start:40,title:"Wrap up"),
+            .init(start:58,title:"Too late"),.init(start:200,title:"Out of bounds")
+        ])
+        let valid = try output.validated(for:input)
+        XCTAssertEqual(valid.map(\.start),[0,20,40])
+        XCTAssertEqual(valid.first?.title,"Introduction")
+        let timeline = ChapterTimeline(valid.map { Chapter(id:$0.start,title:$0.title) },duration:60)
+        XCTAssertEqual(timeline.title(at:21),"Main idea")
+        XCTAssertEqual(timeline.target(at:101,width:300,holding:nil).snap,20)
+        XCTAssertThrowsError(try ChapterOutline(chapters:[.init(start:20,title:"Missing opening")]).validated(for:input))
+        XCTAssertThrowsError(try ChapterInput(transcript,duration:.infinity,local:true))
+    }
+
+    func testChapterExcerptsIncludeConclusionAndBoundBytes() throws {
+        let cues:[CaptionCue] = (0..<3600).map { second in
+            CaptionCue(tStartMs:second*1000,dDurationMs:900,segs:[.init(utf8:"Topic \(second) 文")])
+        }
+        let transcript = try XCTUnwrap(VideoTranscript(cues:cues))
+        for local in [true,false] {
+            let input = try ChapterInput(transcript,duration:3600,local:local)
+            XCTAssertLessThanOrEqual(input.text.utf8.count,local ? 2600 : 16000)
+            XCTAssertTrue(input.starts.contains(0))
+            XCTAssertGreaterThan(input.starts.max() ?? 0,3400)
+        }
+    }
+
+    func testChapterRequestSchemaAndCompatibleResponse() throws {
+        let request = try OpenAITranscript.request("[0] Start",instructions:"test",key:"test",custom:nil,chapters:true)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(request.httpBody)) as? [String:Any])
+        let text = try XCTUnwrap(body["text"] as? [String:Any])
+        let format = try XCTUnwrap(text["format"] as? [String:Any])
+        XCTAssertEqual(format["name"] as? String,"video_chapters")
+        XCTAssertEqual(body["store"] as? Bool,false)
+        let endpoint = try TranscriptEndpoint(address:"https://example.com/v1",model:"example")
+        let json = #"{"chapters":[{"start":0,"title":"Start"},{"start":90,"title":"Results"}]}"#
+        let data = try JSONSerialization.data(withJSONObject:["choices":[["message":["content":json]]]])
+        let response = try OpenAITranscript.decode(data,status:200,custom:endpoint)
+        let outline:ChapterOutline = try response.decodeText()
+        XCTAssertEqual(outline.chapters.last?.start,90)
+    }
+
     func testAppleSectionsPreserveOrderAndLabelSampling() throws {
         let text = "Opening. " + String(repeating:"Music 🎵 and 世界. ",count:28) + "Conclusion."
         let transcript = try XCTUnwrap(VideoTranscript(cues:[.init(tStartMs:0,dDurationMs:6_000,segs:[.init(utf8:text)])]))

@@ -30,7 +30,7 @@ struct TranscriptInsightsSettings: View {
                     LabeledContent("OpenAI model",value:OpenAITranscript.model)
                 }
             } header: { Text("Transcript analysis") } footer: {
-                Text("Apple Intelligence runs on this device. Remote providers receive captions only when you tap Analyze. FlowNeuro can use topics from the selected provider when you watch or rate a video. Discover related videos can use learned topics in YouTube searches.")
+                Text("Apple Intelligence runs on this device. Remote providers receive captions only when you request a summary or chapters. FlowNeuro can use topics from the selected provider when you watch or rate a video. Discover related videos can use learned topics in YouTube searches.")
             }
 
             if insights.keychainError && (insights.provider == .compatible || insights.provider == .openAI) {
@@ -316,7 +316,7 @@ struct TranscriptInsightSection: View {
                 }
                 Label(saved.sampled ? "Based on excerpts from across the transcript" : "Based on the available transcript",
                       systemImage:"text.alignleft").font(.caption).foregroundStyle(.secondary)
-            } else if insights.runningVideo == clip.id {
+            } else if insights.runningVideo == clip.id && !insights.generatingChapters {
                 ProgressView(insights.sectionProgress ?? "Analyzing with \(insights.provider.rawValue)…")
             } else {
                 if let message = insights.problem(for:clip.id) {
@@ -339,6 +339,40 @@ struct TranscriptInsightSection: View {
                     } else if insights.provider == .apple && !insights.canAnalyze && insights.runningVideo == nil {
                         Text(insights.appleStatus).font(.caption).foregroundStyle(.secondary)
                     }
+                }
+            }
+        }
+    }
+}
+
+struct ChapterRequestSection:View {
+    @Environment(Playback.self) private var player
+    let clip:Clip
+
+    var body:some View {
+        let insights = player.library.transcriptInsights
+        Section("Chapters") {
+            if insights.generatingChapters && insights.runningVideo == clip.id {
+                ProgressView("Finding chapter breaks…")
+            } else if insights.provider == .off || (insights.provider == .openAI && !insights.hasAPIKey)
+                        || (insights.provider == .compatible && insights.custom == nil) {
+                NavigationLink("Set up AI chapters") { TranscriptInsightsSettings() }
+            } else {
+                Button("Generate chapters",systemImage:"sparkles") {
+                    Task { await insights.generateChapters(clip,player:player) }
+                }
+                .disabled(!insights.canAnalyze || player.duration <= 0 || player.current?.id != clip.id)
+                .accessibilityIdentifier("generate-chapters")
+                if insights.provider == .apple {
+                    Text(insights.canAnalyze ? "Apple Intelligence uses timed captions on this device." : insights.appleStatus)
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    let host = insights.provider == .openAI ? "OpenAI" : (insights.custom?.url.host ?? "your server")
+                    Text("Sends timed caption excerpts to \(host). API charges may apply.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let problem = insights.chapterProblem(for:clip.id) {
+                    Text(problem).font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }

@@ -185,11 +185,14 @@ struct PublicMedia: Sendable {
     }
     func source(audioOnly:Bool) throws -> MediaSource {
         guard status == "OK" else { throw PlaybackError.unavailable(status,reason:reason) }
+        if audioOnly {
+            guard live != true,let audio else { throw PlaybackError.unsupported }
+            return MediaSource(url:audio,title:title,label:"Audio",adaptive:false)
+        }
         if live == true {
             guard let manifest else { throw PlaybackError.unsupported }
             return MediaSource(url:manifest,title:title,label:"Live HLS",adaptive:true,live:true)
         }
-        if audioOnly, let audio { return MediaSource(url:audio,title:title,label:"Audio",adaptive:false) }
         if let manifest { return MediaSource(url:manifest,title:title,label:"Adaptive HLS",adaptive:true,live:live) }
         if let combined { return MediaSource(url:combined,title:title,label:"MP4",adaptive:false,live:live) }
         throw PlaybackError.unsupported

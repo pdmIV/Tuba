@@ -67,6 +67,14 @@ final class TranscriptInsights {
             initialSummaries = []
         }
     }
+    private struct SavedChapters:Codable {
+        let video:String
+        let language:String
+        let entries:[ChapterOutline.Entry]
+    }
+    private var outlines:[SavedChapters] = []
+    private(set) var generatingChapters = false
+    private var chapterFailure:(video:String,message:String)?
     private var revision = 0
     private var failure:(video:String,provider:TranscriptProvider,message:String)?
     private(set) var runningVideo:String?
@@ -98,6 +106,8 @@ final class TranscriptInsights {
 
     init(ephemeral:Bool,storage:UserDefaults = .standard) {
         defaults = ephemeral ? nil : storage
+        if let data = defaults?.data(forKey:"generatedChapters"),
+           let records = try? JSONDecoder().decode([SavedChapters].self,from:data) { outlines = records }
         if let settings = defaults?.dictionary(forKey:"transcriptEndpoint"),
            let address = settings["address"] as? String,let model = settings["model"] as? String {
             custom = try? TranscriptEndpoint(address:address,model:model)
@@ -167,11 +177,14 @@ final class TranscriptInsights {
     }
     func invalidateAnalysis() {
         revision &+= 1
+        chapterFailure = nil
         failure = nil
     }
     func clearSummaries() {
         invalidateAnalysis()
         saved = []
+        outlines = []
+        defaults?.removeObject(forKey:"generatedChapters")
         defaults?.removeObject(forKey:"transcriptSummaries")
     }
     func refreshKeyStatus() {
@@ -252,6 +265,94 @@ final class TranscriptInsights {
         onCredentialsChanged?()
     }
 
+    private func requestKey() throws -> String? {
+        if provider == .compatible {
+            guard let custom else { throw TranscriptError.invalidEndpoint }
+            return try TranscriptAPIKey.read(account:custom.account)
+        }
+        guard let key = try TranscriptAPIKey.read() else { throw TranscriptError.missingKey }
+        return key
+    }
+
+    private func recordUsage(_ response:OpenAITranscript.Response) {
+        if let usage = response.usage {
+            meter.record(usage)
+            defaults?.set(try? JSONEncoder().encode(meter),forKey:"transcriptUsage")
+        }
+    }
+
+    func chapters(for id:String) -> [Chapter] {
+        guard !outlines.isEmpty else { return [] }
+        let language = PreferredLanguage.resolvedCode()
+        return outlines.first { $0.video == id && $0.language == language }?.entries.map {
+            Chapter(id:$0.start,title:$0.title)
+        } ?? []
+    }
+
+    func chapterProblem(for id:String) -> String? {
+        chapterFailure?.video == id ? chapterFailure?.message : nil
+    }
+
+    func removeChapters(for id:String) {
+        outlines.removeAll { $0.video == id }
+        defaults?.set(try? JSONEncoder().encode(outlines),forKey:"generatedChapters")
+    }
+
+    func generateChapters(_ clip:Clip,player:Playback) async {
+        let started = revision
+        let language = PreferredLanguage.resolvedCode()
+        let selected = provider
+        let duration = player.duration
+        @MainActor func allowed() -> Bool {
+            !Task.isCancelled && started == revision && selected == provider &&
+            !player.library.privateMode && player.current?.id == clip.id && !player.isLive &&
+            player.related.chapters.isEmpty && language == PreferredLanguage.resolvedCode()
+        }
+        guard defaults != nil,canAnalyze,allowed(),Clip.valid(clip.id),chapters(for:clip.id).isEmpty else { return }
+        runningVideo = clip.id
+        generatingChapters = true
+        chapterFailure = nil
+        defer { generatingChapters = false; runningVideo = nil }
+        do {
+            let page = player.transcriptSource(for:clip.id)
+            if let original = await page?.value,!original.chapters.isEmpty { return }
+            guard allowed() else { return }
+            let transcript = try await Self.transcript(clip,watchPage:page,language:language)
+            guard allowed() else { return }
+            let local = selected == .apple
+            let input = try ChapterInput(transcript,duration:duration,local:local)
+            let prompt = input.instructions(language:language,local:local)
+            let outline:ChapterOutline
+            if local {
+                let session = LanguageModelSession(model:.default,instructions:Instructions { prompt })
+                var options = GenerationOptions()
+                options.maximumResponseTokens = 640
+                let response = try await session.respond(to:Prompt { input.text },generating:DeviceOutline.self,options:options)
+                outline = ChapterOutline(chapters:response.content.chapters.map { .init(start:$0.start,title:$0.title) })
+            } else {
+                let response = try await OpenAITranscript.analyze(input.text,instructions:prompt,key:requestKey(),
+                    custom:selected == .compatible ? custom : nil,chapters:true)
+                recordUsage(response)
+                outline = try response.decodeText()
+            }
+            guard allowed() else { return }
+            let entries = try outline.validated(for:input)
+            let record = SavedChapters(video:clip.id,language:language,entries:entries)
+            outlines = [record] + outlines.filter { $0.video != clip.id || $0.language != language }.prefix(59)
+            defaults?.set(try? JSONEncoder().encode(outlines),forKey:"generatedChapters")
+        } catch {
+            guard allowed() else { return }
+            let message:String
+            if let failure = error as? TranscriptError {
+                if case .noSummary = failure { message = TranscriptError.chapterFormat.localizedDescription }
+                else { message = failure.localizedDescription }
+            } else if selected == .apple {
+                message = "Apple Intelligence couldn’t generate chapters. Check its availability or try another video."
+            } else { message = "Couldn’t generate chapters. Check your connection and try again." }
+            chapterFailure = (clip.id,message)
+        }
+    }
+
     func analyze(_ clip:Clip,watchPage:Task<Page?,Never>?,allowed:@MainActor () -> Bool) async {
         guard defaults != nil,allowed(),canAnalyze,Clip.valid(clip.id),clip.live != true,summary(for:clip.id) == nil else { return }
         let selected = provider
@@ -274,20 +375,10 @@ final class TranscriptInsights {
                     sectionProgress = index < total ? "Reading section \(index + 1) of \(total)…" : "Combining notes…"
                 }
             case .openAI,.compatible:
-                let key:String?
-                if selected == .compatible {
-                    guard let endpoint else { throw TranscriptError.invalidEndpoint }
-                    key = try TranscriptAPIKey.read(account:endpoint.account)
-                } else {
-                    key = try TranscriptAPIKey.read()
-                    guard key != nil else { throw TranscriptError.missingKey }
-                }
+                let key = try requestKey()
                 let excerpts = transcript.excerpts(byteLimit:16_000)
                 let response = try await OpenAITranscript.analyze(excerpts.text,instructions:Self.instructions(for:language),key:key,custom:endpoint)
-                if selected == .openAI,let usage = response.usage {
-                    meter.record(usage)
-                    defaults?.set(try? JSONEncoder().encode(meter),forKey:"transcriptUsage")
-                }
+                recordUsage(response)
                 result = try response.summary()
                 sampled = excerpts.sampled
             }

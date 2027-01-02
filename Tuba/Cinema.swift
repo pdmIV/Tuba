@@ -54,11 +54,21 @@ struct AirPlayPicker: UIViewRepresentable {
     func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }
 
+enum MinimizeDrag {
+    static func threshold(height:CGFloat) -> CGFloat { min(156,max(86,height * 0.38)) }
+
+    static func commits(distance:CGFloat,velocity:CGFloat,height:CGFloat) -> Bool {
+        guard velocity > -250,distance >= 36 else { return false }
+        return distance + min(70,max(0,velocity) * 0.085) >= threshold(height:height)
+    }
+}
+
 struct Cinema: UIViewRepresentable {
     let playback: Playback
     let fill:Bool
     let toggleControls: () -> Void
     let minimize: () -> Void
+    let drag: (CGFloat,Bool) -> Void
 
     final class Surface: UIView {
         var output: VideoOutput?
@@ -91,6 +101,7 @@ struct Cinema: UIViewRepresentable {
         }
         context.coordinator.toggleControls = toggleControls
         context.coordinator.minimize = minimize
+        context.coordinator.drag = drag
     }
     static func dismantleUIView(_ view: Surface, coordinator: Controls) {
         coordinator.finish()
@@ -109,7 +120,30 @@ struct Cinema: UIViewRepresentable {
         var toggleControls: (() -> Void)?
         var minimize: (() -> Void)?
         @objc private func singleTap() { toggleControls?() }
-        @objc private func swipeDown() { TubaHaptic.swipes.play(); finish(); minimize?() }
+        var drag:((CGFloat,Bool) -> Void)?
+
+        func gestureRecognizerShouldBegin(_ gesture:UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in:pan.view?.window)
+            return !playback.picture.active && velocity.y > abs(velocity.x) * 1.25
+        }
+
+        @objc private func panDown(_ pan:UIPanGestureRecognizer) {
+            guard let view = pan.view else { return }
+            let dy = max(0,pan.translation(in:view.window).y)
+            switch pan.state {
+            case .began,.changed:
+                drag?(dy,false)
+            case .ended:
+                if MinimizeDrag.commits(distance:dy,velocity:pan.velocity(in:view.window).y,height:view.bounds.height) {
+                    TubaHaptic.swipes.play()
+                    finish()
+                    minimize?()
+                } else { drag?(0,true) }
+            case .cancelled,.failed: drag?(0,true)
+            default: break
+            }
+        }
 
         func install(on overlay: UIView) {
             let tap = UITapGestureRecognizer(target:self,action:#selector(doubleTap(_:)))
@@ -118,8 +152,8 @@ struct Cinema: UIViewRepresentable {
             hold.minimumPressDuration = 0.35
             hold.allowableMovement = 24
             let single = UITapGestureRecognizer(target:self,action:#selector(singleTap))
-            let swipe = UISwipeGestureRecognizer(target:self,action:#selector(swipeDown))
-            swipe.direction = .down
+            let swipe = UIPanGestureRecognizer(target:self,action:#selector(panDown(_:)))
+            swipe.maximumNumberOfTouches = 1
             single.require(toFail:tap)
             single.require(toFail:hold)
             for recognizer in [tap as UIGestureRecognizer,hold,single,swipe] {

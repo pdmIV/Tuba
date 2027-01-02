@@ -98,6 +98,7 @@ struct VideoTranscript: Sendable {
     ]
 
     let text:String
+    let timedLines:[(second:Int,text:String)]
 
     static func loadFromPlayer(
         id:String,
@@ -209,7 +210,7 @@ struct VideoTranscript: Sendable {
     }
 
     init?(cues:[CaptionCue]) {
-        var lines = [String]()
+        var lines:[(second:Int,text:String)] = []
         var previous = [Substring]()
         var previousEnd = 0
         for cue in cues {
@@ -220,12 +221,13 @@ struct VideoTranscript: Sendable {
             // Rolling automatic captions repeat part of the previous caption.
             let overlap = start <= previousEnd && limit > 0 ?
                 (1...limit).reversed().first { previous.suffix($0).elementsEqual(words.prefix($0)) } ?? 0 : 0
-            if overlap < words.count { lines.append(words.dropFirst(overlap).joined(separator:" ")) }
+            if overlap < words.count { lines.append((start / 1000,words.dropFirst(overlap).joined(separator:" "))) }
             previous = Array(words.suffix(24))
             previousEnd = start + min(6_000,max(0,cue.dDurationMs ?? 2_000))
         }
         guard !lines.isEmpty else { return nil }
-        text = lines.joined(separator:" ")
+        timedLines = lines
+        text = lines.map { $0.text }.joined(separator:" ")
     }
 
     // Keep contiguous sections whenever possible, including the conclusion.
@@ -291,12 +293,15 @@ struct TranscriptSummary: Codable, Sendable {
 }
 
 enum TranscriptError: LocalizedError {
+    case chapterFormat,chapterTiming
     case watchPage, captionHTTP(Int), emptyCaptions, captionFormat, captionNetwork
     case noCaptions, noSummary, missingKey, invalidKey, keychain, appleUnavailable, appleNote
     case openAI(Int), invalidEndpoint, compatible(Int)
 
     var errorDescription:String? {
         switch self {
+        case .chapterFormat: "The model didn’t return usable chapter breaks. Try again."
+        case .chapterTiming: "There aren’t enough timed captions for chapters."
         case .watchPage: "Tuba couldn't verify the public watch page for this video."
         case .captionHTTP(let status): "YouTube declined the transcript request (HTTP \(status))."
         case .emptyCaptions: "YouTube returned a transcript without any readable text."
